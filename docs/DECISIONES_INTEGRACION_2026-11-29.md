@@ -146,5 +146,14 @@ D7 (permiso de notificación en runtime), D8 (BPM ×2/÷2) y D9 (si la búsqueda
 sin UA rotado degrada). No se conectó el pool SQLite a `AppState`: el índice
 sidecar `.juicy-crush/links.json` garantiza persistencia sin cutover.
 
+## 10. Repositorio remoto (decisión del usuario, 2026-11-29)
+
+El proyecto vive de ahora en adelante en
+**https://github.com/angelnereira/juicy-crush**, rama **`main`**. El remoto
+estaba vacío; se inicializó desde el working directory local y se hizo el
+primer push con el commit `b850bdb` (112 archivos, 29.537 líneas), excluyendo
+`target/`, `app/build/`, `.dart_tool/`, `.gradle/` y `local.properties` mediante
+`.gitignore`. Todo trabajo posterior se commitea y se empuja a `origin/main`.
+
 *Nota: la auditoría cerró `CHANGES_REQUESTED`; sus condiciones están en §0.
 D1 sigue bloqueando el adapter oficial; D2/D3/D4 ya están resueltas arriba.*
