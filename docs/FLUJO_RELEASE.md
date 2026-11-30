@@ -42,8 +42,9 @@ flujo lo usa para no re-dispararse):
 
 1. Checkout con historial completo + Flutter 3.47.6 + Rust + NDK 27.
 2. Verificación: `cargo test --all-targets`, `flutter analyze`, `flutter test`.
-3. Compilación cruzada del motor Rust a `aarch64-linux-android` → asset
-   `app/assets/bin/juicy-crush-android-arm64`.
+3. Compilación cruzada del motor Rust a `aarch64-linux-android` con
+   `--no-default-features` (sin TLS: el motor Android escucha sólo en
+   loopback) → asset `app/assets/bin/juicy-crush-android-arm64`.
 4. `scripts/version_release.py --apply` calcula versión, actualiza archivos y
    escribe el CHANGELOG.
 5. Si hay bump: commitea `chore(release): vX.Y.Z [skip ci]`, empuja a `main`,

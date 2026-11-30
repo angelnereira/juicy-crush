@@ -21,6 +21,7 @@ use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response, Sse};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
+#[cfg(feature = "tls")]
 use axum_server::tls_rustls::RustlsConfig;
 use futures_util::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -198,6 +199,7 @@ impl JobManager {
 
 /// Instala el proveedor TLS `ring` una sola vez. Es puro Rust: mantiene HTTPS
 /// sin `aws-lc-sys` y permite compilar el motor para Android ARM64.
+#[cfg(feature = "tls")]
 fn install_tls_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
@@ -216,15 +218,23 @@ pub async fn serve(
     let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
 
     if let Some((cert, key)) = tls {
-        install_tls_provider();
-        let config = RustlsConfig::from_pem_file(cert, key).await?;
-        println!(
-            "juicy-crush API HTTPS en https://{}:{}/  (GET /health, /list, /jobs; POST /download)",
-            host, port
-        );
-        axum_server::bind_rustls(addr, config)
-            .serve(app.into_make_service())
-            .await?;
+        #[cfg(feature = "tls")]
+        {
+            install_tls_provider();
+            let config = RustlsConfig::from_pem_file(cert, key).await?;
+            println!(
+                "juicy-crush API HTTPS en https://{}:{}/  (GET /health, /list, /jobs; POST /download)",
+                host, port
+            );
+            axum_server::bind_rustls(addr, config)
+                .serve(app.into_make_service())
+                .await?;
+        }
+        #[cfg(not(feature = "tls"))]
+        {
+            let _ = (cert, key);
+            anyhow::bail!("Esta compilación del motor no incluye TLS");
+        }
     } else {
         let listener = tokio::net::TcpListener::bind(addr).await?;
         println!(

@@ -71,8 +71,8 @@ jobs:
             CXX=aarch64-linux-android-clang++ \
             CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=/tmp/jc-ndk/aarch64-linux-android-clang \
             CARGO_TARGET_AARCH64_LINUX_ANDROID_AR=$NDK_BIN/llvm-ar \
-            cargo build --release --target aarch64-linux-android
-          cp target/aarch64-linux-android/release/juicy-crush app/assets/bin/juicy-crush-android-arm64
+            cargo build --target aarch64-linux-android --no-default-features
+          cp target/aarch64-linux-android/debug/juicy-crush app/assets/bin/juicy-crush-android-arm64
 
       - name: Calcular y aplicar versión
         id: version

@@ -5,13 +5,19 @@ edition = "2021"
 description = "CLI en Rust para listar y descargar en lotes audio de YouTube / YouTube Music a MP3 de maxima calidad"
 license = "MIT"
 
+[features]
+# TLS se usa en escritorio/LAN; el binario embebido en Android habla sólo por
+# loopback y se compila sin TLS para evitar toolchains C nativas (ring/aws-lc).
+default = ["tls"]
+tls = ["dep:axum-server", "dep:rustls"]
+
 [dependencies]
 anyhow = "1"
 axum = "0.8"
 # TLS con proveedor `ring` (puro Rust). Evita `aws-lc-sys`, que tiene código C
 # nativo y bloquea la compilación cruzada del motor para Android ARM64.
-axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+axum-server = { version = "0.7", features = ["tls-rustls-no-provider"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 futures-util = "0.3"
 percent-encoding = "2"
 sha2 = "0.10"
