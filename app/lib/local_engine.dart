@@ -45,9 +45,14 @@ class LocalEngine {
     final exe = File('${dir.path}/juicy-crush');
 
     if (!exe.existsSync()) {
-      final data = await rootBundle.load(_engineAsset);
-      final bytes = Uint8List.sublistView(data);
-      await exe.writeAsBytes(bytes);
+      try {
+        final data = await rootBundle.load(_engineAsset);
+        final bytes = Uint8List.sublistView(data);
+        await exe.writeAsBytes(bytes);
+      } catch (_) {
+        // No hay binario para esta plataforma: se degrada a servidor remoto.
+        return null;
+      }
     }
     if ((await exe.stat()).mode & 0x111 == 0) {
       try {
@@ -81,16 +86,21 @@ class LocalEngine {
     final ytdlp = Platform.isAndroid ? '' : _findBinary('yt-dlp', '/usr/bin/yt-dlp');
     final ffmpeg = Platform.isAndroid ? '' : _findBinary('ffmpeg', '/usr/bin/ffmpeg');
 
-    _process = await Process.start(
-      exe.path,
-      ['serve'],
-      environment: {
-        'JUICE_CONFIG': config.path,
-        'YTDLP_BIN': ytdlp,
-        'FFMPEG_BIN': ffmpeg,
-      },
-      mode: ProcessStartMode.detached,
-    );
+    try {
+      _process = await Process.start(
+        exe.path,
+        ['serve'],
+        environment: {
+          'JUICE_CONFIG': config.path,
+          'YTDLP_BIN': ytdlp,
+          'FFMPEG_BIN': ffmpeg,
+        },
+        mode: ProcessStartMode.detached,
+      );
+    } catch (_) {
+      // Arquitectura incompatible o permisos: degradar sin tumbar la app.
+      return null;
+    }
 
     for (var i = 0; i < 40; i++) {
       await Future.delayed(const Duration(milliseconds: 250));

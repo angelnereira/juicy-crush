@@ -2,8 +2,10 @@
 
 // El espejo SQLite vive en su propio archivo. Se declara aquí (y se
 // re-exporta) porque `src/lib.rs` no está en la propiedad de esta escuadra.
+#[cfg(feature = "sqlite")]
 #[path = "db.rs"]
 pub mod db;
+#[cfg(feature = "sqlite")]
 pub use db::{
     canonicalize_bpm, cover_for_track, duration_to_ms, effective_priority, effective_value,
     export_metadata_for, find_track_by_mp3_native_id, fts_reindex, fts_search, import_id3_metadata,

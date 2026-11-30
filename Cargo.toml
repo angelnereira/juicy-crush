@@ -8,8 +8,11 @@ license = "MIT"
 [features]
 # TLS se usa en escritorio/LAN; el binario embebido en Android habla sólo por
 # loopback y se compila sin TLS para evitar toolchains C nativas (ring/aws-lc).
-default = ["tls"]
+default = ["tls", "sqlite"]
 tls = ["dep:axum-server", "dep:rustls"]
+# El espejo SQLite aún no hace cutover; el binario Android usa el índice
+# sidecar y no necesita compilar la biblioteca C de SQLite.
+sqlite = ["dep:sqlx"]
 
 [dependencies]
 anyhow = "1"
@@ -30,7 +33,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # SQLite canónico local-first (ADR-001). Sin macros en tiempo de compilación:
 # todas las consultas son runtime, por lo que no se requiere DATABASE_URL.
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"], optional = true }
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.6", features = ["cors"] }
 which = "4"
