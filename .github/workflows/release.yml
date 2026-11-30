@@ -1,0 +1,120 @@
+name: release
+
+# Flujo de release: cada push a `main` que toque código compilado vuelve a
+# compilar y publica una versión semántica con evidencia en el CHANGELOG.
+# Los commits `[skip ci]` (generados por este propio flujo) no lo re-disparan.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout con historial completo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.6'
+          channel: stable
+          cache: true
+
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Android SDK / NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar NDK 27
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "ndk;27.2.12479018"
+
+      - name: Verificación Rust
+        run: cargo test --all-targets
+
+      - name: Verificación Flutter
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Compilar motor Android ARM64
+        id: engine
+        env:
+          NDK_BIN: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin
+        run: |
+          set -e
+          mkdir -p /tmp/jc-ndk
+          printf '#!/bin/sh\nexec %s/aarch64-linux-android35-clang "$@"\n' "$NDK_BIN" > /tmp/jc-ndk/aarch64-linux-android-clang
+          printf '#!/bin/sh\nexec %s/aarch64-linux-android35-clang++ "$@"\n' "$NDK_BIN" > /tmp/jc-ndk/aarch64-linux-android-clang++
+          chmod +x /tmp/jc-ndk/aarch64-linux-android-clang /tmp/jc-ndk/aarch64-linux-android-clang++
+          PATH=/tmp/jc-ndk:$PATH \
+            CC=aarch64-linux-android-clang \
+            CXX=aarch64-linux-android-clang++ \
+            CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=/tmp/jc-ndk/aarch64-linux-android-clang \
+            CARGO_TARGET_AARCH64_LINUX_ANDROID_AR=$NDK_BIN/llvm-ar \
+            cargo build --release --target aarch64-linux-android
+          cp target/aarch64-linux-android/release/juicy-crush app/assets/bin/juicy-crush-android-arm64
+
+      - name: Calcular y aplicar versión
+        id: version
+        run: python3 scripts/version_release.py --apply >> "$GITHUB_OUTPUT"
+
+      - name: Publicar versión en la rama principal
+        if: steps.version.outputs.bump != 'none'
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml app/pubspec.yaml app/lib/version.dart CHANGELOG.md app/assets/bin/juicy-crush-android-arm64 2>/dev/null || true
+          git commit -m "chore(release): v${{ steps.version.outputs.version }} [skip ci]" || true
+          git push origin HEAD:main
+          git tag -a "v${{ steps.version.outputs.version }}" -m "Release v${{ steps.version.outputs.version }}"
+          git push origin "v${{ steps.version.outputs.version }}"
+
+      - name: Compilar APK de release
+        id: apk
+        if: steps.version.outputs.rebuild == 'true'
+        working-directory: app
+        run: flutter build apk --release
+
+      - name: Cuerpo del release
+        id: notes
+        if: steps.version.outputs.rebuild == 'true'
+        run: |
+          {
+            echo "## v${{ steps.version.outputs.version }}"
+            echo
+            echo "- **Bump:** \`${{ steps.version.outputs.bump }}\`"
+            echo "- **Razón:** ${{ steps.version.outputs.reason }}"
+            echo "- **Build:** ${{ steps.version.outputs.build }}"
+            echo
+            echo "La evidencia completa (commits y archivos) está en \`CHANGELOG.md\`."
+          } >> release_notes.md
+
+      - name: Crear GitHub Release con APK
+        if: steps.version.outputs.rebuild == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: v${{ steps.version.outputs.version }}
+          body_path: release_notes.md
+          files: app/build/app/outputs/flutter-apk/app-release.apk

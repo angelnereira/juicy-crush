@@ -196,6 +196,12 @@ impl JobManager {
     }
 }
 
+/// Instala el proveedor TLS `ring` una sola vez. Es puro Rust: mantiene HTTPS
+/// sin `aws-lc-sys` y permite compilar el motor para Android ARM64.
+fn install_tls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub async fn serve(
     host: &str,
     port: u16,
@@ -210,6 +216,7 @@ pub async fn serve(
     let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
 
     if let Some((cert, key)) = tls {
+        install_tls_provider();
         let config = RustlsConfig::from_pem_file(cert, key).await?;
         println!(
             "juicy-crush API HTTPS en https://{}:{}/  (GET /health, /list, /jobs; POST /download)",
