@@ -1,0 +1,9 @@
+/target
+/music
+*.mp3
+*.part
+app/.gradle/
+app/android/.gradle/
+app/android/local.properties
+*.log
+/tmp/

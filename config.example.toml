@@ -1,0 +1,40 @@
+# Plantilla de configuración de juicy-crush.
+# Copia este archivo a ~/.config/juicy-crush/config.toml y edítalo allí.
+
+# Dirección de escucha del servidor HTTP.
+# "127.0.0.1" = solo este equipo; "0.0.0.0" = accesible desde la red local.
+host = "127.0.0.1"
+
+# Puerto TCP del servidor HTTP.
+port = 8080
+
+# Directorio donde se guardan los archivos MP3 resultantes.
+out_dir = "/mixes"
+
+# Perfil de calidad: "max" (mejor VBR), "optimized" (~192K),
+# "both" (ambas versiones) o un bitrate concreto como "320K".
+quality = "both"
+
+# Número de descargas que se ejecutan en paralelo.
+jobs = 6
+
+# Si es true, se crea una subcarpeta con el nombre de la playlist dentro de out_dir.
+playlist_subdir = true
+
+# Timeout de red (en segundos) usado por yt-dlp para cada conexión.
+socket_timeout = 25
+
+# Número máximo de reintentos cuando una descarga falla.
+max_retries = 3
+
+# Playlists de chart (YouTube Music) para calcular posiciones globales/país.
+# Añade aquí las URLs de las listas "Top Hits" que quieras vigilar.
+charts = [
+  "https://music.youtube.com/playlist?list=PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i", # Top 100 Songs Global
+  "https://music.youtube.com/playlist?list=PLiAlyNob4NmKuj4PNncS4-8SkktLGS2Si", # Top Panamá
+]
+
+# Token secreto de autenticación de la API.
+# Genera uno con: openssl rand -hex 32
+# Pega el valor en ~/.config/juicy-crush/config.toml (nunca en esta plantilla):
+# token = ""

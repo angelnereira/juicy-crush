@@ -1,0 +1,438 @@
+import 'package:flutter/material.dart';
+
+import '../app_state.dart';
+import '../local_engine.dart';
+import '../theme.dart';
+import '../widgets/appearance.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key, required this.settings});
+
+  final AppSettings settings;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  static const _version = '1.0.0 (1)';
+
+  String _theme = 'dark';
+  String _quality = 'max';
+  bool _autoDownload = false;
+  String _language = 'es';
+  bool _localMode = false;
+  bool _startingLocal = false;
+
+  /// Tema compartido con el resto de pantallas. El integrador puede
+  /// sustituir `MaterialApp.theme` por [JuicyAppearanceScope] en `main.dart`.
+  ThemeData get _themeData => JuicyAppearance.instance.themeData;
+
+  String get _qualityDescription => switch (_quality) {
+        'max' => 'El mejor sonido disponible.',
+        'optimized' => 'Ocupa menos espacio en tu dispositivo.',
+        'both' => 'Guarda las dos versiones: mejor sonido y menos espacio.',
+        _ => '',
+      };
+
+  @override
+  void initState() {
+    super.initState();
+    _localMode = widget.settings.baseUrl == LocalEngine.baseUrl;
+    _loadPreferences();
+  }
+
+  Future<void> _loadPreferences() async {
+    await JuicyAppearance.instance.load();
+    if (!mounted) return;
+    setState(() {
+      _theme = JuicyAppearance.instance.theme;
+      _quality = JuicyAppearance.instance.quality;
+      _autoDownload = JuicyAppearance.instance.autoDownload;
+      _language = JuicyAppearance.instance.language;
+    });
+  }
+
+  Future<void> _toggleLocal(bool value) async {
+    if (!value) {
+      LocalEngine.stop();
+      setState(() => _localMode = false);
+      return;
+    }
+    if (!await LocalEngine.isAvailable) {
+      if (!mounted) return;
+      setState(() => _localMode = false);
+      _notice('El modo local solo está disponible en ordenador. '
+          'En el móvil sigue usando la app con conexión.');
+      return;
+    }
+    setState(() => _startingLocal = true);
+    final base = await LocalEngine.start();
+    if (!mounted) return;
+    setState(() {
+      _startingLocal = false;
+      if (base != null) {
+        _localMode = true;
+        widget.settings.update(base: base, tokenValue: '');
+        widget.settings.save();
+      }
+    });
+    _notice(_localMode
+        ? 'Modo local activado. Funciona sin conexión.'
+        : 'No se pudo activar el modo local. Inténtalo de nuevo.');
+  }
+
+  void _notice(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Acerca de: 5 toques en la versión desbloquean el diagnóstico.
+  void _showAbout() {
+    var taps = 0;
+    var diagnosticsUnlocked = false;
+    showDialog<void>(
+      context: context,
+      builder: (context) => Theme(
+        data: _themeData,
+        child: StatefulBuilder(
+          builder: (context, setDialogState) {
+            final m = context.metrics;
+            final colors = context.colors;
+            return AlertDialog(
+              icon: ClipRRect(
+                borderRadius: BorderRadius.circular(m.cardRadius),
+                child: Image.asset(
+                  'assets/images/logo.png',
+                  width: m.touchTarget + m.sm,
+                  height: m.touchTarget + m.sm,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              title: const Text('juicy-crush'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Tu música, lista para mezclar.',
+                      textAlign: TextAlign.center,
+                      style: context.type.bodyMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    SizedBox(height: m.md),
+                    GestureDetector(
+                      onTap: () {
+                        taps++;
+                        if (taps >= 5 && !diagnosticsUnlocked) {
+                          diagnosticsUnlocked = true;
+                          setDialogState(() {});
+                        }
+                      },
+                      child: Text(
+                        'Versión $_version',
+                        textAlign: TextAlign.center,
+                        style: context.type.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    if (diagnosticsUnlocked) ...[
+                      SizedBox(height: m.sm),
+                      const Divider(),
+                      SizedBox(height: m.xs),
+                      Text('Diagnóstico', style: context.type.titleSmall),
+                      SizedBox(height: m.xs),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          _showDiagnostics();
+                        },
+                        icon: const Icon(Icons.build_outlined),
+                        label: const Text('Abrir diagnóstico'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Cerrar'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Zona técnica: solo se alcanza desde Acerca de → 5 toques → Diagnóstico.
+  void _showDiagnostics() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => Theme(
+        data: _themeData,
+        child: AlertDialog(
+          title: const Text('Diagnóstico'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Datos técnicos. No los compartas públicamente.',
+                  style: context.type.bodySmall?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
+                ),
+                SizedBox(height: context.metrics.sm),
+                _diagnosticRow('URL base', widget.settings.baseUrl),
+                _diagnosticRow('Carpeta de salida', widget.settings.outDir),
+                _diagnosticRow(
+                  'Token',
+                  widget.settings.token.isEmpty ? '—' : widget.settings.token,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cerrar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _diagnosticRow(String label, String value) {
+    final m = context.metrics;
+    final colors = context.colors;
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: m.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: context.type.labelMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          SizedBox(height: m.xxs),
+          SelectableText(value, style: context.type.bodyMedium),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => JuicyAppearanceScope(
+        child: _buildContent(context),
+      );
+
+  Widget _buildContent(BuildContext context) {
+    final m = context.metrics;
+    return Scaffold(
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(m.margin, m.xl, m.margin, m.xl),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(),
+                SizedBox(height: m.md),
+                _buildPreferencesCard(),
+                SizedBox(height: m.md),
+                _buildLocalCard(),
+                SizedBox(height: m.md),
+                _buildAboutCard(),
+              ],
+            ),
+          ),
+        ),
+      );
+  }
+
+  Widget _buildHeader() {
+    final m = context.metrics;
+    final colors = context.colors;
+    final s = context.strings;
+    return Row(
+      children: [
+        Icon(Icons.settings_outlined, color: colors.primary, size: m.xl),
+        SizedBox(width: m.sm),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                s.settings,
+                style: context.type.headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              Text(
+                s.tagline,
+                style: context.type.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _card({required Widget child}) {
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: EdgeInsets.all(context.metrics.sm),
+        child: child,
+      ),
+    );
+  }
+
+  Widget _buildPreferencesCard() {
+    final m = context.metrics;
+    final s = context.strings;
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(s.preferences, style: context.type.titleMedium),
+          SizedBox(height: m.sm),
+          Text(s.theme, style: context.type.labelLarge),
+          SizedBox(height: m.xs),
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(
+                value: 'dark',
+                label: Text(s.dark),
+                icon: const Icon(Icons.dark_mode_outlined),
+              ),
+              ButtonSegment(
+                value: 'light',
+                label: Text(s.light),
+                icon: const Icon(Icons.light_mode_outlined),
+              ),
+            ],
+            selected: {_theme},
+            onSelectionChanged: (values) async {
+              setState(() => _theme = values.first);
+              await JuicyAppearance.instance.setTheme(_theme);
+            },
+          ),
+          SizedBox(height: m.md),
+          Text(s.quality, style: context.type.labelLarge),
+          SizedBox(height: m.xs),
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(value: 'max', label: Text(s.maxQuality)),
+              ButtonSegment(value: 'optimized', label: Text(s.optimizedQuality)),
+              ButtonSegment(value: 'both', label: Text(s.bothQuality)),
+            ],
+            selected: {_quality},
+            onSelectionChanged: (values) async {
+              setState(() => _quality = values.first);
+              await JuicyAppearance.instance.setQuality(_quality);
+            },
+          ),
+          SizedBox(height: m.xs),
+          Text(
+            _qualityDescription,
+            style: context.type.bodySmall?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Descarga automática'),
+            subtitle: const Text('Guarda la música en cuanto la encuentras.'),
+            value: _autoDownload,
+            onChanged: (value) async {
+              setState(() => _autoDownload = value);
+              await JuicyAppearance.instance.setAutoDownload(value);
+            },
+          ),
+          Text(s.languageLabel, style: context.type.labelLarge),
+          SizedBox(height: m.xs),
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(value: 'es', label: Text(s.spanish)),
+              ButtonSegment(value: 'en', label: Text(s.english)),
+            ],
+            selected: {_language},
+            onSelectionChanged: (values) async {
+              setState(() => _language = values.first);
+              await JuicyAppearance.instance.setLanguage(_language);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLocalCard() {
+    final m = context.metrics;
+    final s = context.strings;
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(s.localMode, style: context.type.titleMedium),
+          SizedBox(height: m.xs),
+          Text(
+            'Funciona sin conexión. Puedes seguir usando la app aunque no '
+            'tengas internet.',
+            style: context.type.bodyMedium?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(_startingLocal ? 'Activando…' : 'Modo local'),
+            subtitle: const Text('Funciona sin conexión'),
+            value: _localMode,
+            onChanged: _startingLocal ? null : _toggleLocal,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAboutCard() {
+    final m = context.metrics;
+    final colors = context.colors;
+    final s = context.strings;
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.info_outline, color: colors.primary),
+              SizedBox(width: m.xs),
+              Text(s.moreInfo, style: context.type.titleMedium),
+            ],
+          ),
+          SizedBox(height: m.sm),
+          OutlinedButton.icon(
+            onPressed: _showAbout,
+            icon: const Icon(Icons.favorite_outline),
+            label: Text(s.about),
+          ),
+        ],
+      ),
+    );
+  }
+}
