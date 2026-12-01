@@ -14,6 +14,8 @@ analyzer:
     - build/**
     - android/**
     - linux/**
+    # Scripts de diagnóstico manual: usan print a propósito, no son la app.
+    - tool/**
 
 linter:
   # The lint rules applied to this project can be customized in the
