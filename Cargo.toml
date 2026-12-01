@@ -1,6 +1,6 @@
 [package]
 name = "juicy-crush"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "CLI en Rust para listar y descargar en lotes audio de YouTube / YouTube Music a MP3 de maxima calidad"
 license = "MIT"

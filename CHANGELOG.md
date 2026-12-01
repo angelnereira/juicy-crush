@@ -42,3 +42,21 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `app/assets/images/logo.png`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.1.1 — 2026-11-30
+
+- **Tipo de cambio:** `patch` (anterior: `0.1.0`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `d1d1660` docs: registrar estado de QA en dispositivo y limitaciones
+- `7e98301` fix: degradar motor local sin binario y features SQLite/TLS opcionales
+- `333b8f9` fix(android): motor local ARM64 sin TLS y flujo de release
+- **Archivos tocados:**
+- `.github/workflows/release.yml`
+- `Cargo.toml`
+- `app/lib/local_engine.dart`
+- `docs/ESTADO_QA_DISPOSITIVO.md`
+- `docs/FLUJO_RELEASE.md`
+- `src/http.rs`
+- `src/store.rs`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+

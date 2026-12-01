@@ -1,3 +1,3 @@
 // Generado por scripts/version_release.py — no editar a mano.
-const String appVersion = '0.1.0';
-const int appBuild = 2;
+const String appVersion = '0.1.1';
+const int appBuild = 6;
