@@ -43,6 +43,21 @@ class LocalYouTube {
     };
   }
 
+  Future<Map<String, dynamic>> video(String url) async {
+    final id = _extractId(url);
+    if (id == null) throw ArgumentError('Enlace de YouTube no válido');
+    final v = await _yt.videos.get(VideoId(id));
+    return {
+      'id': v.id.value,
+      'title': v.title,
+      'channel': v.author,
+      'url': 'https://www.youtube.com/watch?v=${v.id.value}',
+      'duration_secs': v.duration?.inSeconds,
+      'published_at': v.uploadDate?.toIso8601String().substring(0, 10),
+      'view_count': v.engagement.viewCount,
+    };
+  }
+
   /// Descarga audio en fragmentos; si YouTube corta la conexión, renueva el manifest.
   Future<File> downloadAudio(
     String urlOrId,

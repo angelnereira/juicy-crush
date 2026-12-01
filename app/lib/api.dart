@@ -5,10 +5,15 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'local_library.dart';
+import 'local_youtube.dart';
+
 /// Cliente para la API HTTP de juicy-crush.
 class JuicyApi {
   final String baseUrl;
   final String token;
+  final LocalLibrary _local = LocalLibrary();
+  final LocalYouTube _youtube = LocalYouTube();
 
   JuicyApi(this.baseUrl, this.token);
 
@@ -32,15 +37,35 @@ class JuicyApi {
   Future<Map<String, dynamic>> health() => _getJson('/health');
 
   Future<Map<String, dynamic>> list(List<String> urls) async {
-    final response = await http.post(
-      _uri('/list'),
-      headers: _headers,
-      body: jsonEncode({'urls': urls}),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
+    try {
+      final response = await http.post(
+        _uri('/list'),
+        headers: _headers,
+        body: jsonEncode({'urls': urls}),
+      ).timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200) {
+        throw ApiException(response.statusCode, response.body);
+      }
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      if (urls.isEmpty) throw StateError('Pega un enlace para importar.');
+      final url = urls.first;
+      final Map<String, dynamic> result;
+      if (url.contains('list=')) {
+        result = await _youtube.playlist(url);
+      } else {
+        final video = await _youtube.video(url);
+        result = {
+          'id': video['id'],
+          'title': video['title'],
+          'kind': 'video',
+          'source_url': url,
+          'tracks': [video],
+        };
+      }
+      await _local.upsertPlaylist(result);
+      return result;
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   /// Lanza una descarga asíncrona y devuelve job_id / poll / stream.
@@ -61,10 +86,30 @@ class JuicyApi {
   Future<Map<String, dynamic>> files({String? dir}) =>
       _getJson('/files', dir == null || dir.isEmpty ? null : {'dir': dir});
 
-  Future<Map<String, dynamic>> playlists({String query = ''}) =>
-      _getJson('/playlists', query.isEmpty ? null : {'q': query});
+  Future<Map<String, dynamic>> playlists({String query = ''}) async {
+    try {
+      return await _getJson('/playlists', query.isEmpty ? null : {'q': query})
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {
+      final all = await _local.playlists();
+      final q = query.toLowerCase();
+      final filtered = q.isEmpty
+          ? all
+          : all.where((p) =>
+              (p['title']?.toString() ?? '').toLowerCase().contains(q)).toList();
+      return {'count': filtered.length, 'playlists': filtered};
+    }
+  }
 
-  Future<Map<String, dynamic>> playlist(String id) => _getJson('/playlists/$id');
+  Future<Map<String, dynamic>> playlist(String id) async {
+    try {
+      return await _getJson('/playlists/$id').timeout(const Duration(seconds: 12));
+    } catch (_) {
+      final local = await _local.playlist(id);
+      if (local != null) return local;
+      throw StateError('No encontramos esa playlist en el dispositivo.');
+    }
+  }
 
   Future<Map<String, dynamic>> refreshPlaylist(String id) async {
     final response = await http.post(
@@ -108,20 +153,33 @@ class JuicyApi {
     String id,
     Map<String, dynamic> patch,
   ) async {
-    final response = await http.patch(
-      _uri('/tracks/${Uri.encodeComponent(id)}'),
-      headers: _headers,
-      body: jsonEncode(patch),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
+    try {
+      final response = await http.patch(
+        _uri('/tracks/${Uri.encodeComponent(id)}'),
+        headers: _headers,
+        body: jsonEncode(patch),
+      ).timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200) {
+        throw ApiException(response.statusCode, response.body);
+      }
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      await _local.patchTrack(id, patch);
+      return await _local.findTrack(id) ?? {'id': id, ...patch};
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   /// Metadata completa de una canción: cue_points, lyrics y files.
-  Future<Map<String, dynamic>> trackInfo(String id) =>
-      _getJson('/tracks/${Uri.encodeComponent(id)}/info');
+  Future<Map<String, dynamic>> trackInfo(String id) async {
+    try {
+      return await _getJson('/tracks/${Uri.encodeComponent(id)}/info')
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {
+      final track = await _local.findTrack(id);
+      if (track == null) throw StateError('Canción no encontrada.');
+      return {...track, 'files': <dynamic>[]};
+    }
+  }
 
   /// Fuerza la actualización de métricas. Si [ids] es null se refresca todo.
   Future<Map<String, dynamic>> refreshMetrics({List<String>? ids}) async {
@@ -206,15 +264,29 @@ class JuicyApi {
     if (title != null && title.trim().isNotEmpty) {
       body['title'] = title.trim();
     }
-    final response = await http.post(
-      _uri('/playlists/import'),
-      headers: _headers,
-      body: jsonEncode(body),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
+    try {
+      final response = await http.post(
+        _uri('/playlists/import'),
+        headers: _headers,
+        body: jsonEncode(body),
+      ).timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200) {
+        throw ApiException(response.statusCode, response.body);
+      }
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      final result = url.contains('list=')
+          ? await _youtube.playlist(url)
+          : {
+              'id': 'local-${DateTime.now().millisecondsSinceEpoch}',
+              'title': title ?? 'Video importado',
+              'source_url': url,
+              'tracks': [await _youtube.video(url)],
+            };
+      if (title != null && title.isNotEmpty) result['title'] = title;
+      await _local.upsertPlaylist(result);
+      return result;
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   /// Sincroniza una playlist (equivalente a refrescarla).
@@ -229,8 +301,32 @@ class JuicyApi {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
-  Future<Map<String, dynamic>> search(String query) =>
-      _getJson('/search', {'q': query});
+  Future<Map<String, dynamic>> search(String query) async {
+    try {
+      return await _getJson('/search', {'q': query})
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {
+      final q = query.toLowerCase();
+      final local = await _local.playlists();
+      final playlists = local.where((p) =>
+          (p['title']?.toString() ?? '').toLowerCase().contains(q)).toList();
+      final tracks = <dynamic>[];
+      for (final playlist in local) {
+        for (final track in (playlist['tracks'] as List? ?? const <dynamic>[])) {
+          if (track is Map<String, dynamic> &&
+              (track['title']?.toString() ?? '').toLowerCase().contains(q)) {
+            tracks.add(track);
+          }
+        }
+      }
+      return {
+        'query': query,
+        'playlists': playlists,
+        'tracks': tracks,
+        'count': playlists.length + tracks.length
+      };
+    }
+  }
 
   Future<Map<String, dynamic>> tags() => _getJson('/tags');
 
@@ -258,15 +354,20 @@ class JuicyApi {
       _getJson('/tags/${Uri.encodeComponent(tag)}');
 
   Future<Map<String, dynamic>> setTags(String trackId, List<String> tags) async {
-    final response = await http.put(
-      _uri('/tracks/${Uri.encodeComponent(trackId)}/tags'),
-      headers: _headers,
-      body: jsonEncode({'tags': tags}),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
+    try {
+      final response = await http.put(
+        _uri('/tracks/${Uri.encodeComponent(trackId)}/tags'),
+        headers: _headers,
+        body: jsonEncode({'tags': tags}),
+      ).timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200) {
+        throw ApiException(response.statusCode, response.body);
+      }
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      await _local.patchTrack(trackId, {'tags': tags});
+      return {'id': trackId, 'tags': tags};
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   /// Descarga un MP3 al almacenamiento local de la app para reproducirlo sin red.
@@ -288,8 +389,15 @@ class JuicyApi {
     return target;
   }
 
-  Future<Map<String, dynamic>> onlineSearch(String query) =>
-      _getJson('/online/search', {'q': query});
+  Future<Map<String, dynamic>> onlineSearch(String query) async {
+    try {
+      return await _getJson('/online/search', {'q': query})
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {
+      final results = await _youtube.search(query);
+      return {'query': query, 'count': results.length, 'results': results};
+    }
+  }
 
   Future<Map<String, dynamic>> importFoundTrack(String url, {String? title}) async {
     final body = <String, dynamic>{'url': url};
