@@ -9,3 +9,5 @@ app/android/local.properties
 /tmp/
 # Los artefactos de release se publican localmente; no se versionan en git.
 /releases/
+
+/dist

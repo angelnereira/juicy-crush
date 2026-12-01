@@ -3,8 +3,10 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:just_audio/just_audio.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'app_state.dart';
+import 'local_youtube.dart';
 
 /// Modo de repetición de la cola de reproducción.
 enum AudioRepeatMode {
@@ -250,22 +252,59 @@ class LocalAudio {
   }
 
   Future<File?> _download(String id) async {
-    final info = await settings.api.trackInfo(id);
-    final files = (info['files'] as List? ?? const <dynamic>[])
-        .whereType<Map<String, dynamic>>()
-        .toList();
-    if (files.isEmpty) return null;
-    final chosen = files.firstWhere(
-      (file) => file['kind'] == 'optimized',
-      orElse: () => files.first,
-    );
-    final serverPath = chosen['path']?.toString() ?? '';
-    if (serverPath.isEmpty) return null;
     final safeName = '${id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}.mp3';
-    final file = await settings.api.downloadAudioFile(serverPath, safeName);
-    if (!file.existsSync() || file.lengthSync() <= 0) return null;
-    _downloaded[id] = file;
-    return file;
+    final docs = await getApplicationDocumentsDirectory();
+    final localPath = '${docs.path}/juicy-crush/offline/$safeName';
+    final existing = File(localPath);
+    if (existing.existsSync() && existing.lengthSync() > 0) {
+      _downloaded[id] = existing;
+      return existing;
+    }
+
+    // 1) Intenta el servidor/local engine de escritorio.
+    try {
+      final info = await settings.api.trackInfo(id);
+      final files = (info['files'] as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+      if (files.isNotEmpty) {
+        final chosen = files.firstWhere(
+          (file) => file['kind'] == 'optimized',
+          orElse: () => files.first,
+        );
+        final serverPath = chosen['path']?.toString() ?? '';
+        if (serverPath.isNotEmpty) {
+          final file = await settings.api.downloadAudioFile(serverPath, safeName);
+          if (file.existsSync() && file.lengthSync() > 0) {
+            _downloaded[id] = file;
+            return file;
+          }
+        }
+      }
+    } catch (_) {
+      // Sin servidor: se usa el motor embebido.
+    }
+
+    // 2) Motor YouTube 100% local, sin servidor central.
+    final track = _queue.firstWhere(
+      (item) => item['id']?.toString() == id,
+      orElse: () => const <String, dynamic>{},
+    );
+    final url = track['url']?.toString() ?? '';
+    if (url.isEmpty) return null;
+    try {
+      final engine = LocalYouTube();
+      try {
+        final file = await engine.downloadAudio(url, localPath);
+        if (file.existsSync() && file.lengthSync() > 0) {
+          _downloaded[id] = file;
+          return file;
+        }
+      } finally {
+        engine.close();
+      }
+    } catch (_) {}
+    return null;
   }
 
   void _onPlayerState(PlayerState state) {
