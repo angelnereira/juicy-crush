@@ -24,23 +24,45 @@ class LocalYouTube {
 
   Future<Map<String, dynamic>> playlist(String url) async {
     final id = _extractId(url);
-    if (id == null) throw ArgumentError('Enlace de YouTube no válido');
-    final videos = await _yt.playlists.getVideos(id).toList();
-    return {
-      'id': id,
-      'title': 'Playlist importada',
-      'tracks': videos
-          .map(
-            (v) => <String, dynamic>{
-              'id': v.id.value,
-              'title': v.title,
-              'channel': v.author,
-              'url': 'https://www.youtube.com/watch?v=${v.id.value}',
-              'duration_secs': v.duration?.inSeconds,
-            },
-          )
-          .toList(),
-    };
+    if (id == null) throw ArgumentError('Enlace de playlist no válido');
+
+    // youtube_explode no devuelve los videos de playlists de YouTube Music,
+    // así que se lee el orden desde la página y se completa metadata por vídeo.
+    final response = await http.get(
+      Uri.parse('https://www.youtube.com/playlist?list=$id'),
+      headers: const {
+        'User-Agent':
+            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+      },
+    ).timeout(const Duration(seconds: 30));
+    final ids = <String>[];
+    for (final match in RegExp(r'"videoId":"([\w-]{11})"').allMatches(response.body)) {
+      final videoId = match.group(1)!;
+      if (!ids.contains(videoId)) ids.add(videoId);
+    }
+    if (ids.isEmpty) throw StateError('No se pudo leer la playlist.');
+
+    final tracks = <Map<String, dynamic>>[];
+    for (var i = 0; i < ids.length; i++) {
+      final videoId = ids[i];
+      String title = 'Pista ${i + 1}';
+      String? channel;
+      int? duration;
+      try {
+        final video = await _yt.videos.get(VideoId(videoId));
+        title = video.title;
+        channel = video.author;
+        duration = video.duration?.inSeconds;
+      } catch (_) {}
+      tracks.add({
+        'id': videoId,
+        'title': title,
+        'channel': channel,
+        'url': 'https://www.youtube.com/watch?v=$videoId',
+        'duration_secs': duration,
+      });
+    }
+    return {'id': id, 'title': 'Playlist importada', 'tracks': tracks};
   }
 
   Future<Map<String, dynamic>> video(String url) async {
@@ -107,10 +129,14 @@ class LocalYouTube {
 
   String? _extractId(String value) {
     final uri = Uri.tryParse(value);
-    if (uri != null && uri.queryParameters.containsKey('v')) {
-      return uri.queryParameters['v'];
+    if (uri != null) {
+      final listId = uri.queryParameters['list'];
+      if (listId != null && listId.isNotEmpty) return listId;
+      final videoId = uri.queryParameters['v'];
+      if (videoId != null && videoId.isNotEmpty) return videoId;
     }
-    final match = RegExp(r'(?:v=|youtu\.be/|shorts/)([\w-]{11})').firstMatch(value);
+    final match = RegExp(r'(?:v=|list=|youtu\.be/|shorts/)([\w-]{11,})')
+        .firstMatch(value);
     return match?.group(1);
   }
 }
