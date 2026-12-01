@@ -83,8 +83,28 @@ class JuicyApi {
 
   Future<Map<String, dynamic>> job(String id) => _getJson('/jobs/$id');
 
-  Future<Map<String, dynamic>> files({String? dir}) =>
-      _getJson('/files', dir == null || dir.isEmpty ? null : {'dir': dir});
+  Future<Map<String, dynamic>> files({String? dir}) async {
+    try {
+      return await _getJson('/files', dir == null || dir.isEmpty ? null : {'dir': dir})
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {
+      final docs = await getApplicationDocumentsDirectory();
+      final folder = Directory('${docs.path}/juicy-crush/offline');
+      final files = <dynamic>[];
+      if (folder.existsSync()) {
+        for (final entity in folder.listSync()) {
+          if (entity is File &&
+              (entity.path.endsWith('.mp3') || entity.path.endsWith('.webm'))) {
+            files.add({
+              'path': entity.path,
+              'size': entity.lengthSync(),
+            });
+          }
+        }
+      }
+      return {'dir': folder.path, 'count': files.length, 'files': files};
+    }
+  }
 
   Future<Map<String, dynamic>> playlists({String query = ''}) async {
     try {
@@ -402,15 +422,32 @@ class JuicyApi {
   Future<Map<String, dynamic>> importFoundTrack(String url, {String? title}) async {
     final body = <String, dynamic>{'url': url};
     if (title != null && title.isNotEmpty) body['title'] = title;
-    final response = await http.post(
-      _uri('/tracks/import-url'),
-      headers: _headers,
-      body: jsonEncode(body),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
+    try {
+      final response = await http.post(
+        _uri('/tracks/import-url'),
+        headers: _headers,
+        body: jsonEncode(body),
+      ).timeout(const Duration(seconds: 12));
+      if (response.statusCode != 200) {
+        throw ApiException(response.statusCode, response.body);
+      }
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      final video = await _youtube.video(url);
+      if (title != null && title.isNotEmpty) video['title'] = title;
+      final existing = await _local.playlist('online:finds');
+      final tracks = List<dynamic>.from(existing?['tracks'] ?? const <dynamic>[]);
+      if (!tracks.any((t) => t is Map && t['id'] == video['id'])) {
+        tracks.add(video);
+      }
+      await _local.upsertPlaylist({
+        'id': 'online:finds',
+        'title': 'Hallados online',
+        'source_url': url,
+        'tracks': tracks,
+      });
+      return {'ok': true, 'id': video['id'], 'title': video['title']};
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> watchList() => _getJson('/watch');
