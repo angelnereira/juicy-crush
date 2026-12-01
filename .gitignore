@@ -7,3 +7,5 @@ app/android/.gradle/
 app/android/local.properties
 *.log
 /tmp/
+# Los artefactos de release se publican localmente; no se versionan en git.
+/releases/

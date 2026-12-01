@@ -22,17 +22,29 @@ arrancaba sin servidor local en `127.0.0.1:18080`. Además el binario embebido
 - `MainActivity` extiende `AudioServiceActivity` para notificación multimedia.
 - `.github/workflows/release.yml` compila el motor ARM64 y publica APK + Release.
 
-## Limitación del entorno actual
+## Resolución del cross-compile (2026-11-30)
 
-El cross-compile a `aarch64-linux-android` **no termina en este equipo**:
+La causa de los timeouts **no fue el código ni la lentitud del filesystem**:
+el wrapper `aarch64-linux-android35-clang` de la instalación local del NDK
+estaba corrupto y se ejecutaba a sí mismo (bucle infinito). Al crear wrappers
+que invocan `clang` real con `--target=aarch64-linux-android35` (y `llvm-ar`),
+el motor compiló con todos los features en **44,81 s**:
 
-- `libsqlite3-sys` tarda >3 min sólo en compilar el amalgamado C con el NDK;
-- el enlazado final del binario consumió >60 min de CPU sin completarse;
-- se probaron perfiles debug/release, con/sin TLS y con/sin SQLite; el cuello
-  está en la toolchain nativa del NDK sobre este filesystem, no en el código.
+```
+target/aarch64-linux-android/debug/juicy-crush
+ELF 64-bit ARM aarch64, Android 35, NDK r27c
+```
 
-Por eso **no hay aún binario ARM64 embebido** y el modo offline real en Android
-queda pendiente de compilarse en una máquina/CI con mejor I/O.
+Se strippeó a 16 MB y se embebió como
+`app/assets/bin/juicy-crush-android-arm64`. El APK de release se construyó
+localmente con ese asset.
+
+## Release local
+
+`releases/v0.1.1/` contiene el APK, el motor ARM64, `SHA256SUMS.txt` y
+`RELEASE_NOTES.md`. Publicado sin GitHub Actions (bloqueo de facturación de la
+cuenta). El push a `origin/main` y del tag `v0.1.1` quedó pendiente porque el
+token de GitHub caducó (`no oauth token found`).
 
 ## Workaround para QA funcional ya disponible
 
@@ -61,5 +73,6 @@ cambios de facturación (requiere humano). El workflow queda listo.
 ## Pendiente para cerrar QA
 
 1. Reconectar el Pixel USB (actualmente `adb devices` está vacío).
-2. Ejecutar el workaround y capturar evidencia de los 6 pasos de QA.
-3. Compilar el motor ARM64 en CI/máquina rápida y repetir el paso 4 (modo avión).
+2. Instalar `releases/v0.1.1/juicy-crush-v0.1.1.apk` y repetir los 6 pasos de QA,
+   incluido el paso 4 (modo avión) con el motor ARM64 ya embebido.
+3. Re-autenticar GitHub (`gh auth login`) para empujar el commit/tag `v0.1.1`.
