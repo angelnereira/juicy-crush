@@ -1,0 +1,97 @@
+{
+  "generatedFrom": "lib/design/tokens.json",
+  "tokenVersion": "m3e-f2w1-1.0.0",
+  "flutter": "ColorScheme.fromSeed(seed: violet, brightness: dark)",
+  "thresholds": {
+    "normal": 4.5,
+    "large": 3.0,
+    "ui": 3.0
+  },
+  "pairs": [
+    {
+      "background": "primary",
+      "foreground": "onPrimary",
+      "ratio": 7.702,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "surface",
+      "foreground": "onSurface",
+      "ratio": 14.346,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "surfaceContainer",
+      "foreground": "onSurface",
+      "ratio": 12.599,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "surfaceContainerLow",
+      "foreground": "onSurface",
+      "ratio": 13.175,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "surfaceContainerHigh",
+      "foreground": "onSurfaceVariant",
+      "ratio": 8.425,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "secondaryContainer",
+      "foreground": "onSecondaryContainer",
+      "ratio": 7.187,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "tertiaryContainer",
+      "foreground": "onTertiaryContainer",
+      "ratio": 7.239,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "error",
+      "foreground": "onError",
+      "ratio": 7.717,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "errorContainer",
+      "foreground": "onErrorContainer",
+      "ratio": 7.239,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "accentOrange",
+      "foreground": "onAccent",
+      "ratio": 9.088,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "surface",
+      "foreground": "accentOrange",
+      "ratio": 9.569,
+      "minimum": 4.5,
+      "pass": true
+    },
+    {
+      "background": "surface",
+      "foreground": "outline",
+      "ratio": 5.886,
+      "minimum": 3.0,
+      "pass": true
+    }
+  ],
+  "allPass": true
+}

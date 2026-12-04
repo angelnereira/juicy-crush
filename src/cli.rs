@@ -6,7 +6,8 @@ use std::sync::Arc;
 use crate::config::Config;
 use crate::downloader::{download_all, DownloadOptions, QualityProfile, Summary};
 use crate::extractor::{dedupe, extract, merge, ExtractOptions};
-use crate::http::{AppState, JobManager};
+use crate::http::paths::{self, LibraryRoot};
+use crate::http::{auth, AppState, JobManager};
 use crate::model::Playlist;
 use crate::output::{print_list, write_manifest, ListFormat};
 use crate::util::{read_url_file, resolve_binary};
@@ -70,6 +71,14 @@ pub struct ServeArgs {
     /// Puerto HTTPS cuando se usa TLS
     #[arg(long, default_value = "8443")]
     pub tls_port: u16,
+
+    /// Lee el token del FD 3 (o, si no existe, de stdin). Nunca por entorno/CLI.
+    #[arg(long)]
+    pub token_from_stdin: bool,
+
+    /// Sólo depuración: permite loopback sin token. Prohibido en release.
+    #[arg(long)]
+    pub allow_anonymous_loopback: bool,
 }
 
 #[derive(Debug, Args)]
@@ -109,13 +118,10 @@ impl Sources {
 
 #[derive(Debug, Args, Clone)]
 pub struct ExtractArgs {
-    /// Archivo de cookies de Netscape (para contenido privado / con restriccion)
+    /// Archivo de cookies de Netscape (sólo CLI local, con autorización;
+    /// nunca se expone por HTTP). `--cookies-from-browser` está prohibido.
     #[arg(long, value_name = "FILE")]
     pub cookies: Option<PathBuf>,
-
-    /// Importar cookies desde el navegador (ej. chrome, firefox)
-    #[arg(long, value_name = "BROWSER")]
-    pub cookies_from_browser: Option<String>,
 
     /// Timeout de red en segundos (default: config / 25)
     #[arg(long, value_name = "SECONDS")]
@@ -124,9 +130,12 @@ pub struct ExtractArgs {
 
 impl ExtractArgs {
     fn to_options(&self, verbose: bool, default_timeout: u64) -> ExtractOptions {
+        if self.cookies.is_some() {
+            eprintln!("# cookies CLI: úsalas sólo con autorización del titular; nunca por HTTP");
+        }
         ExtractOptions {
             cookies: self.cookies.clone(),
-            cookies_from_browser: self.cookies_from_browser.clone(),
+            cookies_from_browser: None,
             socket_timeout: self.socket_timeout.unwrap_or(default_timeout),
             verbose,
         }
@@ -198,38 +207,64 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Serve(args) => {
             let yt = resolve_binary(cli.yt_dlp.as_deref(), "yt-dlp", "YTDLP_BIN")?;
             let ffmpeg = resolve_binary(cli.ffmpeg.as_deref(), "ffmpeg", "FFMPEG_BIN")?;
-            let token = cfg.token().map(str::to_string);
             let data_dir = cfg
                 .data_dir
                 .clone()
                 .unwrap_or_else(crate::store::default_state_path);
+            let out_dir = args.out_dir.unwrap_or_else(|| cfg.out_dir.clone());
+            std::fs::create_dir_all(&out_dir)?;
+            let library_root = LibraryRoot::new(&out_dir)?;
+
+            let tls = match (&args.tls_cert, &args.tls_key) {
+                (Some(cert), Some(key)) => Some((cert.clone(), key.clone())),
+                (None, None) => None,
+                _ => bail!("TLS exige --tls-cert y --tls-key juntos"),
+            };
+            let host = args.host.as_deref().unwrap_or(&cfg.host);
+
+            // V1/V3: token aleatorio por arranque; si la app lo entrega, se lee
+            // por FD 3 o stdin. Jamás por entorno, argumento ni config TOML.
+            let token = if args.token_from_stdin {
+                auth::read_token_from_fd()?
+            } else {
+                let generated = auth::generate_token();
+                write_token_file(&data_dir, &generated)?;
+                Some(generated)
+            };
+            auth::validate_listen(
+                host,
+                token.is_some(),
+                tls.is_some(),
+                args.allow_anonymous_loopback,
+            )?;
+            auth::register_token(token.as_deref().unwrap_or(""));
+
             let watch_interval_secs = cfg.watch_interval_secs;
             let store = Arc::new(crate::store::Store::open(data_dir).await?);
             let jobs = Arc::new(JobManager::new(Arc::clone(&store)));
             let state = AppState {
                 yt_dlp: yt,
                 ffmpeg,
-                default_out_dir: args.out_dir.unwrap_or_else(|| cfg.out_dir.clone()),
+                default_out_dir: out_dir,
                 default_quality: cfg.quality,
                 default_jobs: cfg.jobs,
                 default_max_retries: cfg.max_retries,
                 default_playlist_subdir: cfg.playlist_subdir,
                 token,
+                library_root,
+                grants: Arc::new(paths::GrantStore::default()),
+                allow_anonymous_loopback: args.allow_anonymous_loopback,
                 store,
                 jobs,
                 watch_interval_secs,
                 charts: cfg.charts,
-            };
-            let tls = match (&args.tls_cert, &args.tls_key) {
-                (Some(cert), Some(key)) => Some((cert.clone(), key.clone())),
-                _ => None,
             };
             let port = if tls.is_some() {
                 args.tls_port
             } else {
                 args.port.unwrap_or(cfg.port)
             };
-            crate::http::serve(args.host.as_deref().unwrap_or(&cfg.host), port, state, tls).await
+            crate::http::serve(host, port, state, tls).await
         }
         Command::List(args) => {
             let yt = resolve_binary(cli.yt_dlp.as_deref(), "yt-dlp", "YTDLP_BIN")?;
@@ -313,9 +348,8 @@ pub async fn run(cli: Cli) -> Result<()> {
                 dry_run: args.dry_run,
                 playlist_subdir,
                 embed_thumbnail: !args.no_thumbnail,
-                cookies: args.extract.cookies.clone(),
-                cookies_from_browser: args.extract.cookies_from_browser.clone(),
                 verbose: cli.verbose > 0,
+                cancel: None,
             };
 
             let target = if playlist_subdir {
@@ -343,8 +377,8 @@ pub async fn run(cli: Cli) -> Result<()> {
                 summary.skipped,
                 summary.failed.len()
             );
-            for (_, err) in &summary.failed {
-                eprintln!("#   fallo: {}", err);
+            for failure in &summary.failed {
+                eprintln!("#   fallo [{}]: {}", failure.code, failure.reason);
             }
             if !dl_opts.dry_run {
                 let _ = crate::export::write_playlist_files(
@@ -355,7 +389,7 @@ pub async fn run(cli: Cli) -> Result<()> {
                 )
                 .await;
             }
-            if !summary.failed.is_empty() && !dl_opts.dry_run {
+            if !summary.failed.is_empty() && !dl_opts.dry_run && !summary.cancelled {
                 bail!("{} pista(s) fallaron.", summary.failed.len());
             }
             Ok(())
@@ -370,6 +404,24 @@ pub async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Guarda el token autogenerado con permisos 0600 fuera del repo. Sólo se
+/// imprime la ruta, nunca el valor; la app embebida usa directamente stdin/FD.
+fn write_token_file(data_dir: &std::path::Path, token: &str) -> Result<()> {
+    std::fs::create_dir_all(data_dir)?;
+    let path = data_dir.join("token");
+    std::fs::write(&path, token)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    eprintln!(
+        "# token de arranque guardado con permisos restringidos en {}",
+        path.display()
+    );
+    Ok(())
 }
 
 fn gather(yt: &std::path::Path, urls: &[String], opts: &ExtractOptions) -> Result<Playlist> {

@@ -3,19 +3,23 @@
 
 // Módulos nuevos de la escuadra API/IA. Se declaran aquí con `#[path]` para no
 // tocar `src/lib.rs` (propiedad del integrador). Si el integrador los declara
-// en `lib.rs`, debe quitar estas tres líneas para no duplicar tipos.
+// en `lib.rs`, debe quitar estas líneas para no duplicar tipos.
 #[path = "analysis.rs"]
 pub mod analysis;
-#[path = "recommend.rs"]
-pub mod recommend;
+#[path = "auth.rs"]
+pub mod auth;
 #[path = "music_source.rs"]
 pub mod music_source;
+#[path = "paths.rs"]
+pub mod paths;
+#[path = "recommend.rs"]
+pub mod recommend;
 
 use anyhow::Result;
 use axum::body::Body;
 use axum::extract::{Path, Query, RawQuery, Request, State};
-use axum::http::header::{AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE};
-use axum::http::{Method, StatusCode};
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response, Sse};
@@ -23,30 +27,31 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 #[cfg(feature = "tls")]
 use axum_server::tls_rustls::RustlsConfig;
-use futures_util::{Stream, StreamExt};
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
-use tokio_stream::wrappers::BroadcastStream;
-use tower_http::cors::{Any, CorsLayer};
+use tokio_stream::wrappers::{BroadcastStream, UnboundedReceiverStream};
 
+use self::paths::LibraryRoot;
 use crate::downloader::{
-    download_all, DownloadOptions, ProgressEvent, QualityProfile, Summary,
+    classify_failure, download_all, pending_tracks, DownloadOptions, ProgressEvent, QualityProfile,
+    Summary,
 };
 use crate::export;
 use crate::extractor::{dedupe, extract, merge, ExtractOptions};
 use crate::metrics;
-use music_source::MusicSource;
 use crate::model::{Playlist, Track};
 use crate::store::{self, Job, Store, StoredPlaylist, StoredTrack, WatchEntry};
 use crate::util::normalize_url;
+use music_source::MusicSource;
 
 // ---------------------------------------------------------------------------
 // Estado y trabajos
@@ -61,7 +66,14 @@ pub struct AppState {
     pub default_jobs: usize,
     pub default_max_retries: u32,
     pub default_playlist_subdir: bool,
+    /// Nunca se serializa: sólo se compara en tiempo constante.
     pub token: Option<String>,
+    /// Raíz canonicalizada al arrancar (G4). Toda ruta del cliente se confina.
+    pub library_root: LibraryRoot,
+    /// Grants de un solo uso para importaciones de archivos locales.
+    pub grants: Arc<paths::GrantStore>,
+    /// Sólo depuración: loopback sin token. Nunca en release.
+    pub allow_anonymous_loopback: bool,
     pub store: Arc<Store>,
     pub jobs: Arc<JobManager>,
     pub watch_interval_secs: u64,
@@ -98,10 +110,79 @@ fn online_cache() -> &'static Mutex<HashMap<String, CachedSearch>> {
     ONLINE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-#[derive(Clone, Serialize)]
+/// Señal publicada en el bus SSE. `seq` se asigna en `apply`/`finish_status`,
+/// de modo que el cliente puede deduplicar por `(job_id, seq)`.
+#[derive(Clone)]
+enum JobSignal {
+    Progress(ProgressEvent),
+    Terminal { status: String, result: Value },
+}
+
+#[derive(Clone)]
 struct JobEvent {
     job_id: String,
-    event: ProgressEvent,
+    /// Secuencia asignada por el JobManager al persistir el evento.
+    seq: Option<usize>,
+    signal: JobSignal,
+}
+
+fn is_terminal(status: &str) -> bool {
+    matches!(status, "partial" | "done" | "failed" | "cancelled")
+}
+
+/// Transición final monótona derivada de los contadores del job (no de SSE).
+pub fn derive_job_status(
+    completed: usize,
+    failed: usize,
+    total: usize,
+    cancelled: bool,
+) -> &'static str {
+    if cancelled {
+        "cancelled"
+    } else if failed > 0 && completed > 0 {
+        "partial"
+    } else if failed > 0 {
+        "failed"
+    } else if total > 0 && completed >= total {
+        "done"
+    } else {
+        "running"
+    }
+}
+
+fn sse_event(seq: usize, job_id: &str, signal: &JobSignal) -> Event {
+    let (name, data) = match signal {
+        JobSignal::Progress(e) => (
+            "progress".to_string(),
+            json!({
+                "job_id": job_id, "seq": seq, "index": e.index, "total": e.total,
+                "id": e.id, "title": e.title, "status": e.status, "message": e.message
+            }),
+        ),
+        JobSignal::Terminal { status, result } => (
+            "terminal".to_string(),
+            json!({ "job_id": job_id, "seq": seq, "status": status, "result": result }),
+        ),
+    };
+    Event::default()
+        .event(name)
+        .id(seq.to_string())
+        .retry(Duration::from_millis(3000))
+        .json_data(data)
+        .unwrap_or_else(|_| Event::default().event("heartbeat"))
+}
+
+fn snapshot_event(job: &Job) -> Event {
+    Event::default()
+        .event("snapshot")
+        .id("0")
+        .retry(Duration::from_millis(3000))
+        .json_data(json!({
+            "job_id": job.id, "seq": 0, "status": job.status,
+            "total": job.total, "completed": job.completed, "failed": job.failed,
+            "result": job.result
+        }))
+        .unwrap_or_else(|_| Event::default().event("heartbeat"))
 }
 
 #[derive(Clone)]
@@ -116,11 +197,13 @@ impl JobManager {
         Self { store, tx }
     }
 
+    /// La máquina arranca en `queued`; `running` lo pone el primer evento
+    /// `downloading` (§1 del contrato).
     async fn create(&self, target: String, request: Value) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         let job = Job {
             id: id.clone(),
-            status: "running".into(),
+            status: "queued".into(),
             total: 0,
             completed: 0,
             failed: 0,
@@ -143,47 +226,137 @@ impl JobManager {
     }
 
     async fn apply(&self, ev: JobEvent) {
+        let mut seq = 0usize;
         let _ = self
             .store
             .update_job(&ev.job_id, |job| {
-                match ev.event.status.as_str() {
-                    "ok" | "skipped" => job.completed += 1,
-                    "failed" => job.failed += 1,
-                    _ => {}
-                }
-                job.events.push(ev.event.clone());
-                if job.events.len() > 200 {
-                    let excess = job.events.len() - 200;
-                    job.events.drain(..excess);
+                if let JobSignal::Progress(e) = &ev.signal {
+                    if job.status == "queued"
+                        && (e.status == "downloading" || e.status == "progress")
+                    {
+                        job.status = "running".into();
+                    }
+                    match e.status.as_str() {
+                        "ok" | "skipped" => job.completed += 1,
+                        "failed" => job.failed += 1,
+                        _ => {}
+                    }
+                    job.events.push(e.clone());
+                    if job.events.len() > 200 {
+                        let excess = job.events.len() - 200;
+                        job.events.drain(..excess);
+                    }
+                    seq = job.events.len();
                 }
             })
             .await;
-        let _ = self.tx.send(ev);
+        let _ = self.tx.send(JobEvent {
+            job_id: ev.job_id,
+            seq: Some(seq),
+            signal: ev.signal,
+        });
     }
 
-    async fn finish(&self, id: &str, ok: bool, result: Value) {
-        self.finish_status(id, if ok { "done" } else { "failed" }, result)
-            .await;
-    }
-
+    /// Estado final derivado del job (contadores), nunca del cierre del SSE.
     async fn finish_status(&self, id: &str, status: &str, result: Value) {
+        let mut emit = false;
         let _ = self
             .store
             .update_job(id, |j| {
-                j.status = status.to_string();
-                j.result = Some(result);
+                j.result = Some(result.clone());
+                if !is_terminal(&j.status) {
+                    j.status = status.to_string();
+                    emit = true;
+                }
             })
             .await;
+        if emit {
+            let seq = self.get(id).await.map(|j| j.events.len() + 1).unwrap_or(1);
+            let _ = self.tx.send(JobEvent {
+                job_id: id.to_string(),
+                seq: Some(seq),
+                signal: JobSignal::Terminal {
+                    status: status.to_string(),
+                    result,
+                },
+            });
+        }
     }
 
-    /// Marca el job como cancelado y levanta la bandera que consultan las
-    /// tareas de análisis/importación entre etapas.
+    async fn finish_download(&self, id: &str, summary: &Summary, target: &str, tracks: usize) {
+        let completed = summary.downloaded + summary.skipped;
+        let cancelled = summary.cancelled || cancel_flag(id).load(Ordering::Relaxed);
+        let partial = !summary.failed.is_empty() && completed > 0;
+        let status = derive_job_status(
+            completed,
+            summary.failed.len(),
+            tracks.max(completed),
+            cancelled,
+        );
+        let message = match status {
+            "cancelled" => "Importación cancelada".to_string(),
+            "partial" => format!(
+                "{} de {} importadas, {} fallaron",
+                completed,
+                tracks.max(completed),
+                summary.failed.len()
+            ),
+            "failed" => "No se pudo completar la importación".to_string(),
+            _ => format!("{completed} de {tracks} importadas"),
+        };
+        let result = json!({
+            "ok": summary.failed.is_empty() && !cancelled,
+            "partial": partial,
+            "total": tracks,
+            "completed": completed,
+            "failed": summary.failed,
+            "failed_count": summary.failed.len(),
+            "target": target,
+            "message": message
+        });
+        self.finish_status(id, status, result).await;
+    }
+
+    async fn finish_value(&self, id: &str, ok: bool, result: Value) {
+        let status = if cancel_flag(id).load(Ordering::Relaxed) {
+            "cancelled"
+        } else if ok {
+            "done"
+        } else {
+            "failed"
+        };
+        self.finish_status(id, status, result).await;
+    }
+
+    async fn finish_error(&self, id: &str, error: &ApiError) {
+        let status = if cancel_flag(id).load(Ordering::Relaxed) {
+            "cancelled"
+        } else {
+            "failed"
+        };
+        let failure = classify_failure(&error.1, "job", 0, 0, None, None);
+        let result = json!({
+            "ok": false, "partial": false, "failed": [failure], "message": error.1
+        });
+        self.finish_status(id, status, result).await;
+    }
+
+    /// Idempotente: si ya es terminal no cambia el estado. Levanta la bandera
+    /// que consultan `download_all`, la importación y el análisis.
     async fn cancel(&self, id: &str) {
         cancel_flag(id).store(true, Ordering::Relaxed);
         if let Some(job) = self.store.get_job(id).await {
-            if job.status == "running" {
-                self.finish_status(id, "cancelled", json!({ "cancelled": true }))
-                    .await;
+            if !is_terminal(&job.status) {
+                self.finish_status(
+                    id,
+                    "cancelled",
+                    json!({
+                        "ok": false, "partial": false, "cancelled": true,
+                        "completed": job.completed, "failed": job.failed,
+                        "message": "Importación cancelada"
+                    }),
+                )
+                .await;
             }
         }
     }
@@ -210,6 +383,15 @@ pub async fn serve(
     state: AppState,
     tls: Option<(PathBuf, PathBuf)>,
 ) -> Result<()> {
+    // G2: se valida antes de abrir el socket; falla el arranque si falta token
+    // o si una dirección no loopback no tiene TLS.
+    auth::validate_listen(
+        host,
+        state.token.is_some(),
+        tls.is_some(),
+        state.allow_anonymous_loopback,
+    )?;
+    auth::register_token(state.token.as_deref().unwrap_or(""));
     let state = Arc::new(state);
     let watcher_state = Arc::clone(&state);
     let interval = state.watch_interval_secs;
@@ -222,8 +404,8 @@ pub async fn serve(
         {
             install_tls_provider();
             let config = RustlsConfig::from_pem_file(cert, key).await?;
-            println!(
-                "juicy-crush API HTTPS en https://{}:{}/  (GET /health, /list, /jobs; POST /download)",
+            eprintln!(
+                "juicy-crush API HTTPS en https://{}:{}/  (token obligatorio; GET /health público)",
                 host, port
             );
             axum_server::bind_rustls(addr, config)
@@ -237,8 +419,8 @@ pub async fn serve(
         }
     } else {
         let listener = tokio::net::TcpListener::bind(addr).await?;
-        println!(
-            "juicy-crush API en http://{}:{}/  (GET /health, /list, /jobs; POST /download)",
+        eprintln!(
+            "juicy-crush API en http://{}:{}/  (token obligatorio; GET /health público)",
             host, port
         );
         axum::serve(listener, app).await?;
@@ -246,13 +428,9 @@ pub async fn serve(
     Ok(())
 }
 
-/// Router publico para pruebas de integracion.
+/// Router publico para pruebas de integracion. Sin `CorsLayer` global: la UI
+/// nativa no necesita CORS y una UI web only obtiene cabeceras de una allowlist.
 pub fn router(state: Arc<AppState>) -> Router {
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
-        .allow_headers([CONTENT_TYPE, AUTHORIZATION]);
-
     Router::new()
         .route("/health", get(health))
         .route("/list", get(list_query).post(list_json))
@@ -261,6 +439,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/jobs/{id}", get(get_job))
         .route("/jobs/{id}/events", get(job_events))
         .route("/jobs/{id}/retry", post(retry_job))
+        .route("/jobs/{id}/resume", post(resume_job))
         .route("/jobs/{id}/cancel", post(cancel_job))
         .route("/files", get(list_files))
         .route("/file", get(get_file))
@@ -282,6 +461,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/playlists/{id}/export",
             get(export_playlist_text).post(export_playlist_files),
         )
+        .route("/library/grants", post(issue_import_grant))
         .route("/library/import", post(import_local_file))
         .route("/metrics/refresh", post(refresh_metrics_handler))
         .route("/tracks/{id}/metrics", get(track_metrics))
@@ -299,7 +479,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/watch/check", post(check_watch))
         .route("/watch/{id}", delete(delete_watch))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
-        .layer(cors)
+        .layer(middleware::from_fn(verify_host_origin))
         .with_state(state)
 }
 
@@ -307,22 +487,72 @@ pub fn router(state: Arc<AppState>) -> Router {
 // Autenticacion y errores
 // ---------------------------------------------------------------------------
 
+/// G1: `Authorization: Bearer` en TODAS las rutas salvo `/health`.
+/// G3: el token nunca se escribe en la respuesta ni en logs.
 async fn auth(State(st): State<Arc<AppState>>, req: Request, next: Next) -> Response {
-    if let Some(token) = st.token.as_deref() {
-        let provided = req
-            .headers()
-            .get(AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "));
-        if provided != Some(token) {
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({ "error": "token invalido o ausente" })),
-            )
-                .into_response();
-        }
+    if req.uri().path() == "/health" {
+        return next.run(req).await;
+    }
+    if !auth::bearer_ok(req.headers(), st.token.as_deref()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "code": "E_AUTH",
+                "error": "Conexión local no autorizada",
+                "action": "Comprueba la conexión con la app y vuelve a intentarlo."
+            })),
+        )
+            .into_response();
     }
     next.run(req).await
+}
+
+/// G1/G2: Host y Origin se verifican en cada petición contra una allowlist
+/// exacta; nunca se emite `Access-Control-Allow-Origin: *`.
+async fn verify_host_origin(req: Request, next: Next) -> Response {
+    let allowed = auth::allowed_origins();
+    if !auth::origin_ok(req.headers(), &allowed) || !auth::host_ok(req.headers()) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "code": "E_FORBIDDEN_PATH",
+                "error": "Origen no permitido",
+                "action": "Usa la aplicación o un origen configurado."
+            })),
+        )
+            .into_response();
+    }
+    let origin = req
+        .headers()
+        .get("origin")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    if req.method() == axum::http::Method::OPTIONS {
+        let mut res = StatusCode::NO_CONTENT.into_response();
+        if let Some(o) = origin.filter(|o| allowed.iter().any(|a| a == o)) {
+            res.headers_mut().insert(
+                "access-control-allow-origin",
+                o.parse().expect("origen válido"),
+            );
+            res.headers_mut()
+                .insert("vary", "Origin".parse().expect("válido"));
+        }
+        return res;
+    }
+    let mut res = next.run(req).await;
+    // `Json` de axum responde 422 ante un DTO inválido; el contrato exige 400.
+    if res.status() == StatusCode::UNPROCESSABLE_ENTITY {
+        *res.status_mut() = StatusCode::BAD_REQUEST;
+    }
+    if let Some(o) = origin.filter(|o| allowed.iter().any(|a| a == o)) {
+        res.headers_mut().insert(
+            "access-control-allow-origin",
+            o.parse().expect("origen válido"),
+        );
+        res.headers_mut()
+            .insert("vary", "Origin".parse().expect("válido"));
+    }
+    res
 }
 
 #[derive(Debug)]
@@ -336,24 +566,46 @@ impl IntoResponse for ApiError {
 
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            auth::redact(&e.to_string()),
+        )
     }
 }
 
 impl From<serde_json::Error> for ApiError {
     fn from(e: serde_json::Error) -> Self {
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            auth::redact(&e.to_string()),
+        )
     }
 }
 
 impl From<std::io::Error> for ApiError {
     fn from(e: std::io::Error) -> Self {
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            auth::redact(&e.to_string()),
+        )
     }
 }
 
 fn bad<T>(msg: impl Into<String>) -> Result<T, ApiError> {
     Err(ApiError(StatusCode::BAD_REQUEST, msg.into()))
+}
+
+fn path_error(error: paths::PathError) -> ApiError {
+    let status = match error {
+        paths::PathError::Invalid | paths::PathError::Expired => StatusCode::BAD_REQUEST,
+        paths::PathError::OutsideLibrary => StatusCode::FORBIDDEN,
+        paths::PathError::NotFound => StatusCode::NOT_FOUND,
+    };
+    human_error(
+        status,
+        error.message(),
+        "Usa una ruta relativa dentro de tu biblioteca.",
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -380,31 +632,14 @@ fn human_error(status: StatusCode, problem: &str, action: &str) -> ApiError {
 /// Resuelve una ruta relativa dentro de `root`, rechazando `..` y rutas
 /// absolutas. No expone la ruta canonica del servidor en la respuesta.
 async fn resolve_library_path(root: &FsPath, rel: &str) -> Result<PathBuf, ApiError> {
-    let candidate = PathBuf::from(rel);
-    if candidate.is_absolute()
-        || candidate
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir))
-    {
-        return Err(human_error(
-            StatusCode::BAD_REQUEST,
-            "La ruta indicada no es válida",
-            "Usa una ruta relativa dentro de la biblioteca.",
-        ));
-    }
-    let root_canon = tokio::fs::canonicalize(root).await.ok();
-    let target = root.join(&candidate);
-    let target_canon = tokio::fs::canonicalize(&target).await.ok();
-    if let (Some(a), Some(b)) = (root_canon, target_canon) {
-        if !b.starts_with(a) {
-            return Err(human_error(
-                StatusCode::FORBIDDEN,
-                "El archivo no está dentro de la biblioteca",
-                "Importa el archivo desde la carpeta de la app.",
-            ));
-        }
-    }
-    Ok(target)
+    let root = LibraryRoot::new(root).map_err(|_| {
+        human_error(
+            StatusCode::NOT_FOUND,
+            "No encontramos tu biblioteca",
+            "Comprueba la carpeta de la app y vuelve a intentarlo.",
+        )
+    })?;
+    root.safe(rel, false).map_err(path_error)
 }
 
 fn ffprobe_path(ffmpeg: &FsPath) -> PathBuf {
@@ -455,13 +690,25 @@ fn find_info_sidecar(out_dir: &FsPath, track_id: &str) -> Option<Value> {
 async fn rehydrate_local_metadata(st: &Arc<AppState>) {
     let links = export::read_link_index(&st.default_out_dir);
     let data = st.store.snapshot().await;
-    let mut current: HashMap<String, (Option<f64>, Option<String>, Option<String>, Vec<store::CuePoint>)> =
-        HashMap::new();
+    let mut current: HashMap<
+        String,
+        (
+            Option<f64>,
+            Option<String>,
+            Option<String>,
+            Vec<store::CuePoint>,
+        ),
+    > = HashMap::new();
     for playlist in data.playlists.values() {
         for track in &playlist.tracks {
             current.insert(
                 track.id.clone(),
-                (track.bpm, track.musical_key.clone(), track.genre.clone(), track.cue_points.clone()),
+                (
+                    track.bpm,
+                    track.musical_key.clone(),
+                    track.genre.clone(),
+                    track.cue_points.clone(),
+                ),
             );
         }
     }
@@ -478,7 +725,12 @@ async fn rehydrate_local_metadata(st: &Arc<AppState>) {
                 .iter()
                 .find(|a| a.field == "bpm")
                 .and_then(|a| a.value.as_f64())
-                .or_else(|| sidecar.as_ref().and_then(|s| s.get("bpm")).and_then(Value::as_f64))
+                .or_else(|| {
+                    sidecar
+                        .as_ref()
+                        .and_then(|s| s.get("bpm"))
+                        .and_then(Value::as_f64)
+                })
             {
                 patch.insert("bpm".into(), json!(v));
             }
@@ -489,13 +741,22 @@ async fn rehydrate_local_metadata(st: &Arc<AppState>) {
                 .iter()
                 .find(|a| a.field == "musical_key")
                 .and_then(|a| a.value.as_str())
-                .or_else(|| sidecar.as_ref().and_then(|s| s.get("musical_key")).and_then(Value::as_str))
+                .or_else(|| {
+                    sidecar
+                        .as_ref()
+                        .and_then(|s| s.get("musical_key"))
+                        .and_then(Value::as_str)
+                })
             {
                 patch.insert("musical_key".into(), json!(v));
             }
         }
         if genre.is_none() {
-            if let Some(v) = sidecar.as_ref().and_then(|s| s.get("genre")).and_then(Value::as_str) {
+            if let Some(v) = sidecar
+                .as_ref()
+                .and_then(|s| s.get("genre"))
+                .and_then(Value::as_str)
+            {
                 patch.insert("genre".into(), json!(v));
             }
         }
@@ -536,17 +797,15 @@ fn parse_query_urls(raw: Option<&str>) -> Vec<String> {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListBody {
     pub urls: Vec<String>,
-    #[serde(default)]
-    pub cookies: Option<PathBuf>,
-    #[serde(default)]
-    pub cookies_from_browser: Option<String>,
     #[serde(default = "default_timeout")]
     pub socket_timeout: u64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct DownloadBody {
     pub urls: Vec<String>,
     #[serde(default)]
@@ -568,10 +827,6 @@ pub struct DownloadBody {
     /// true = esperar y devolver el resumen; false = crear un job (default).
     #[serde(default)]
     pub wait: bool,
-    #[serde(default)]
-    pub cookies: Option<PathBuf>,
-    #[serde(default)]
-    pub cookies_from_browser: Option<String>,
     #[serde(default = "default_timeout")]
     pub socket_timeout: u64,
 }
@@ -587,10 +842,36 @@ pub struct DownloadResponse {
 
 #[derive(Debug, Deserialize)]
 struct FilesQuery {
+    /// Subruta relativa bajo `library_root`; nunca una raíz arbitraria.
     #[serde(default)]
-    dir: Option<PathBuf>,
+    dir: Option<String>,
     #[serde(default)]
     path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrantBody {
+    /// Ruta absoluta elegida por el usuario en el selector local.
+    path: String,
+}
+
+/// Sólo campos allowlist se guardan en `job.request` (V3.e).
+pub fn sanitize_download_request(body: &DownloadBody) -> Value {
+    json!({
+        "kind": "download",
+        "urls": body.urls,
+        "out_dir": body.out_dir,
+        "quality": body.quality,
+        "jobs": body.jobs,
+        "wait": false,
+        "playlist_subdir": body.playlist_subdir,
+        "max_retries": body.max_retries,
+        "overwrite": body.overwrite,
+        "dry_run": body.dry_run,
+        "no_thumbnail": body.no_thumbnail,
+        "socket_timeout": body.socket_timeout
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -598,14 +879,12 @@ struct FilesQuery {
 // ---------------------------------------------------------------------------
 
 async fn health(State(st): State<Arc<AppState>>) -> Json<Value> {
+    // V2: /health no revela rutas absolutas ni binaries del servidor.
     Json(json!({
         "status": "ok",
         "service": "juicy-crush",
         "version": env!("CARGO_PKG_VERSION"),
-        "auth": st.token.is_some(),
-        "yt_dlp": st.yt_dlp.to_string_lossy(),
-        "ffmpeg": st.ffmpeg.to_string_lossy(),
-        "default_out_dir": st.default_out_dir.to_string_lossy(),
+        "auth": st.token.is_some() || !st.allow_anonymous_loopback,
         "defaults": {
             "quality": st.default_quality,
             "jobs": st.default_jobs,
@@ -640,8 +919,8 @@ async fn list_json(
         &st,
         body.urls,
         ExtractOptions {
-            cookies: body.cookies,
-            cookies_from_browser: body.cookies_from_browser,
+            cookies: None,
+            cookies_from_browser: None,
             socket_timeout: body.socket_timeout,
             verbose: false,
         },
@@ -683,7 +962,7 @@ async fn do_list(
 async fn download_json(
     State(st): State<Arc<AppState>>,
     Json(body): Json<DownloadBody>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Response, ApiError> {
     if body.urls.is_empty() {
         return bad("Debes enviar al menos una URL en 'urls'.");
     }
@@ -709,39 +988,71 @@ async fn download_json(
             subdir,
             &body,
             None,
+            None,
         );
         let summary = download_all(&st.yt_dlp, &st.ffmpeg, &playlist, &dl_opts)
             .await
             .map_err(ApiError::from)?;
         let _ = export::write_playlist_files(&st.store, &playlist, &out_dir, subdir).await;
         return Ok(Json(serde_json::to_value(DownloadResponse {
-            ok: summary.failed.is_empty(),
+            ok: summary.failed.is_empty() && !summary.cancelled,
             tracks: playlist.tracks.len(),
             target,
             summary,
             elapsed_ms: started.elapsed().as_millis(),
-        })?));
+        })?)
+        .into_response());
     }
 
     let job_id = st
         .jobs
-        .create(out_dir.display().to_string(), serde_json::to_value(&body)?)
+        .create(
+            out_dir.display().to_string(),
+            sanitize_download_request(&body),
+        )
         .await;
+    spawn_download_job(Arc::clone(&st), body, None, job_id.clone());
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "job_id": job_id,
+            "status": "queued",
+            "poll": format!("/jobs/{}", job_id),
+            "stream": format!("/jobs/{}/events", job_id)
+        })),
+    )
+        .into_response())
+}
 
-    let task_state = Arc::clone(&st);
-    let task_body = body.clone();
-    let task_job = job_id.clone();
+/// Ejecuta un job de descarga; `preset` permite reanudar reutilizando el
+/// request original y sólo los ítems pendientes.
+fn spawn_download_job(
+    st: Arc<AppState>,
+    body: DownloadBody,
+    preset: Option<Playlist>,
+    job_id: String,
+) {
+    let out_dir = body
+        .out_dir
+        .clone()
+        .unwrap_or_else(|| st.default_out_dir.clone());
+    let subdir = body.playlist_subdir.unwrap_or(st.default_playlist_subdir);
+    let quality = QualityProfile::parse(body.quality.as_deref().unwrap_or(&st.default_quality));
+    let jobs = body.jobs.unwrap_or(st.default_jobs).max(1);
+    let max_retries = body.max_retries.unwrap_or(st.default_max_retries);
+    let task_job = job_id;
     tokio::spawn(async move {
         let (ptx, mut prx) = mpsc::unbounded_channel::<ProgressEvent>();
         let forwarder = {
-            let manager = task_state.jobs.clone();
+            let manager = st.jobs.clone();
             let id = task_job.clone();
             tokio::spawn(async move {
                 while let Some(event) = prx.recv().await {
                     manager
                         .apply(JobEvent {
                             job_id: id.clone(),
-                            event,
+                            signal: JobSignal::Progress(event),
+                            seq: None,
                         })
                         .await;
                 }
@@ -749,13 +1060,13 @@ async fn download_json(
         };
 
         let outcome = async {
-            let playlist = extract_all(&task_state, &task_body).await?;
+            let playlist = match &preset {
+                Some(p) => p.clone(),
+                None => extract_all(&st, &body).await?,
+            };
             let target = resolve_target(&out_dir, subdir, &playlist);
-            task_state.jobs.set_target(&task_job, target.clone()).await;
-            task_state
-                .jobs
-                .set_total(&task_job, playlist.tracks.len())
-                .await;
+            st.jobs.set_target(&task_job, target.clone()).await;
+            st.jobs.set_total(&task_job, playlist.tracks.len()).await;
 
             let dl_opts = build_download_options(
                 out_dir.clone(),
@@ -763,52 +1074,33 @@ async fn download_json(
                 quality,
                 max_retries,
                 subdir,
-                &task_body,
+                &body,
                 Some(ptx.clone()),
+                Some(cancel_flag(&task_job)),
             );
-            let summary =
-                download_all(&task_state.yt_dlp, &task_state.ffmpeg, &playlist, &dl_opts).await?;
-            let _ =
-                export::write_playlist_files(&task_state.store, &playlist, &out_dir, subdir).await;
-            Ok::<_, ApiError>(serde_json::to_value(DownloadResponse {
-                ok: summary.failed.is_empty(),
-                tracks: playlist.tracks.len(),
-                target,
-                summary,
-                elapsed_ms: 0,
-            })?)
+            let summary = download_all(&st.yt_dlp, &st.ffmpeg, &playlist, &dl_opts).await?;
+            let _ = export::write_playlist_files(&st.store, &playlist, &out_dir, subdir).await;
+            Ok::<_, ApiError>((summary, target, playlist.tracks.len()))
         }
         .await;
 
         drop(ptx);
         forwarder.await.ok();
-
         match outcome {
-            Ok(value) => {
-                let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
-                task_state.jobs.finish(&task_job, ok, value).await;
-            }
-            Err(e) => {
-                task_state
-                    .jobs
-                    .finish(&task_job, false, json!({ "error": e.1 }))
+            Ok((summary, target, tracks)) => {
+                st.jobs
+                    .finish_download(&task_job, &summary, &target, tracks)
                     .await;
             }
+            Err(e) => st.jobs.finish_error(&task_job, &e).await,
         }
     });
-
-    Ok(Json(json!({
-        "job_id": job_id,
-        "status": "running",
-        "poll": format!("/jobs/{}", job_id),
-        "stream": format!("/jobs/{}/events", job_id)
-    })))
 }
 
 async fn extract_all(st: &Arc<AppState>, body: &DownloadBody) -> Result<Playlist, ApiError> {
     let opts = ExtractOptions {
-        cookies: body.cookies.clone(),
-        cookies_from_browser: body.cookies_from_browser.clone(),
+        cookies: None,
+        cookies_from_browser: None,
         socket_timeout: body.socket_timeout,
         verbose: false,
     };
@@ -882,6 +1174,7 @@ fn build_download_options(
     playlist_subdir: bool,
     body: &DownloadBody,
     progress: Option<mpsc::UnboundedSender<ProgressEvent>>,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> DownloadOptions {
     DownloadOptions {
         out_dir,
@@ -893,9 +1186,8 @@ fn build_download_options(
         dry_run: body.dry_run,
         playlist_subdir,
         embed_thumbnail: !body.no_thumbnail,
-        cookies: body.cookies.clone(),
-        cookies_from_browser: body.cookies_from_browser.clone(),
         verbose: false,
+        cancel,
     }
 }
 
@@ -903,43 +1195,121 @@ async fn list_jobs(State(st): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({ "jobs": st.jobs.all().await }))
 }
 
+/// Respaldo a polling (T3): el cliente obtiene el estado final del job, nunca
+/// del cierre del stream. Incluye backoff sugerido 2→4→8→10 s y tope de 3
+/// reconexiones antes de abandonar SSE.
 async fn get_job(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> Result<Json<Job>, ApiError> {
-    st.jobs
+) -> Result<Json<Value>, ApiError> {
+    let job = st
+        .jobs
         .get(&id)
         .await
-        .map(Json)
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "job no encontrado".into()))
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "job no encontrado".into()))?;
+    let mut value = serde_json::to_value(job).map_err(ApiError::from)?;
+    value["poll"] = json!({
+        "url": format!("/jobs/{id}"),
+        "backoff_ms": [2000, 4000, 8000, 10000],
+        "max_reconnect": 3,
+        "timeout_ms": 45000
+    });
+    value["stream"] = json!(format!("/jobs/{id}/events"));
+    Ok(Json(value))
 }
 
+/// SSE con snapshot inicial, `Last-Event-ID`, heartbeat ≤15 s y evento
+/// `terminal`. Cada evento lleva `id: <seq>` y `retry: 3000`.
 async fn job_events(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    if st.jobs.get(&id).await.is_none() {
-        return Err(ApiError(StatusCode::NOT_FOUND, "job no encontrado".into()));
-    }
-    let rx = st.jobs.tx.subscribe();
-    let wanted = id;
-    let stream = BroadcastStream::new(rx).filter_map(move |item| {
-        let id = wanted.clone();
-        async move {
-            match item {
-                Ok(ev) if ev.job_id == id => {
-                    let status = ev.event.status.clone();
-                    Event::default()
-                        .event(status)
-                        .json_data(ev.event)
-                        .ok()
-                        .map(Ok)
+    headers: HeaderMap,
+) -> Result<Sse<UnboundedReceiverStream<Result<Event, Infallible>>>, ApiError> {
+    let live_rx = st.jobs.tx.subscribe();
+    let job = st
+        .jobs
+        .get(&id)
+        .await
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "job no encontrado".into()))?;
+    let last = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0);
+    let (tx, rx) = mpsc::unbounded_channel::<Result<Event, Infallible>>();
+    let wanted = id.clone();
+    tokio::spawn(async move {
+        if tx.send(Ok(snapshot_event(&job))).is_err() {
+            return;
+        }
+        for (idx, ev) in job.events.iter().enumerate() {
+            let seq = idx + 1;
+            if seq > last
+                && tx
+                    .send(Ok(sse_event(
+                        seq,
+                        &wanted,
+                        &JobSignal::Progress(ev.clone()),
+                    )))
+                    .is_err()
+            {
+                return;
+            }
+        }
+        let max_seq = job.events.len() + usize::from(job.result.is_some());
+        if last > max_seq {
+            let _ = tx.send(Ok(snapshot_event(&job))); // hueco: snapshot nuevo
+        }
+        if let Some(result) = &job.result {
+            let seq = job.events.len() + 1;
+            if seq > last {
+                let _ = tx.send(Ok(sse_event(
+                    seq,
+                    &wanted,
+                    &JobSignal::Terminal {
+                        status: job.status.clone(),
+                        result: result.clone(),
+                    },
+                )));
+            }
+        }
+
+        let mut live = BroadcastStream::new(live_rx);
+        let mut ticker = tokio::time::interval(Duration::from_secs(15));
+        ticker.tick().await; // el primer tick es inmediato; lo consumimos
+        let mut seen: HashSet<usize> = (0..=max_seq).collect();
+        loop {
+            tokio::select! {
+                item = live.next() => {
+                    match item {
+                        Some(Ok(ev)) if ev.job_id == wanted => {
+                            if let Some(seq) = ev.seq {
+                                if seq > last && seen.insert(seq) {
+                                    if tx.send(Ok(sse_event(seq, &wanted, &ev.signal))).is_err() {
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                        Some(Err(_)) => continue,
+                        None => return,
+                        _ => {}
+                    }
                 }
-                _ => None,
+                _ = ticker.tick() => {
+                    let heartbeat = Event::default()
+                        .event("heartbeat")
+                        .json_data(json!({ "job_id": wanted, "at": store::now() }));
+                    if let Ok(ev) = heartbeat {
+                        if tx.send(Ok(ev)).is_err() {
+                            return;
+                        }
+                    }
+                }
             }
         }
     });
-    Ok(Sse::new(stream))
+    Ok(Sse::new(UnboundedReceiverStream::new(rx)))
 }
 
 fn collect_mp3(dir: &FsPath, base: &FsPath, out: &mut Vec<Value>) {
@@ -962,8 +1332,13 @@ fn collect_mp3(dir: &FsPath, base: &FsPath, out: &mut Vec<Value>) {
     }
 }
 
-async fn list_files(State(st): State<Arc<AppState>>, Query(q): Query<FilesQuery>) -> Json<Value> {
-    let root = q.dir.unwrap_or_else(|| st.default_out_dir.clone());
+async fn list_files(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<FilesQuery>,
+) -> Result<Json<Value>, ApiError> {
+    // `dir` es una subruta relativa bajo library_root; nunca una raíz libre.
+    let dir = q.dir.as_deref().unwrap_or("");
+    let root = st.library_root.safe(dir, false).map_err(path_error)?;
     let mut files = Vec::new();
     collect_mp3(&root, &root, &mut files);
     files.sort_by(|a, b| {
@@ -971,11 +1346,11 @@ async fn list_files(State(st): State<Arc<AppState>>, Query(q): Query<FilesQuery>
             .and_then(Value::as_str)
             .cmp(&b.get("path").and_then(Value::as_str))
     });
-    Json(json!({
-        "dir": root.to_string_lossy(),
+    Ok(Json(json!({
+        "dir": dir,
         "count": files.len(),
         "files": files
-    }))
+    })))
 }
 
 async fn get_file(
@@ -983,22 +1358,11 @@ async fn get_file(
     Query(q): Query<FilesQuery>,
 ) -> Result<Response, ApiError> {
     let Some(rel) = q.path.as_deref() else {
-        return bad("Falta 'path' (ruta relativa dentro de out_dir).");
+        return bad("Falta 'path' (ruta relativa dentro de la biblioteca).");
     };
-    let root = q.dir.unwrap_or_else(|| st.default_out_dir.clone());
-    let root_canon = tokio::fs::canonicalize(&root)
-        .await
-        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "directorio no encontrado".into()))?;
-    let candidate = root.join(rel);
-    let target = tokio::fs::canonicalize(&candidate)
-        .await
-        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "archivo no encontrado".into()))?;
-    if !target.starts_with(&root_canon) {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "ruta fuera de out_dir".into(),
-        ));
-    }
+    // La raíz sale del estado, jamás de `Query.dir`.
+    let target = st.library_root.safe(rel, false).map_err(path_error)?;
+    let target = st.library_root.revalidate(&target).map_err(path_error)?;
     let bytes = tokio::fs::read(&target).await.map_err(ApiError::from)?;
     let name = target
         .file_name()
@@ -1118,8 +1482,10 @@ struct MetadataExportBody {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct LocalImportBody {
-    path: String,
+    /// Grant efímero emitido por el selector; la ruta nunca viaja por HTTP.
+    grant_id: String,
     /// Si se indica, el MP3 se vincula a esta pista existente (sin duplicarla).
     #[serde(default)]
     track_id: Option<String>,
@@ -1274,9 +1640,8 @@ async fn refresh_playlist(
             dry_run: false,
             playlist_subdir: st.default_playlist_subdir,
             embed_thumbnail: true,
-            cookies: None,
-            cookies_from_browser: None,
             verbose: false,
+            cancel: None,
         };
         let _ = download_all(&st.yt_dlp, &st.ffmpeg, &playlist, &dl_opts).await;
     }
@@ -1612,6 +1977,7 @@ async fn export_playlist_files(
 async fn import_local_core(
     st: &Arc<AppState>,
     body: LocalImportBody,
+    source: PathBuf,
     progress: Option<&(dyn Fn(u8, &str) + Send + Sync)>,
     cancel: &AtomicBool,
 ) -> Result<Value, ApiError> {
@@ -1622,7 +1988,7 @@ async fn import_local_core(
     };
     let stopped = || cancel.load(Ordering::Relaxed);
     let LocalImportBody {
-        path,
+        grant_id: _,
         track_id,
         wait: _,
         title,
@@ -1640,14 +2006,6 @@ async fn import_local_core(
             "Vuelve a iniciarla cuando quieras.",
         ));
     }
-    if path.trim().is_empty() {
-        return Err(human_error(
-            StatusCode::BAD_REQUEST,
-            "No se indicó ningún archivo",
-            "Selecciona un archivo MP3 de tu dispositivo.",
-        ));
-    }
-    let source = PathBuf::from(&path);
     if !source.is_file() {
         return Err(human_error(
             StatusCode::BAD_REQUEST,
@@ -1695,14 +2053,12 @@ async fn import_local_core(
         ),
         None => {
             let id = format!("local:{}", uuid::Uuid::new_v4());
-            let title = title
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| {
-                    source
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| id.clone())
-                });
+            let title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
+                source
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| id.clone())
+            });
             (id, title, None, None)
         }
     };
@@ -1715,13 +2071,17 @@ async fn import_local_core(
     let base = if st.default_playlist_subdir {
         playlist_title
             .as_ref()
-            .map(|t| st.default_out_dir.join(sanitize_filename::sanitize(t.trim())))
+            .map(|t| {
+                st.default_out_dir
+                    .join(sanitize_filename::sanitize(t.trim()))
+            })
             .unwrap_or_else(|| st.default_out_dir.clone())
     } else {
         st.default_out_dir.clone()
     };
     let mut destination = base.join(format!("{stem}.mp3"));
-    let same_hash = |p: &PathBuf| export::sha256_file(p).ok().as_deref() == Some(source_hash.as_str());
+    let same_hash =
+        |p: &PathBuf| export::sha256_file(p).ok().as_deref() == Some(source_hash.as_str());
     if destination.exists() && !same_hash(&destination) {
         destination = base.join(format!("{stem}-{}.mp3", &source_hash[..8]));
     }
@@ -1734,6 +2094,9 @@ async fn import_local_core(
             ));
         }
         report(35, "copiando archivo");
+        // Revalidación justo antes de escribir (cierra la ventana TOCTOU).
+        let destination = paths::ensure_writable(&st.library_root, &destination)
+            .map_err(|_| path_error(paths::PathError::OutsideLibrary))?;
         let verified = export::copy_verified(&source, &destination).map_err(|_| {
             human_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -1806,9 +2169,7 @@ async fn import_local_core(
         .unwrap_or_default();
     for assertion in imported.assertions {
         if !assertions.iter().any(|a| {
-            a.field == assertion.field
-                && a.origin == assertion.origin
-                && a.value == assertion.value
+            a.field == assertion.field && a.origin == assertion.origin && a.value == assertion.value
         }) {
             assertions.push(assertion);
         }
@@ -1863,17 +2224,15 @@ async fn import_local_core(
         }
         if old.musical_key.is_none() {
             if let Some(v) = musical_key.or_else(|| {
-                assertion_value("musical_key")
-                    .and_then(|v| v.as_str().map(str::to_string))
+                assertion_value("musical_key").and_then(|v| v.as_str().map(str::to_string))
             }) {
                 patch.insert("musical_key".into(), json!(v));
             }
         }
         if old.genre.is_none() {
-            if let Some(v) = genre.or_else(|| {
-                assertion_value("genre")
-                    .and_then(|v| v.as_str().map(str::to_string))
-            }) {
+            if let Some(v) = genre
+                .or_else(|| assertion_value("genre").and_then(|v| v.as_str().map(str::to_string)))
+            {
                 patch.insert("genre".into(), json!(v));
             }
         }
@@ -1885,15 +2244,14 @@ async fn import_local_core(
             id: id.clone(),
             title: title.clone(),
             url: format!("file://{file_rel}"),
-            channel: assertion_value("artist")
-                .and_then(|v| v.as_str().map(str::to_string)),
+            channel: assertion_value("artist").and_then(|v| v.as_str().map(str::to_string)),
             duration_secs: None,
             bpm: bpm.or_else(|| assertion_value("bpm").and_then(|v| v.as_f64())),
             musical_key: musical_key.or_else(|| {
-                assertion_value("musical_key")
-                    .and_then(|v| v.as_str().map(str::to_string))
+                assertion_value("musical_key").and_then(|v| v.as_str().map(str::to_string))
             }),
-            genre: genre.or_else(|| assertion_value("genre").and_then(|v| v.as_str().map(str::to_string))),
+            genre: genre
+                .or_else(|| assertion_value("genre").and_then(|v| v.as_str().map(str::to_string))),
             notes,
             tags,
             cue_points: Vec::new(),
@@ -1937,22 +2295,38 @@ async fn import_local_core(
     }))
 }
 
-/// Endpoint retrocompatible: `path` sigue siendo suficiente; `track_id`
-/// vincula a una pista existente. `wait=false` devuelve un job cancelable.
+/// G4: el selector local emite un grant de un solo uso con la ruta ya
+/// canonicalizada. El DTO de importación nunca contiene una ruta absoluta.
+async fn issue_import_grant(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<GrantBody>,
+) -> Result<Json<Value>, ApiError> {
+    let (grant_id, expires_in_secs) = st
+        .grants
+        .issue(&st.library_root, &body.path, &["mp3"])
+        .map_err(path_error)?;
+    Ok(Json(
+        json!({ "grant_id": grant_id, "expires_in_secs": expires_in_secs }),
+    ))
+}
+
+/// Importa un MP3 con `grant_id`; `wait=false` crea un job cancelable.
 async fn import_local_file(
     State(st): State<Arc<AppState>>,
     Json(body): Json<LocalImportBody>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Response, ApiError> {
+    let source = st.grants.consume(&body.grant_id).map_err(path_error)?;
     if body.wait {
         let flag = AtomicBool::new(false);
-        return import_local_core(&st, body, None, &flag)
-            .await
-            .map(Json);
+        let value = import_local_core(&st, body, source, None, &flag).await?;
+        return Ok(Json(value).into_response());
     }
-    let job_id = st
-        .jobs
-        .create("Importar MP3".into(), serde_json::to_value(&body)?)
-        .await;
+    let request = json!({
+        "kind": "file",
+        "track_id": body.track_id,
+        "title": body.title
+    });
+    let job_id = st.jobs.create("Importar MP3".into(), request).await;
     let task_state = Arc::clone(&st);
     let task_job = job_id.clone();
     tokio::spawn(async move {
@@ -1964,7 +2338,8 @@ async fn import_local_file(
                 manager
                     .apply(JobEvent {
                         job_id: forward_id.clone(),
-                        event,
+                        seq: None,
+                        signal: JobSignal::Progress(event),
                     })
                     .await;
             }
@@ -1980,32 +2355,24 @@ async fn import_local_file(
             });
         };
         let flag = cancel_flag(&task_job);
-        let outcome = import_local_core(&task_state, body, Some(&progress), &flag).await;
+        let outcome = import_local_core(&task_state, body, source, Some(&progress), &flag).await;
         drop(tx);
         forwarder.await.ok();
         match outcome {
-            Ok(value) => {
-                task_state.jobs.finish(&task_job, true, value).await;
-            }
-            Err(error) => {
-                let status = if flag.load(Ordering::Relaxed) {
-                    "cancelled"
-                } else {
-                    "failed"
-                };
-                task_state
-                    .jobs
-                    .finish_status(&task_job, status, json!({ "error": error.1 }))
-                    .await;
-            }
+            Ok(value) => task_state.jobs.finish_value(&task_job, true, value).await,
+            Err(error) => task_state.jobs.finish_error(&task_job, &error).await,
         }
     });
-    Ok(Json(json!({
-        "job_id": job_id,
-        "status": "running",
-        "poll": format!("/jobs/{job_id}"),
-        "stream": format!("/jobs/{job_id}/events"),
-    })))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "job_id": job_id,
+            "status": "queued",
+            "poll": format!("/jobs/{job_id}"),
+            "stream": format!("/jobs/{job_id}/events"),
+        })),
+    )
+        .into_response())
 }
 
 /// Actualiza visualizaciones/likes/fecha y posiciones en charts.
@@ -2505,10 +2872,24 @@ async fn check_watch(State(st): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({ "new_tracks": new_tracks }))
 }
 
+fn download_body_from_request(request: Value) -> std::result::Result<DownloadBody, ApiError> {
+    let mut request = request;
+    if let Some(map) = request.as_object_mut() {
+        map.remove("kind"); // marcador interno del subset allowlist
+    }
+    serde_json::from_value(request).map_err(|e| {
+        ApiError(
+            StatusCode::BAD_REQUEST,
+            auth::redact(&format!("Solicitud de job no válida: {e}")),
+        )
+    })
+}
+
+/// Reintento explícito: recrea el job desde el request allowlist guardado.
 async fn retry_job(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Response, ApiError> {
     let job = st
         .jobs
         .get(&id)
@@ -2518,25 +2899,141 @@ async fn retry_job(
         StatusCode::BAD_REQUEST,
         "job sin solicitud guardada".into(),
     ))?;
-    let body: DownloadBody = serde_json::from_value(request)
-        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let body = download_body_from_request(request)?;
     download_json(State(st), Json(body)).await
 }
 
-/// Cancela un job en curso (análisis/importación/descarga cuando coopere).
-async fn cancel_job(
+fn find_mp3(dir: &FsPath, stem: &str) -> Option<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return None;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_mp3(&path, stem) {
+                return Some(found);
+            }
+        } else if path.file_stem().and_then(|s| s.to_str()) == Some(stem)
+            && path.extension().and_then(|e| e.to_str()) == Some("mp3")
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Un ítem cuenta como guardado si tiene evento `ok|skipped` o si su MP3
+/// destino existe y, cuando hay hash registrado, coincide.
+fn already_saved(st: &AppState, track: &Track, completed: &HashSet<String>) -> bool {
+    if completed.contains(&track.id) {
+        return true;
+    }
+    let Some(path) = find_mp3(&st.default_out_dir, &track.file_stem()) else {
+        return false;
+    };
+    let index = export::read_link_index(&st.default_out_dir);
+    if let Some(hash) = index.tracks.get(&track.id).map(|l| l.sha256.as_str()) {
+        return export::sha256_file(&path).ok().as_deref() == Some(hash);
+    }
+    true
+}
+
+/// Reanudación (T5): reutiliza `job.request`, conserva los ítems con resultado
+/// `ok|skipped`/hash válido y lanza un job nuevo sólo con los faltantes.
+async fn resume_job(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    if st.jobs.get(&id).await.is_none() {
+    let job = st
+        .jobs
+        .get(&id)
+        .await
+        .ok_or(ApiError(StatusCode::NOT_FOUND, "job no encontrado".into()))?;
+    if !is_terminal(&job.status) {
         return Err(human_error(
+            StatusCode::CONFLICT,
+            "El trabajo todavía está en curso",
+            "Espera a que termine antes de reanudarlo.",
+        ));
+    }
+    let request = job.request.clone().ok_or(ApiError(
+        StatusCode::BAD_REQUEST,
+        "job sin solicitud guardada".into(),
+    ))?;
+    let mut body = download_body_from_request(request)?;
+    body.wait = false;
+    let completed: HashSet<String> = job
+        .events
+        .iter()
+        .filter(|e| e.status == "ok" || e.status == "skipped")
+        .map(|e| e.id.clone())
+        .collect();
+    let playlist = extract_all(&st, &body).await?;
+    let kept: HashSet<String> = playlist
+        .tracks
+        .iter()
+        .filter(|t| already_saved(&st, t, &completed))
+        .map(|t| t.id.clone())
+        .collect();
+    let pending = pending_tracks(&playlist, &kept);
+    if pending.is_empty() {
+        return Ok(Json(json!({
+            "job_id": id, "status": job.status, "resumed": 0,
+            "kept": kept.len(), "message": "No faltan pistas por reanudar"
+        })));
+    }
+    let resumed = pending.len();
+    let mut pending_playlist = playlist.clone();
+    pending_playlist.tracks = pending;
+    let new_id = st
+        .jobs
+        .create(job.target.clone(), sanitize_download_request(&body))
+        .await;
+    spawn_download_job(
+        Arc::clone(&st),
+        body,
+        Some(pending_playlist),
+        new_id.clone(),
+    );
+    Ok(Json(json!({
+        "job_id": new_id,
+        "status": "queued",
+        "resumed": resumed,
+        "kept": kept.len(),
+        "poll": format!("/jobs/{new_id}"),
+        "stream": format!("/jobs/{new_id}/events")
+    })))
+}
+
+/// Cancela un job en curso; idempotente si ya es terminal. Devuelve 202.
+async fn cancel_job(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let job = st.jobs.get(&id).await.ok_or_else(|| {
+        human_error(
             StatusCode::NOT_FOUND,
             "No encontramos ese trabajo",
             "Comprueba la lista de trabajos y vuelve a intentarlo.",
-        ));
-    }
+        )
+    })?;
     st.jobs.cancel(&id).await;
-    Ok(Json(json!({ "ok": true, "id": id, "status": "cancelled" })))
+    let status = if is_terminal(&job.status) {
+        job.status
+    } else {
+        "cancelled".to_string()
+    };
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "ok": true, "id": id, "status": status })),
+    )
+        .into_response())
+}
+
+/// Progreso del análisis: 5..100 sin desbordar `u8` (antes `pct*9` podía
+/// overflowar con `pct>28` y romper el job `wait=false`).
+fn map_progress(pct: u8) -> u8 {
+    (5u16 + (pct as u16) * 9 / 10).min(100) as u8
 }
 
 /// Ejecuta el análisis real de un MP3 local y guarda un sidecar portable.
@@ -2560,7 +3057,7 @@ async fn run_analysis(
     let outcome = tokio::task::spawn_blocking(move || {
         let inner = |pct: u8, stage: &str| {
             if let Some(callback) = &task_progress {
-                callback(5 + pct * 9 / 10, stage);
+                callback(map_progress(pct), stage);
             }
         };
         let stopped = || task_cancel.load(Ordering::Relaxed);
@@ -2641,7 +3138,10 @@ async fn analyze_track(
         let result = run_analysis(&st, &id, audio, body.buckets, None, flag).await?;
         return Ok(Json(serde_json::to_value(result)?));
     }
-    let job_id = st.jobs.create(format!("Analizar {id}"), json!({ "id": id })).await;
+    let job_id = st
+        .jobs
+        .create(format!("Analizar {id}"), json!({ "id": id }))
+        .await;
     let task_state = Arc::clone(&st);
     let task_job = job_id.clone();
     let task_audio = audio;
@@ -2655,7 +3155,8 @@ async fn analyze_track(
                 manager
                     .apply(JobEvent {
                         job_id: forward_id.clone(),
-                        event,
+                        seq: None,
+                        signal: JobSignal::Progress(event),
                     })
                     .await;
             }
@@ -2690,25 +3191,19 @@ async fn analyze_track(
             Ok(value) => {
                 task_state
                     .jobs
-                    .finish(&task_job, true, serde_json::to_value(value).unwrap_or(json!({})))
+                    .finish_value(
+                        &task_job,
+                        true,
+                        serde_json::to_value(value).unwrap_or(json!({})),
+                    )
                     .await;
             }
-            Err(error) => {
-                let status = if flag.load(Ordering::Relaxed) {
-                    "cancelled"
-                } else {
-                    "failed"
-                };
-                task_state
-                    .jobs
-                    .finish_status(&task_job, status, json!({ "error": error.1 }))
-                    .await;
-            }
+            Err(error) => task_state.jobs.finish_error(&task_job, &error).await,
         }
     });
     Ok(Json(json!({
         "job_id": job_id,
-        "status": "running",
+        "status": "queued",
         "poll": format!("/jobs/{job_id}"),
         "stream": format!("/jobs/{job_id}/events"),
     })))
@@ -2746,13 +3241,7 @@ async fn recommendations(
         ));
     }
     let analyses = analysis::read_sidecars(&st.default_out_dir);
-    let items = recommend::recommend(
-        &data,
-        &analyses,
-        &id,
-        q.limit.unwrap_or(10).min(100),
-        &[],
-    );
+    let items = recommend::recommend(&data, &analyses, &id, q.limit.unwrap_or(10).min(100), &[]);
     Ok(Json(json!({
         "track_id": id,
         "model_version": recommend::MODEL_VERSION,
@@ -2808,6 +3297,8 @@ async fn export_track_metadata(
             )
         })?,
     };
+    // G4: revalidar justo antes de escribir ID3 sobre el MP3 del usuario.
+    let audio = st.library_root.revalidate(&audio).map_err(path_error)?;
     let links = export::read_link_index(&st.default_out_dir);
     let link = links.tracks.get(&id);
     let cover_base = link
@@ -2832,7 +3323,11 @@ async fn export_track_metadata(
         album: None,
         year: track.published_at.as_ref().and_then(|raw| {
             let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).take(4).collect();
-            if digits.len() == 4 { Some(digits) } else { None }
+            if digits.len() == 4 {
+                Some(digits)
+            } else {
+                None
+            }
         }),
         genre: track.genre.clone(),
         bpm: track.bpm.map(|b| b.to_string()),
@@ -2862,7 +3357,9 @@ async fn export_track_metadata(
             let mut index = export::read_link_index(&st.default_out_dir);
             if let Some(link) = index.tracks.get_mut(&id) {
                 link.sha256 = after.clone();
-                link.size = std::fs::metadata(&audio).map(|m| m.len()).unwrap_or(link.size);
+                link.size = std::fs::metadata(&audio)
+                    .map(|m| m.len())
+                    .unwrap_or(link.size);
                 for reference in &mut link.source_refs {
                     if reference.kind == "mp3_file" {
                         reference.sha256 = Some(after.clone());
@@ -2920,9 +3417,8 @@ async fn run_watch_check(st: &Arc<AppState>) -> usize {
                 dry_run: false,
                 playlist_subdir: st.default_playlist_subdir,
                 embed_thumbnail: true,
-                cookies: None,
-                cookies_from_browser: None,
                 verbose: false,
+                cancel: None,
             };
             let _ = download_all(&st.yt_dlp, &st.ffmpeg, &playlist, &dl_opts).await;
             total_new += new_tracks.len();
@@ -2962,6 +3458,16 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicU64;
     use tower::ServiceExt;
+
+    #[test]
+    fn analysis_progress_does_not_overflow_u8() {
+        // Antes `5 + pct*9/10` desbordaba con pct>28 (debug panic / release wrap).
+        for pct in 0..=u8::MAX {
+            assert!(map_progress(pct) <= 100, "pct={pct}");
+        }
+        assert_eq!(map_progress(0), 5);
+        assert_eq!(map_progress(255), 100);
+    }
 
     #[test]
     fn query_urls_are_parsed() {
@@ -3008,12 +3514,15 @@ mod tests {
         Arc::new(AppState {
             yt_dlp: PathBuf::from("/bin/true"),
             ffmpeg: PathBuf::from("/usr/bin/ffmpeg"),
-            default_out_dir: dir,
+            default_out_dir: dir.clone(),
             default_quality: "max".into(),
             default_jobs: 1,
             default_max_retries: 0,
             default_playlist_subdir: false,
-            token: None,
+            token: Some(TEST_TOKEN.to_string()),
+            library_root: LibraryRoot::new(&dir).unwrap(),
+            grants: Arc::new(paths::GrantStore::default()),
+            allow_anonymous_loopback: false,
             store: Arc::clone(&store),
             jobs: Arc::new(JobManager::new(store)),
             watch_interval_secs: 3600,
@@ -3021,10 +3530,18 @@ mod tests {
         })
     }
 
+    const TEST_TOKEN: &str = "test-token-0123456789abcdef0123456789abcdef";
+
     async fn body_for(app: &Router, uri: &str) -> Value {
         let response = app
             .clone()
-            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header("authorization", format!("Bearer {TEST_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK, "GET {uri}");
@@ -3068,10 +3585,23 @@ mod tests {
 
     #[tokio::test]
     async fn linking_errors_are_human_and_do_not_write_library() {
-        let app = router(api_state().await);
+        let state = api_state().await;
+        let app = router(Arc::clone(&state));
+        let source = state.library_root.path().join("otro.mp3");
+        std::fs::write(&source, b"x").unwrap();
+        let (grant, _) = state
+            .grants
+            .issue(&state.library_root, source.to_str().unwrap(), &["mp3"])
+            .unwrap();
         for (payload, expected) in [
-            (r#"{"path":"/no/existe.mp3","track_id":"t1"}"#, StatusCode::BAD_REQUEST),
-            (r#"{"path":"/bin/true","track_id":"desconocido"}"#, StatusCode::NOT_FOUND),
+            (
+                json!({"grant_id":"no-existe","track_id":"t1"}).to_string(),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                json!({"grant_id":grant,"track_id":"desconocido"}).to_string(),
+                StatusCode::NOT_FOUND,
+            ),
         ] {
             let response = app
                 .clone()
@@ -3079,6 +3609,7 @@ mod tests {
                     Request::builder()
                         .method("POST")
                         .uri("/library/import")
+                        .header("authorization", format!("Bearer {TEST_TOKEN}"))
                         .header("content-type", "application/json")
                         .body(Body::from(payload))
                         .unwrap(),
@@ -3107,8 +3638,17 @@ mod tests {
         let source = dir.join("origen.mp3");
         let generated = std::process::Command::new(&ffmpeg)
             .args([
-                "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-                "-c:a", "libmp3lame", "-q:a", "9",
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "libmp3lame",
+                "-q:a",
+                "9",
             ])
             .arg(&source)
             .output()
@@ -3118,14 +3658,19 @@ mod tests {
             return;
         }
         let state = api_state_in(dir.clone()).await;
+        let (grant_id, _) = state
+            .grants
+            .issue(&state.library_root, source.to_str().unwrap(), &["mp3"])
+            .unwrap();
         let app = router(Arc::clone(&state));
-        let payload = json!({ "path": source.to_string_lossy(), "track_id": "t1" }).to_string();
+        let payload = json!({ "grant_id": grant_id, "track_id": "t1" }).to_string();
         let response = app
             .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
                     .uri("/library/import")
+                    .header("authorization", format!("Bearer {TEST_TOKEN}"))
                     .header("content-type", "application/json")
                     .body(Body::from(payload))
                     .unwrap(),
@@ -3142,7 +3687,10 @@ mod tests {
         assert_eq!(linked["sha256"].as_str().unwrap().len(), 64);
         let rel = linked["path"].as_str().unwrap();
         assert!(!PathBuf::from(rel).is_absolute());
-        assert!(dir.join(rel).is_file(), "el MP3 debe copiarse a la biblioteca");
+        assert!(
+            dir.join(rel).is_file(),
+            "el MP3 debe copiarse a la biblioteca"
+        );
         let refs = linked["source_refs"].as_array().unwrap();
         assert!(refs.iter().any(|r| r["kind"] == "mp3_file"));
         assert!(refs.iter().any(|r| r["kind"] == "youtube"));

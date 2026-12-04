@@ -1,3 +1,4 @@
+import '../analysis/stem_separator.dart';
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
@@ -8,12 +9,13 @@ import '../app_state.dart';
 import '../audio_handler.dart';
 import '../local_audio.dart';
 import '../theme.dart';
+import '../widgets/juicy_artwork.dart';
+import '../widgets/spectrogram_painter.dart';
 import '../track_edits.dart';
 import '../widgets/cue_pad.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
 import '../widgets/track_details_sheet.dart';
-import '../widgets/waveform_strip.dart';
 
 enum _SheetKind { lyrics, tags, metrics }
 
@@ -85,9 +87,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   StreamSubscription<AudioRepeatMode>? _repeatSub;
   StreamSubscription<bool>? _shuffleSub;
   StreamSubscription<String>? _errorSub;
+  StreamSubscription<AudioPlaybackState>? _statusSub;
+  AudioPlaybackState _status = AudioPlaybackState.idle;
 
   final Set<int> _clearedCues = <int>{};
   String? _loadedTrackId;
+  SpectrogramData? _spectrogram;
+  String? _spectrogramPath;
   late final LocalAudio _audio;
   late final _ScreenTransport _transport;
 
@@ -118,6 +124,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       _publishSession();
     });
     _audio.onError(_message);
+    _statusSub = _audio.statusStream.listen((value) {
+      if (!mounted) return;
+      setState(() => _status = value);
+      if (value == AudioPlaybackState.ready ||
+          value == AudioPlaybackState.playing) {
+        unawaited(_loadSpectrogram());
+      }
+    });
     _positionSub = _audio.position.listen((value) {
       if (!mounted) return;
       setState(() => _position = value);
@@ -160,6 +174,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     _repeatSub?.cancel();
     _shuffleSub?.cancel();
     _errorSub?.cancel();
+    _statusSub?.cancel();
     miniPlayerToggle.value = null;
     miniPlayerNext.value = null;
     miniPlayerPlaying.value = false;
@@ -698,11 +713,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                   label: 'Arte de juicy-crush',
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(m.cardRadius),
-                    child: Image.asset(
-                      'assets/images/logo.png',
-                      width: m.touchTarget * 3,
-                      height: m.touchTarget * 3,
-                      fit: BoxFit.cover,
+                    child: JuicyArtwork(
+                      url: _track?['thumbnail']?.toString(),
+                      size: m.touchTarget * 3,
+                      borderRadius: BorderRadius.circular(m.cardRadius),
                     ),
                   ),
                 ),
@@ -726,6 +740,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 alignment: WrapAlignment.center,
                 spacing: m.xs,
                 children: [
+                  _statusChip(),
                   _infoChip(Icons.speed, '$_bpm BPM'),
                   _infoChip(Icons.music_note, _key),
                   _infoChip(Icons.schedule, _duration),
@@ -762,15 +777,37 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         ],
                       ),
                       SizedBox(height: m.xs),
-                      WaveformStrip(
-                        position: _position,
-                        duration: _audioDuration.inMilliseconds > 0
-                            ? _audioDuration
-                            : _durationValue,
-                        seed: _id.isEmpty ? _title : _id,
-                        onSeek: (_id.isEmpty || !_audio.hasSource)
+                      GestureDetector(
+                        onTapDown: (_id.isEmpty || !_audio.hasSource)
                             ? null
-                            : (value) => _audio.seek(value),
+                            : (details) {
+                                final box = context.findRenderObject() as RenderBox?;
+                                if (box == null) return;
+                                final total = _audioDuration.inMilliseconds > 0
+                                    ? _audioDuration
+                                    : _durationValue;
+                                if (total.inMilliseconds <= 0) return;
+                                final ratio =
+                                    (details.localPosition.dx / box.size.width)
+                                        .clamp(0.0, 1.0);
+                                _audio.seek(Duration(
+                                  milliseconds:
+                                      (ratio * total.inMilliseconds).round(),
+                                ));
+                              },
+                        child: SizedBox(
+                          height: m.touchTarget * 1.6,
+                          width: double.infinity,
+                          child: CustomPaint(
+                            painter: SpectrogramPainter(
+                              data: _spectrogram,
+                              progress: _audioDuration.inMilliseconds > 0
+                                  ? _position.inMilliseconds /
+                                      _audioDuration.inMilliseconds
+                                  : 0,
+                            ),
+                          ),
+                        ),
                       ),
                       SizedBox(height: m.xxs),
                       Row(
@@ -905,6 +942,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         onPressed: () => _openSheet(_SheetKind.metrics),
                         icon: const Icon(Icons.query_stats),
                         label: const Text('Métricas'),
+                      ),
+                    ),
+                    FocusTraversalOrder(
+                      order: const NumericFocusOrder(5),
+                      child: OutlinedButton.icon(
+                        onPressed: _separateStems,
+                        icon: const Icon(Icons.grid_view),
+                        label: const Text('Stems (aprox.)'),
                       ),
                     ),
                   ],
@@ -1210,6 +1255,69 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         ),
       ),
       onTap: () => _jumpTo(position),
+    );
+  }
+
+  Future<void> _separateStems() async {
+    final path = _audio.currentFilePath;
+    if (path == null || path.isEmpty) {
+      _message('Descarga la canción antes de separar stems.');
+      return;
+    }
+    final separator = const ApproxStemSeparator();
+    try {
+      final stems = await separator.separate(
+        path,
+        _id.isEmpty ? 'track' : _id,
+        onProgress: (stage, progress) {
+          if (!mounted) return;
+          _message('$stage · ${(progress * 100).toStringAsFixed(0)}%');
+        },
+      );
+      if (!mounted) return;
+      _message('4 stems guardados (aproximación por bandas): '
+          '${stems.map((s) => s.name).join(', ')}');
+    } catch (_) {
+      if (mounted) _message('No se pudo separar esta canción.');
+    }
+  }
+
+  Future<void> _loadSpectrogram() async {
+    final path = _audio.currentFilePath;
+    if (path == null || path.isEmpty) return;
+    if (path == _spectrogramPath && _spectrogram != null) return;
+    final data = await computeSpectrogram(
+      path,
+      width: widget.settings.spectrogramResolution,
+      height: 64,
+    );
+    if (!mounted) return;
+    setState(() {
+      _spectrogramPath = path;
+      _spectrogram = data;
+    });
+  }
+
+  Widget _statusChip() {
+    final label = switch (_status) {
+      AudioPlaybackState.idle => 'Sin reproducir',
+      AudioPlaybackState.selected => 'Seleccionada',
+      AudioPlaybackState.resolving => 'Buscando fuente…',
+      AudioPlaybackState.preparing => 'Descargando…',
+      AudioPlaybackState.ready => 'Lista',
+      AudioPlaybackState.playing => 'Sonando',
+      AudioPlaybackState.paused => 'En pausa',
+      AudioPlaybackState.completed => 'Terminada',
+      AudioPlaybackState.degradedLocal => 'Modo local',
+      AudioPlaybackState.error => 'Error',
+    };
+    final color = _status == AudioPlaybackState.error
+        ? Theme.of(context).colorScheme.error
+        : Theme.of(context).colorScheme.primary;
+    return Chip(
+      avatar: Icon(Icons.circle, size: 8, color: color),
+      label: Text(label),
+      visualDensity: VisualDensity.compact,
     );
   }
 

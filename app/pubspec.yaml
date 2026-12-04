@@ -44,9 +44,23 @@ dependencies:
   youtube_explode_dart: ^3.1.0
   shared_preferences: ^2.5.6
 
+  # F2 wave 1 · BD local-first (D-F0-06 / D-F1-02). Licencias verificadas en
+  # pub.dev el 2026-12-01: drift MIT, drift_flutter MIT, sqlite3 MIT,
+  # sqlite3_flutter_libs BSD-3-Clause, crypto BSD-3-Clause.
+  drift: 2.35.4
+  drift_flutter: 0.3.1
+  sqlite3_flutter_libs: 0.6.0+eol
+  crypto: ^3.0.3
+  ffmpeg_kit_flutter_minimal: ^6.0.8
+  music_analysis: ^0.1.0
+  fftea: ^1.5.0+1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+  drift_dev: 2.35.3
+  build_runner: ^2.4.15
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

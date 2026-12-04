@@ -1,12 +1,31 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
+import 'analysis/audio_analyzer.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'api.dart';
 import 'app_state.dart';
 import 'local_youtube.dart';
+
+// API pública reexportada: el agente 10 (wave 2) puede importar sólo este
+// archivo para acceder a errores, códigos y al descargador atómico.
+export 'local_youtube.dart'
+    show
+        AudioErrorCode,
+        AudioFailure,
+        AudioSourceKind,
+        AtomicByteSink,
+        ChunkFetcher,
+        ChunkResponse,
+        ChunkedDownloader,
+        DownloadManifest,
+        FileByteSink,
+        ManifestFetcher;
 
 /// Modo de repetición de la cola de reproducción.
 enum AudioRepeatMode {
@@ -15,16 +34,711 @@ enum AudioRepeatMode {
   one,
 }
 
-/// Reproductor 100% local: el audio se descarga una vez al dispositivo y
-/// después se reproduce desde disco, sin depender de la red.
-///
-/// La cola se gestiona en Dart (no con `ConcatenatingAudioSource`) porque cada
-/// pista se resuelve y descarga bajo demanda: así `setQueue` es instantáneo y
-/// sólo se toca la red cuando una pista entra en reproducción.
-class LocalAudio {
-  LocalAudio(this.settings) {
-    _playerStateSub = _player.playerStateStream.listen(_onPlayerState);
+/// Estados de la máquina de reproducción (F1 §2). `previewing` no es un
+/// estado de esta máquina: es ortogonal y se expone por [AudioPreviewState],
+/// para que la preescucha no cambie la pista ni la cola.
+enum AudioPlaybackState {
+  idle,
+  selected,
+  resolving,
+  preparing,
+  ready,
+  playing,
+  paused,
+  completed,
+  degradedLocal,
+  error,
+}
+
+/// Subestado ortogonal de preescucha del empalme (F1 §7).
+enum AudioPreviewState {
+  idle,
+  preparing,
+  playing,
+  unavailable,
+}
+
+/// Anclas navegables sobre la onda real (F1 §7).
+enum AnchorKind {
+  intro,
+  outro,
+  cueA,
+  cueB,
+  cueC,
+  cueD,
+  pct30,
+  pct60,
+}
+
+/// Evento emitido en cada transición. [source] es la procedencia servida y
+/// [code] el error, cuando el evento es de fallo.
+class AudioStateEvent {
+  const AudioStateEvent(
+    this.state, {
+    this.trackId,
+    this.source,
+    this.code,
+    this.message,
+    required this.at,
+  });
+
+  final AudioPlaybackState state;
+  final String? trackId;
+  final AudioSourceKind? source;
+  final AudioErrorCode? code;
+  final String? message;
+  final DateTime at;
+
+  factory AudioStateEvent.failure(AudioFailure failure) => AudioStateEvent(
+        AudioPlaybackState.error,
+        trackId: failure.trackId,
+        code: failure.code,
+        message: failure.message,
+        source: switch (failure.source) {
+          'local' => AudioSourceKind.localPath,
+          'cache' => AudioSourceKind.cache,
+          'title' => AudioSourceKind.title,
+          'youtube' => AudioSourceKind.youtube,
+          _ => AudioSourceKind.server,
+        },
+        at: DateTime.now(),
+      );
+}
+
+/// Cálculo puro de anclas: intro/outro, cues A–D y saltos al 30 %/60 % de la
+/// duración **decodificada**, siempre con clamping a `[0, duración]`.
+class TransitionAnchors {
+  static const Duration preRoll = Duration(seconds: 8);
+  static const Duration postRoll = Duration(seconds: 4);
+
+  static Duration outroStart(Duration outro) =>
+      outro > preRoll ? outro - preRoll : Duration.zero;
+
+  static Duration introEnd(Duration intro) => intro + postRoll;
+
+  static Duration clampPosition(Duration position, Duration duration) {
+    if (duration <= Duration.zero) return Duration.zero;
+    if (position <= Duration.zero) return Duration.zero;
+    if (position >= duration) return duration;
+    return position;
   }
+
+  static Duration fraction(Duration duration, double ratio) => clampPosition(
+        Duration(
+          milliseconds: (duration.inMilliseconds * ratio).round(),
+        ),
+        duration,
+      );
+
+  static Duration cueAt(List<Duration> cues, int slot) => (slot >= 1 && slot <= cues.length)
+      ? clampPosition(cues[slot - 1], cues[slot - 1])
+      : Duration.zero;
+
+  /// Resuelve [kind] con la menor cantidad de datos posible. Los valores
+  /// desconocidos caen en `Duration.zero` (nunca en un valor inventado).
+  static Duration resolve({
+    required AnchorKind kind,
+    required Duration duration,
+    Duration? intro,
+    Duration? outro,
+    List<Duration>? cues,
+    double? ratio,
+  }) {
+    final cuesList = cues ?? const <Duration>[];
+    return switch (kind) {
+      AnchorKind.intro => clampPosition(
+          intro ?? (cuesList.isNotEmpty ? cuesList.first : Duration.zero),
+          duration,
+        ),
+      AnchorKind.outro => clampPosition(
+          outro ??
+              (cuesList.isNotEmpty
+                  ? cuesList.last
+                  : (duration > preRoll ? duration - preRoll : Duration.zero)),
+          duration,
+        ),
+      AnchorKind.cueA => clampPosition(cueAt(cuesList, 1), duration),
+      AnchorKind.cueB => clampPosition(cueAt(cuesList, 2), duration),
+      AnchorKind.cueC => clampPosition(cueAt(cuesList, 3), duration),
+      AnchorKind.cueD => clampPosition(cueAt(cuesList, 4), duration),
+      AnchorKind.pct30 => fraction(duration, ratio ?? 0.30),
+      AnchorKind.pct60 => fraction(duration, ratio ?? 0.60),
+    };
+  }
+}
+
+/// Instantánea persistida para reanudar sin autoplay (F1 §6).
+class AudioResumeSnapshot {
+  const AudioResumeSnapshot({
+    this.trackId,
+    this.positionMs = 0,
+    this.queueIds = const <String>[],
+    this.repeat = AudioRepeatMode.off,
+    this.shuffle = false,
+    this.speed = 1.0,
+    this.volume = 1.0,
+  });
+
+  final String? trackId;
+  final int positionMs;
+  final List<String> queueIds;
+  final AudioRepeatMode repeat;
+  final bool shuffle;
+  final double speed;
+  final double volume;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'trackId': trackId,
+        'positionMs': positionMs,
+        'queueIds': queueIds,
+        'repeat': repeat.name,
+        'shuffle': shuffle,
+        'speed': speed,
+        'volume': volume,
+      };
+
+  factory AudioResumeSnapshot.fromJson(Map<String, dynamic> json) =>
+      AudioResumeSnapshot(
+        trackId: json['trackId']?.toString(),
+        positionMs: (json['positionMs'] as num?)?.toInt() ?? 0,
+        queueIds: (json['queueIds'] as List? ?? const <dynamic>[])
+            .map((id) => id.toString())
+            .toList(growable: false),
+        repeat: AudioRepeatMode.values.firstWhere(
+          (mode) => mode.name == json['repeat'],
+          orElse: () => AudioRepeatMode.off,
+        ),
+        shuffle: json['shuffle'] == true,
+        speed: (json['speed'] as num?)?.toDouble() ?? 1.0,
+        volume: (json['volume'] as num?)?.toDouble() ?? 1.0,
+      );
+}
+
+/// Persistencia mínima; inyectable para pruebas sin `SharedPreferences`.
+abstract class AudioPersistence {
+  Future<String?> read(String key);
+  Future<void> write(String key, String value);
+}
+
+class SharedPrefsAudioPersistence implements AudioPersistence {
+  @override
+  Future<String?> read(String key) async =>
+      (await SharedPreferences.getInstance()).getString(key);
+
+  @override
+  Future<void> write(String key, String value) async =>
+      (await SharedPreferences.getInstance()).setString(key, value);
+}
+
+/// Sondeo de archivos inyectable: la resolución local se prueba sin disco.
+abstract class AudioFileProbe {
+  bool exists(String path);
+  int length(String path);
+  List<String> list(String directory);
+}
+
+class IoAudioFileProbe implements AudioFileProbe {
+  String? lastError;
+
+  @override
+  bool exists(String path) => File(path).existsSync();
+
+  @override
+  int length(String path) {
+    try {
+      return File(path).lengthSync();
+    } on FileSystemException catch (error) {
+      // Recuperación documentada: un archivo ilegible se trata como ausente.
+      lastError = error.toString();
+      return 0;
+    }
+  }
+
+  @override
+  List<String> list(String directory) {
+    try {
+      final folder = Directory(directory);
+      if (!folder.existsSync()) return const <String>[];
+      return folder
+          .listSync()
+          .whereType<File>()
+          .map((file) => file.path)
+          .toList(growable: false);
+    } on FileSystemException catch (error) {
+      lastError = error.toString();
+      return const <String>[];
+    }
+  }
+}
+
+/// Normaliza un título para comparar por nombre de archivo.
+String normalizeAudioTitle(String value) {
+  const equivalents = <String, String>{
+    'á': 'a',
+    'é': 'e',
+    'í': 'i',
+    'ó': 'o',
+    'ú': 'u',
+    'ü': 'u',
+    'ñ': 'n',
+    'à': 'a',
+    'è': 'e',
+    'ì': 'i',
+    'ò': 'o',
+    'ù': 'u',
+    'â': 'a',
+    'ê': 'e',
+    'î': 'i',
+    'ô': 'o',
+    'û': 'u',
+    'ã': 'a',
+    'õ': 'o',
+    'ç': 'c',
+  };
+  var text = value.toLowerCase();
+  for (final entry in equivalents.entries) {
+    text = text.replaceAll(entry.key, entry.value);
+  }
+  return text
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
+/// Nombre de archivo seguro y estable por id (compatible con la caché actual).
+String juicyAudioFileName(String id) =>
+    '${id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}.mp3';
+
+typedef TrackInfoFetcher = Future<Map<String, dynamic>> Function(String id);
+typedef ServerAudioDownloader = Future<String> Function(
+    String serverPath, String name);
+typedef YouTubeAudioDownloader = Future<String> Function(
+    String url, String destination, void Function(int, int)? onProgress);
+
+/// Fuente resuelta: ya está en disco, así que nunca debe volver a descargarse.
+class AudioSourceResolution {
+  const AudioSourceResolution(this.path, this.kind);
+
+  final String path;
+  final AudioSourceKind kind;
+
+  bool get isDegraded => kind == AudioSourceKind.title;
+}
+
+/// Resolución local-first estricta (F1 §3): ruta persistida → caché por id →
+/// coincidencia por título → servidor → YouTube. Los tres primeros pasos no
+/// tocan la red; el cuarto y el quinto sólo se alcanzan si no hay archivo.
+class AudioSourceResolver {
+  AudioSourceResolver({
+    required this.cacheDirectory,
+    required this.trackInfo,
+    required this.downloadServer,
+    required this.downloadYouTube,
+    AudioFileProbe? probe,
+    this.trackInfoTimeout = const Duration(seconds: 12),
+    this.requestTimeout = const Duration(seconds: 10),
+    this.totalTimeout = const Duration(seconds: 20),
+    this.preparingTimeout = const Duration(seconds: 60),
+    this.maxAttempts = 6,
+  }) : probe = probe ?? IoAudioFileProbe();
+
+  final String cacheDirectory;
+  final TrackInfoFetcher trackInfo;
+  final ServerAudioDownloader downloadServer;
+  final YouTubeAudioDownloader downloadYouTube;
+  final AudioFileProbe probe;
+  final Duration trackInfoTimeout;
+  final Duration requestTimeout;
+  final Duration totalTimeout;
+  final Duration preparingTimeout;
+  final int maxAttempts;
+
+  bool _valid(String path) => probe.exists(path) && probe.length(path) > 0;
+
+  Future<AudioSourceResolution?> resolveLocal(Map<String, dynamic> track) async {
+    final id = track['id']?.toString() ?? '';
+    final title = track['title']?.toString() ?? '';
+
+    final persisted = track['localPath']?.toString() ?? '';
+    if (persisted.isNotEmpty && _valid(persisted)) {
+      return AudioSourceResolution(persisted, AudioSourceKind.localPath);
+    }
+    if (id.isNotEmpty) {
+      final cached = '$cacheDirectory/${juicyAudioFileName(id)}';
+      if (_valid(cached)) {
+        return AudioSourceResolution(cached, AudioSourceKind.cache);
+      }
+    }
+    if (title.isNotEmpty) {
+      final wanted = normalizeAudioTitle(title);
+      for (final candidate in probe.list(cacheDirectory)) {
+        final base = _baseName(candidate);
+        if (_titleMatches(wanted, normalizeAudioTitle(base))) {
+          return AudioSourceResolution(candidate, AudioSourceKind.title);
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<AudioSourceResolution> resolve(
+    Map<String, dynamic> track, {
+    void Function()? onPreparing,
+  }) async {
+    final local = await resolveLocal(track);
+    if (local != null) return local;
+
+    final id = track['id']?.toString() ?? '';
+    if (id.isEmpty) throw AudioFailure.localMissing(trackId: id);
+
+    // Se avisa ANTES del primer await: la interfaz entra en `preparing` en el
+    // mismo frame del tap. Si hay fuente local este callback nunca se llama.
+    onPreparing?.call();
+
+    final Map<String, dynamic> info;
+    try {
+      info = await trackInfo(id).timeout(trackInfoTimeout);
+    } on TimeoutException {
+      throw AudioFailure.timeout(trackId: id, source: 'server');
+    } on ApiException catch (error) {
+      if (error.statusCode == 404) {
+        throw AudioFailure.notFound(trackId: id);
+      }
+      throw AudioFailure.timeout(trackId: id, source: 'server');
+    } catch (error) {
+      // Caída del servidor: no se expone el mensaje (puede contener una URL).
+      throw AudioFailure.timeout(trackId: id, source: 'server');
+    }
+
+    final files = (info['files'] as List? ?? const <dynamic>[])
+        .whereType<Map<String, dynamic>>()
+        .toList(growable: false);
+    if (files.isNotEmpty) {
+      final chosen = files.firstWhere(
+        (file) => file['kind'] == 'optimized',
+        orElse: () => files.first,
+      );
+      final serverPath = chosen['path']?.toString() ?? '';
+      if (serverPath.isEmpty) throw AudioFailure.notFound(trackId: id);
+      final name = juicyAudioFileName(id);
+      final downloaded = await _downloadFromServer(serverPath, name, id);
+      if (!_valid(downloaded)) {
+        throw AudioFailure.corrupt(trackId: id, source: 'server');
+      }
+      return AudioSourceResolution(downloaded, AudioSourceKind.server);
+    }
+
+    final url = track['url']?.toString() ?? '';
+    if (url.isEmpty) throw AudioFailure.localMissing(trackId: id);
+    final destination = '$cacheDirectory/${juicyAudioFileName(id)}';
+    try {
+      final downloaded = await downloadYouTube(
+        url,
+        destination,
+        (_, _) {},
+      ).timeout(preparingTimeout);
+      if (!_valid(downloaded)) {
+        throw AudioFailure.corrupt(trackId: id, source: 'youtube');
+      }
+      return AudioSourceResolution(downloaded, AudioSourceKind.youtube);
+    } on AudioFailure {
+      rethrow;
+    } on TimeoutException {
+      throw AudioFailure.timeout(trackId: id, source: 'youtube');
+    } catch (error) {
+      throw AudioFailure.corrupt(trackId: id, source: 'youtube');
+    }
+  }
+
+  Future<String> _downloadFromServer(
+    String serverPath,
+    String name,
+    String id,
+  ) async {
+    final deadline = DateTime.now().add(totalTimeout);
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      if (!DateTime.now().isBefore(deadline)) {
+        throw AudioFailure.timeout(trackId: id, source: 'server');
+      }
+      try {
+        return await downloadServer(serverPath, name).timeout(requestTimeout);
+      } on TimeoutException {
+        if (attempt + 1 >= maxAttempts || !DateTime.now().isBefore(deadline)) {
+          throw AudioFailure.timeout(trackId: id, source: 'server');
+        }
+      } on AudioFailure {
+        rethrow;
+      } on ApiException catch (error) {
+        if (error.statusCode == 404) {
+          throw AudioFailure.notFound(trackId: id);
+        }
+        throw AudioFailure.timeout(trackId: id, source: 'server');
+      } catch (error) {
+        if (attempt + 1 >= maxAttempts || !DateTime.now().isBefore(deadline)) {
+          throw AudioFailure(
+            AudioErrorCode.sourceTimeout,
+            'No pudimos descargar el archivo. Puedes reintentar o cancelar.',
+            source: 'server',
+            trackId: id,
+          );
+        }
+      }
+    }
+    throw AudioFailure.timeout(trackId: id, source: 'server');
+  }
+
+  static String _baseName(String path) {
+    final name = path.split(RegExp(r'[\\/]')).last;
+    final dot = name.lastIndexOf('.');
+    return dot > 0 ? name.substring(0, dot) : name;
+  }
+
+  static bool _titleMatches(String normalizedTitle, String normalizedFile) {
+    if (normalizedTitle.isEmpty || normalizedFile.isEmpty) return false;
+    if (normalizedTitle == normalizedFile) return true;
+    final wanted = normalizedTitle
+        .split(' ')
+        .where((token) => token.length > 2)
+        .toList(growable: false);
+    final parts = normalizedFile.split(' ');
+    return wanted.isNotEmpty && wanted.every(parts.contains);
+  }
+}
+
+/// Puerto mínimo del segundo reproductor (preescucha). Inyectable en tests.
+abstract class PreviewPlayerPort {
+  Stream<PlayerState> get playerStateStream;
+  Future<void> setFilePath(String path);
+  Future<Duration?> setClip({Duration? start, Duration? end});
+  Future<void> setLoopMode(LoopMode mode);
+  Future<void> play();
+  Future<void> pause();
+  Future<void> stop();
+  Future<void> dispose();
+}
+
+class JustAudioPreviewPlayer implements PreviewPlayerPort {
+  JustAudioPreviewPlayer(this._player);
+
+  final AudioPlayer _player;
+
+  @override
+  Stream<PlayerState> get playerStateStream => _player.playerStateStream;
+
+  @override
+  Future<void> setFilePath(String path) => _player.setFilePath(path);
+
+  @override
+  Future<Duration?> setClip({Duration? start, Duration? end}) =>
+      _player.setClip(start: start, end: end);
+
+  @override
+  Future<void> setLoopMode(LoopMode mode) => _player.setLoopMode(mode);
+
+  @override
+  Future<void> play() => _player.play();
+
+  @override
+  Future<void> pause() => _player.pause();
+
+  @override
+  Future<void> stop() => _player.stop();
+
+  @override
+  Future<void> dispose() => _player.dispose();
+}
+
+/// Segundo `AudioPlayer` para preescuchar el empalme sin tocar la pista
+/// principal ni la cola. Baja el volumen principal a 0,3 y lo restaura.
+class AudioPreviewController {
+  AudioPreviewController({
+    required PreviewPlayerPort Function() playerFactory,
+    required this.setMainVolume,
+    required this.mainVolume,
+    this.onFailure,
+  }) : _player = playerFactory() {
+    _sub = _player.playerStateStream.listen(_onPlayerState);
+  }
+
+  final PreviewPlayerPort _player;
+  final Future<void> Function(double volume) setMainVolume;
+  final double Function() mainVolume;
+  final void Function(AudioFailure failure)? onFailure;
+
+  final StreamController<AudioPreviewState> _stateController =
+      StreamController<AudioPreviewState>.broadcast();
+  StreamSubscription<PlayerState>? _sub;
+
+  AudioPreviewState _state = AudioPreviewState.idle;
+  String? _outgoing;
+  String? _incoming;
+  Duration _from = Duration.zero;
+  Duration _to = Duration.zero;
+  int _generation = 0;
+  bool _incomingTurn = false;
+  double _baseVolume = 1.0;
+  bool _disposed = false;
+
+  Stream<AudioPreviewState> get state => _stateController.stream;
+  AudioPreviewState get status => _state;
+  bool get isPreviewing => _state == AudioPreviewState.playing;
+
+  void _emit(AudioPreviewState next) {
+    if (_disposed || _stateController.isClosed || _state == next) return;
+    _state = next;
+    _stateController.add(next);
+  }
+
+  Future<void> start({
+    required String outgoingPath,
+    required String incomingPath,
+    required Duration outro,
+    required Duration nextIntro,
+  }) async {
+    if (_disposed) return;
+    final out = File(outgoingPath);
+    final inc = File(incomingPath);
+    if (!out.existsSync() ||
+        out.lengthSync() <= 0 ||
+        !inc.existsSync() ||
+        inc.lengthSync() <= 0) {
+      _emit(AudioPreviewState.unavailable);
+      onFailure?.call(AudioFailure.previewUnavailable());
+      return;
+    }
+
+    final generation = ++_generation;
+    _outgoing = outgoingPath;
+    _incoming = incomingPath;
+    _from = TransitionAnchors.outroStart(outro);
+    _to = TransitionAnchors.introEnd(nextIntro);
+    _incomingTurn = false;
+    _baseVolume = mainVolume();
+    _emit(AudioPreviewState.preparing);
+    try {
+      await setMainVolume(_baseVolume * 0.3);
+      await _player.setLoopMode(LoopMode.off);
+      await _playOutgoing(generation);
+      if (generation == _generation) _emit(AudioPreviewState.playing);
+    } catch (error) {
+      _emit(AudioPreviewState.unavailable);
+      onFailure?.call(AudioFailure.previewUnavailable());
+      await _restoreVolume();
+    }
+  }
+
+  void _onPlayerState(PlayerState state) {
+    if (_disposed || state.processingState != ProcessingState.completed) return;
+    unawaited(_advance(_generation));
+  }
+
+  Future<void> _advance(int generation) async {
+    if (generation != _generation) return;
+    try {
+      if (_incomingTurn) {
+        await _playOutgoing(generation);
+      } else {
+        await _playIncoming(generation);
+      }
+    } catch (error) {
+      _emit(AudioPreviewState.unavailable);
+      onFailure?.call(AudioFailure.previewUnavailable());
+      await _restoreVolume();
+    }
+  }
+
+  Future<void> _playOutgoing(int generation) async {
+    final path = _outgoing;
+    if (path == null || generation != _generation) return;
+    await _player.setFilePath(path);
+    await _tryBounds(start: _from, end: null);
+    await _player.play();
+    _incomingTurn = false;
+  }
+
+  Future<void> _playIncoming(int generation) async {
+    final path = _incoming;
+    if (path == null || generation != _generation) return;
+    await _player.setFilePath(path);
+    await _tryBounds(start: Duration.zero, end: _to);
+    await _player.play();
+    _incomingTurn = true;
+  }
+
+  /// `setClip` no está disponible en todas las plataformas; si falla se
+  /// reproduce el archivo completo (recuperación documentada).
+  Future<void> _tryBounds({Duration? start, Duration? end}) async {
+    try {
+      await _player.setClip(start: start, end: end);
+    } catch (error) {
+      // Aviso interno: la preescucha sigue siendo útil sin límites exactos.
+      _boundsUnsupported = true;
+    }
+  }
+
+  bool _boundsUnsupported = false;
+  bool get boundsUnsupported => _boundsUnsupported;
+
+  Future<void> _restoreVolume() async {
+    try {
+      await setMainVolume(_baseVolume);
+    } catch (error) {
+      onFailure?.call(AudioFailure.metadata(source: 'preview'));
+    }
+  }
+
+  Future<void> stop() async {
+    if (_disposed) return;
+    _generation++;
+    try {
+      await _player.stop();
+    } catch (error) {
+      onFailure?.call(AudioFailure.previewUnavailable());
+    }
+    await _restoreVolume();
+    _emit(AudioPreviewState.idle);
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _generation++;
+    await _sub?.cancel();
+    await _player.dispose();
+    await _stateController.close();
+  }
+}
+
+/// Reproductor 100% local: una sola pista suena desde disco apenas hay archivo.
+/// La red es enriquecimiento en segundo plano, nunca prerrequisito del tap.
+///
+/// API estable para wave 2 (agente 10): ver `docs/f2/wave1-09-repro.md`.
+class LocalAudio {
+  LocalAudio(
+    this.settings, {
+    AudioPersistence? persistence,
+    AudioSourceResolver? resolver,
+    PreviewPlayerPort Function()? previewPlayerFactory,
+  })  : _persistence = persistence ?? SharedPrefsAudioPersistence(),
+        _resolverOverride = resolver {
+    _playerStateSub = _player.playerStateStream.listen(_onPlayerState);
+    preview = AudioPreviewController(
+      playerFactory: previewPlayerFactory ??
+          (() => JustAudioPreviewPlayer(AudioPlayer())),
+      setMainVolume: setVolume,
+      mainVolume: () => _volume,
+      onFailure: _emitNotice,
+    );
+  }
+
+  static const Duration uiFeedback = Duration(milliseconds: 100);
+  static const Duration trackInfoTimeout = Duration(seconds: 12);
+  static const Duration downloadRequestTimeout = Duration(seconds: 10);
+  static const Duration downloadTotalTimeout = Duration(seconds: 20);
+  static const Duration preparingTimeout = Duration(seconds: 60);
+  static const Duration openTimeout = Duration(seconds: 5);
+  static const int maxAttempts = 6;
+  static const String resumeKey = 'juicy_audio_resume_v1';
 
   final AppSettings settings;
   final AudioPlayer _player = AudioPlayer();
@@ -35,7 +749,6 @@ class LocalAudio {
 
   final List<Map<String, dynamic>> _queue = <Map<String, dynamic>>[];
   final Map<String, File> _downloaded = <String, File>{};
-  final Map<String, Future<File?>> _pending = <String, Future<File?>>{};
 
   final StreamController<int> _indexController = StreamController<int>.broadcast();
   final StreamController<AudioRepeatMode> _repeatController =
@@ -44,11 +757,26 @@ class LocalAudio {
       StreamController<bool>.broadcast();
   final StreamController<String> _errorController =
       StreamController<String>.broadcast();
+  final StreamController<AudioStateEvent> _stateController =
+      StreamController<AudioStateEvent>.broadcast();
+  final StreamController<AudioFailure> _failureController =
+      StreamController<AudioFailure>.broadcast();
+
+  final AudioPersistence _persistence;
+  final AudioSourceResolver? _resolverOverride;
+  AudioSourceResolver? _resolver;
+
+  /// Segundo reproductor, propiedad exclusiva de la preescucha.
+  late final AudioPreviewController preview;
 
   int _index = -1;
   int _generation = 0;
   bool _disposed = false;
+  bool _starting = false;
   File? _current;
+
+  AudioPlaybackState _status = AudioPlaybackState.idle;
+  AudioSourceKind? _currentSource;
 
   AudioRepeatMode _repeat = AudioRepeatMode.off;
   bool _shuffle = false;
@@ -81,9 +809,17 @@ class LocalAudio {
   Stream<AudioRepeatMode> get repeatStream => _repeatController.stream;
   Stream<bool> get shuffleStream => _shuffleController.stream;
 
-  /// Errores en lenguaje humano (por ejemplo, pistas sin archivo local).
-  Stream<String> get errors => _errorController.stream;
+  /// Fallos con código, mensaje humano y procedencia.
+  Stream<AudioFailure> get failures => _failureController.stream;
+
+  /// Mensajes humanos (alias histórico de `failures`).
+  Stream<String> get errors => _failureController.stream.map((f) => f.message);
   Stream<String> get errorStream => errors;
+
+  /// Máquina de estados con `trackId`, `code` y `source` en cada evento.
+  Stream<AudioStateEvent> get stateEvents => _stateController.stream;
+  Stream<AudioPlaybackState> get statusStream =>
+      _stateController.stream.map((event) => event.state);
 
   // ---------------------------------------------------------------------
   // Estado público
@@ -103,11 +839,23 @@ class LocalAudio {
   double get speed => _speed;
   bool get isPlaying => _player.playing;
 
+  /// Estado actual de la máquina (sin el subestado de preescucha).
+  AudioPlaybackState get status => _status;
+
+  /// Procedencia del archivo que suena; sirve para etiquetar «Copia local».
+  AudioSourceKind? get currentSource => _currentSource;
+
+  /// Ruta del archivo local en reproducción, para análisis de espectro real.
+  String? get currentFilePath => _current?.path;
+
+  /// `true` mientras se espera red. Nunca se activa para fuentes locales.
+  bool get isPreparing => _status == AudioPlaybackState.preparing;
+
   /// Sólo se permite hacer seek cuando ya hay un archivo cargado.
   bool get hasSource => _current != null;
 
   // ---------------------------------------------------------------------
-  // Cola
+  // Cola y arranque
   // ---------------------------------------------------------------------
 
   /// Reemplaza la cola. Si la pista en reproducción sigue presente se
@@ -127,16 +875,21 @@ class LocalAudio {
       if (found >= 0) _index = found;
     }
     _indexController.add(_index);
+    unawaited(_persistResume());
   }
 
-  /// Reproduce la pista [index] de la cola, descargándola si hace falta.
+  /// Tap = sonar. Publica `selected` de forma síncrona (≤100 ms) y resuelve
+  /// la fuente en segundo plano; un archivo local nunca espera a la red.
   Future<void> playIndex(int index) => _startAt(index);
 
-  /// Compatibilidad con el reproductor de una sola pista: si la pista ya está
-  /// en la cola salta a ella; si no, crea una cola con esa única pista.
+  /// Compatibilidad: si la pista ya está en la cola salta a ella; si no,
+  /// crea una cola con esa única pista.
   Future<void> playTrack(Map<String, dynamic> track) async {
     final id = track['id']?.toString() ?? '';
-    if (id.isEmpty) return;
+    if (id.isEmpty) {
+      _emitFailure(AudioFailure.localMissing(trackId: id));
+      return;
+    }
     var target = _queue.indexWhere((item) => item['id']?.toString() == id);
     if (target < 0) {
       setQueue(<Map<String, dynamic>>[track]);
@@ -147,12 +900,17 @@ class LocalAudio {
 
   /// Siguiente pista, respetando aleatorio y repetición de toda la cola.
   Future<void> next() async {
-    if (_disposed || _queue.isEmpty) return;
+    if (_disposed) return;
+    if (_queue.isEmpty) {
+      _emitFailure(AudioFailure.queueEmpty());
+      return;
+    }
     final target = _nextIndex(_index < 0 ? -1 : _index);
     if (target < 0) {
-      // Fin de la cola sin repetición: se detiene y deja el cabezal al inicio.
+      // Fin de la cola sin repetición: se detiene, con aviso visible.
       await _player.pause();
       await seek(Duration.zero);
+      _emitState(AudioPlaybackState.completed);
       return;
     }
     await _startAt(target);
@@ -160,7 +918,11 @@ class LocalAudio {
 
   /// Pista anterior (o reinicio de la actual si lleva más de 3 segundos).
   Future<void> previous() async {
-    if (_disposed || _queue.isEmpty) return;
+    if (_disposed) return;
+    if (_queue.isEmpty) {
+      _emitFailure(AudioFailure.queueEmpty());
+      return;
+    }
     if (_current != null && _player.position > const Duration(seconds: 3)) {
       await seek(Duration.zero);
       return;
@@ -184,8 +946,12 @@ class LocalAudio {
     return _repeat == AudioRepeatMode.all ? 0 : -1;
   }
 
-  Future<void> _startAt(int index, {int tried = 0}) async {
-    if (_disposed || _queue.isEmpty) return;
+  Future<void> _startAt(int index) async {
+    if (_disposed) return;
+    if (_queue.isEmpty) {
+      _emitFailure(AudioFailure.queueEmpty());
+      return;
+    }
     final generation = ++_generation;
     final target = index < 0
         ? 0
@@ -193,131 +959,201 @@ class LocalAudio {
     final track = _queue[target];
     final id = track['id']?.toString() ?? '';
 
-    File? file;
+    // Sin await antes de este punto: la selección es inmediata.
+    _emitState(AudioPlaybackState.selected, trackId: id);
     if (id.isEmpty) {
-      _errorController.add('Esta pista no está disponible. Saltamos a la siguiente.');
-    } else {
-      try {
-        file = await _resolve(id);
-      } catch (_) {
-        _errorController.add('No pudimos descargar esta pista. Saltamos a la siguiente.');
-      }
-    }
-    if (_disposed || generation != _generation) return;
-
-    if (file == null) {
-      // Sin archivo local (o descarga fallida): se omite y se avanza. El
-      // contador evita un bucle infinito cuando ninguna pista tiene audio.
-      if (tried + 1 >= _queue.length) {
-        await _player.pause();
-        return;
-      }
-      var skip = _nextIndex(target);
-      if (skip < 0 || skip == target) {
-        skip = target + 1 < _queue.length ? target + 1 : 0;
-      }
-      await _startAt(skip, tried: tried + 1);
+      _emitFailure(AudioFailure.localMissing(trackId: id));
       return;
     }
 
+    _starting = true;
     try {
-      await _player.setFilePath(file.path);
-    } catch (_) {
-      _errorController.add('No pudimos abrir el audio de esta pista.');
+      // Pausa → play sin re-resolver si el archivo sigue siendo válido.
+      if (target == _index && _current != null && _fileValid(_current!)) {
+        await _openAndPlay(_current!, target, _currentSource, id, generation);
+        return;
+      }
+
+      _emitState(AudioPlaybackState.resolving, trackId: id);
+      final resolver = await _getResolver();
+      if (_disposed || generation != _generation) return;
+
+      late final AudioSourceResolution resolution;
+      try {
+        resolution = await resolver
+            .resolve(
+          track,
+          onPreparing: () => _emitState(
+            AudioPlaybackState.preparing,
+            trackId: id,
+          ),
+        )
+            .timeout(preparingTimeout);
+      } on TimeoutException {
+        _emitFailure(AudioFailure.timeout(trackId: id, source: 'resolve'));
+        return;
+      } on AudioFailure catch (failure) {
+        _emitFailure(failure.withTrackId(id));
+        return;
+      } catch (error) {
+        _emitFailure(AudioFailure(
+          AudioErrorCode.sourceTimeout,
+          'No pudimos preparar esta canción. Puedes reintentar.',
+          source: 'resolve',
+          trackId: id,
+        ));
+        return;
+      }
+      if (_disposed || generation != _generation) return;
+
+      final file = File(resolution.path);
+      if (!_fileValid(file)) {
+        _emitFailure(AudioFailure.corrupt(trackId: id, source: resolution.kind.name));
+        return;
+      }
+      await _openAndPlay(file, target, resolution.kind, id, generation);
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<void> _openAndPlay(
+    File file,
+    int target,
+    AudioSourceKind? kind,
+    String id,
+    int generation,
+  ) async {
+    try {
+      await _player.setFilePath(file.path).timeout(openTimeout);
+    } on TimeoutException {
+      _emitFailure(AudioFailure.openFailed(trackId: id));
+      return;
+    } catch (error) {
+      _emitFailure(AudioFailure.openFailed(trackId: id));
       return;
     }
     if (_disposed || generation != _generation) return;
 
     _current = file;
+    _downloaded[id] = file;
     _index = target;
     _indexController.add(_index);
-    try {
-      await _player.play();
-    } catch (_) {
-      _errorController.add('No pudimos reproducir esta pista.');
-    }
-  }
-
-  /// Descarga (una sola vez) el MP3 de [id] usando la API existente.
-  Future<File?> _resolve(String id) {
-    final cached = _downloaded[id];
-    if (cached != null && cached.existsSync() && cached.lengthSync() > 0) {
-      return Future<File?>.value(cached);
-    }
-    final pending = _pending[id];
-    if (pending != null) return pending;
-    final future = _download(id);
-    _pending[id] = future;
-    return future.whenComplete(() => _pending.remove(id));
-  }
-
-  Future<File?> _download(String id) async {
-    final safeName = '${id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}.mp3';
-    final docs = await getApplicationDocumentsDirectory();
-    final localPath = '${docs.path}/juicy-crush/offline/$safeName';
-    final existing = File(localPath);
-    if (existing.existsSync() && existing.lengthSync() > 0) {
-      _downloaded[id] = existing;
-      return existing;
-    }
-
-    // 1) Intenta el servidor/local engine de escritorio.
-    try {
-      final info = await settings.api.trackInfo(id);
-      final files = (info['files'] as List? ?? const <dynamic>[])
-          .whereType<Map<String, dynamic>>()
-          .toList();
-      if (files.isNotEmpty) {
-        final chosen = files.firstWhere(
-          (file) => file['kind'] == 'optimized',
-          orElse: () => files.first,
-        );
-        final serverPath = chosen['path']?.toString() ?? '';
-        if (serverPath.isNotEmpty) {
-          final file = await settings.api.downloadAudioFile(serverPath, safeName);
-          if (file.existsSync() && file.lengthSync() > 0) {
-            _downloaded[id] = file;
-            return file;
-          }
-        }
-      }
-    } catch (_) {
-      // Sin servidor: se usa el motor embebido.
-    }
-
-    // 2) Motor YouTube 100% local, sin servidor central.
-    final track = _queue.firstWhere(
-      (item) => item['id']?.toString() == id,
-      orElse: () => const <String, dynamic>{},
+    _emitState(
+      kind == AudioSourceKind.title
+          ? AudioPlaybackState.degradedLocal
+          : AudioPlaybackState.ready,
+      trackId: id,
+      source: kind,
     );
-    final url = track['url']?.toString() ?? '';
-    if (url.isEmpty) return null;
+    unawaited(_maybeAnalyze(id, file, target));
     try {
-      final engine = LocalYouTube();
-      try {
-        final file = await engine.downloadAudio(url, localPath);
-        if (file.existsSync() && file.lengthSync() > 0) {
-          _downloaded[id] = file;
-          return file;
+      await _player.play().timeout(openTimeout);
+    } on TimeoutException {
+      _emitFailure(AudioFailure.openFailed(trackId: id));
+      return;
+    } catch (error) {
+      _emitFailure(AudioFailure.openFailed(trackId: id));
+      return;
+    }
+    if (_disposed || generation != _generation) return;
+    _emitState(AudioPlaybackState.playing, trackId: id, source: kind);
+    await _persistResume();
+  }
+
+  bool _fileValid(File file) {
+    try {
+      return file.existsSync() && file.lengthSync() > 0;
+    } on FileSystemException catch (error) {
+      _emitNotice(AudioFailure.metadata(source: 'local:${error.runtimeType}'));
+      return false;
+    }
+  }
+
+  Future<void> _maybeAnalyze(String id, File file, int target) async {
+    if (!settings.autoAnalyzeOnDownload || _disposed) return;
+    final track = target >= 0 && target < _queue.length
+        ? _queue[target]
+        : <String, dynamic>{};
+    if (track['bpm'] != null || track['musical_key'] != null) return;
+    final durationSecs = track['duration_secs'];
+    final analyzer = AudioAnalyzer(
+      maxDurationSec: settings.analysisMaxDurationSec,
+      minConfidence: settings.analysisConfidenceMin,
+    );
+    final result = await analyzer.analyze(
+      file,
+      durationSecs: durationSecs is int ? durationSecs : null,
+    );
+    if (!result.analyzed || _disposed) return;
+    try {
+      await settings.api.updateTrack(id, result.toPatch());
+    } catch (error) {
+      _emitNotice(AudioFailure.metadata(
+        source: 'analysis:${error.runtimeType}',
+      ));
+    }
+  }
+
+  Future<AudioSourceResolver> _getResolver() async {
+    final existing = _resolverOverride;
+    if (existing != null) return existing;
+    final cached = _resolver;
+    if (cached != null) return cached;
+    final docs = await getApplicationDocumentsDirectory();
+    final created = AudioSourceResolver(
+      cacheDirectory: '${docs.path}/juicy-crush/offline',
+      trackInfo: (id) => settings.api.trackInfo(id),
+      downloadServer: (serverPath, name) async {
+        final file =
+            await settings.api.downloadAudioFile(serverPath, name);
+        return file.path;
+      },
+      downloadYouTube: (url, destination, onProgress) async {
+        final engine = LocalYouTube();
+        try {
+          final file = await engine.downloadAudio(
+            url,
+            destination,
+            onProgress: onProgress,
+          );
+          return file.path;
+        } finally {
+          engine.close();
         }
-      } finally {
-        engine.close();
-      }
-    } catch (_) {}
-    return null;
+      },
+      trackInfoTimeout: trackInfoTimeout,
+      requestTimeout: downloadRequestTimeout,
+      totalTimeout: downloadTotalTimeout,
+      preparingTimeout: preparingTimeout,
+      maxAttempts: maxAttempts,
+    );
+    _resolver = created;
+    return created;
   }
 
   void _onPlayerState(PlayerState state) {
-    if (_disposed || state.processingState != ProcessingState.completed) return;
-    if (_queue.isEmpty) return;
-    final generation = _generation;
-    _handleCompletion(generation);
+    if (_disposed || _starting) return;
+    if (state.processingState == ProcessingState.completed) {
+      _emitState(AudioPlaybackState.completed);
+      unawaited(_handleCompletion(_generation));
+      return;
+    }
+    if (state.processingState == ProcessingState.ready ||
+        state.processingState == ProcessingState.buffering) {
+      if (_current == null) return;
+      _emitState(state.playing ? AudioPlaybackState.playing : AudioPlaybackState.paused);
+      if (!state.playing) unawaited(_persistResume());
+    }
   }
 
   Future<void> _handleCompletion(int generation) async {
     if (_repeat == AudioRepeatMode.one) {
       await seek(Duration.zero);
-      if (!_disposed && generation == _generation) await _player.play();
+      if (!_disposed && generation == _generation) {
+        await _player.play();
+        _emitState(AudioPlaybackState.playing);
+      }
       return;
     }
     if (generation != _generation) return;
@@ -325,17 +1161,130 @@ class LocalAudio {
   }
 
   // ---------------------------------------------------------------------
+  // Reanudación sin autoplay
+  // ---------------------------------------------------------------------
+
+  /// Posición y cola persistidas en cambios discretos (nunca por tick).
+  AudioResumeSnapshot resumeSnapshot() => AudioResumeSnapshot(
+        trackId: currentTrack?['id']?.toString(),
+        positionMs: _player.position.inMilliseconds,
+        queueIds: _queue
+            .map((track) => track['id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toList(growable: false),
+        repeat: _repeat,
+        shuffle: _shuffle,
+        speed: _speed,
+        volume: _volume,
+      );
+
+  Future<void> persistResume() => _persistResume();
+
+  Future<AudioResumeSnapshot?> readResume() async {
+    try {
+      final raw = await _persistence.read(resumeKey);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      return AudioResumeSnapshot.fromJson(decoded);
+    } catch (error) {
+      // Aviso no bloqueante: la música en curso no se detiene por esto.
+      _emitNotice(AudioFailure.metadata(source: 'prefs'));
+      return null;
+    }
+  }
+
+  /// Restaura `MediaItem`, posición y preferencias **sin autoplay**. Si el
+  /// archivo local desapareció, publica `source.localMissing` (nunca muda).
+  Future<void> restoreResume({bool autoplay = false}) async {
+    final snapshot = await readResume();
+    if (snapshot == null || _disposed) return;
+
+    setRepeat(snapshot.repeat);
+    _shuffle = snapshot.shuffle;
+    if (!_shuffleController.isClosed) _shuffleController.add(_shuffle);
+    await setSpeed(snapshot.speed);
+    await setVolume(snapshot.volume);
+
+    final id = snapshot.trackId;
+    if (id == null || id.isEmpty) return;
+    final target = _queue.indexWhere((track) => track['id']?.toString() == id);
+    if (target < 0) {
+      _emitFailure(AudioFailure.localMissing(trackId: id));
+      return;
+    }
+    final resolver = await _getResolver();
+    final local = await resolver.resolveLocal(_queue[target]);
+    if (local == null || !_fileValid(File(local.path))) {
+      _emitFailure(AudioFailure.localMissing(trackId: id));
+      return;
+    }
+    final file = File(local.path);
+    try {
+      await _player.setFilePath(file.path).timeout(openTimeout);
+      await _player.seek(Duration(milliseconds: snapshot.positionMs));
+    } on TimeoutException {
+      _emitFailure(AudioFailure.openFailed(trackId: id));
+      return;
+    } catch (error) {
+      _emitFailure(AudioFailure.openFailed(trackId: id));
+      return;
+    }
+    _current = file;
+    _downloaded[id] = file;
+    _index = target;
+    _indexController.add(_index);
+    _emitState(
+      local.isDegraded ? AudioPlaybackState.degradedLocal : AudioPlaybackState.ready,
+      trackId: id,
+      source: local.kind,
+    );
+    if (autoplay) {
+      try {
+        await _player.play().timeout(openTimeout);
+        _emitState(AudioPlaybackState.playing, trackId: id, source: local.kind);
+      } catch (error) {
+        _emitFailure(AudioFailure.openFailed(trackId: id));
+      }
+    }
+  }
+
+  Future<void> _persistResume() async {
+    if (_disposed) return;
+    try {
+      await _persistence.write(resumeKey, jsonEncode(resumeSnapshot().toJson()));
+    } catch (error) {
+      _emitNotice(AudioFailure.metadata(source: 'prefs'));
+    }
+  }
+
+  // ---------------------------------------------------------------------
   // Controles
   // ---------------------------------------------------------------------
 
   /// Mueve el cabezal sin propagar errores de plataforma si el archivo
-  /// todavía no está listo.
+  /// todavía no está listo; el aviso se publica con código `audio.openFailed`.
   Future<void> seek(Duration position) async {
-    if (_disposed || _current == null) return;
+    if (_disposed) return;
+    if (_current == null) {
+      _emitNotice(AudioFailure(
+        AudioErrorCode.audioOpenFailed,
+        'Carga el audio antes de mover el cabezal.',
+        source: 'player',
+        trackId: currentTrack?['id']?.toString(),
+      ));
+      return;
+    }
     try {
       await _player.seek(position);
-    } catch (_) {
-      // Un seek fallido no debe tumbar «Ahora suena».
+      unawaited(_persistResume());
+    } catch (error) {
+      _emitNotice(AudioFailure(
+        AudioErrorCode.audioOpenFailed,
+        'No pudimos mover el cabezal en esta pista.',
+        source: 'player',
+        trackId: currentTrack?['id']?.toString(),
+      ));
     }
   }
 
@@ -343,31 +1292,51 @@ class LocalAudio {
   Future<void> toggle() async {
     if (_disposed) return;
     if (_current == null) {
-      if (_queue.isEmpty) return;
+      if (_queue.isEmpty) {
+        _emitFailure(AudioFailure.queueEmpty());
+        return;
+      }
       await playIndex(_index < 0 ? 0 : _index);
       return;
     }
-    if (_player.playing) {
-      await _player.pause();
-    } else {
-      await _player.play();
+    try {
+      if (_player.playing) {
+        await _player.pause();
+        _emitState(AudioPlaybackState.paused);
+      } else {
+        await _player.play();
+        _emitState(AudioPlaybackState.playing);
+      }
+    } catch (error) {
+      _emitFailure(AudioFailure.openFailed(
+        trackId: currentTrack?['id']?.toString(),
+      ));
+      return;
     }
+    await _persistResume();
   }
 
   Future<void> setVolume(double value) async {
     _volume = value.clamp(0.0, 1.0);
-    if (!_disposed) await _player.setVolume(_volume);
+    if (!_disposed) {
+      await _player.setVolume(_volume);
+      unawaited(_persistResume());
+    }
   }
 
   Future<void> setSpeed(double value) async {
     _speed = value.clamp(0.5, 3.0);
-    if (!_disposed) await _player.setSpeed(_speed);
+    if (!_disposed) {
+      await _player.setSpeed(_speed);
+      unawaited(_persistResume());
+    }
   }
 
   void setRepeat(AudioRepeatMode mode) {
     if (_repeat == mode) return;
     _repeat = mode;
     if (!_repeatController.isClosed) _repeatController.add(_repeat);
+    unawaited(_persistResume());
   }
 
   /// Cicla: desactivado → toda la cola → una pista → desactivado.
@@ -383,11 +1352,47 @@ class LocalAudio {
   void toggleShuffle() {
     _shuffle = !_shuffle;
     if (!_shuffleController.isClosed) _shuffleController.add(_shuffle);
+    unawaited(_persistResume());
   }
 
   // ---------------------------------------------------------------------
-  // Suscripciones heredadas y limpieza
+  // Publicación de estado y sucesiones heredadas
   // ---------------------------------------------------------------------
+
+  void _emitState(
+    AudioPlaybackState next, {
+    String? trackId,
+    AudioSourceKind? source,
+    AudioErrorCode? code,
+  }) {
+    if (_disposed || _stateController.isClosed) return;
+    // Los eventos derivados del reproductor no se repiten; los explícitos
+    // (selected/resolving/preparing/ready/playing) sí marcan la transición.
+    if (next == _status && code == null) return;
+    _status = next;
+    _currentSource = source ?? _currentSource;
+    _stateController.add(AudioStateEvent(
+      next,
+      trackId: trackId ?? currentTrack?['id']?.toString(),
+      source: source,
+      code: code,
+      at: DateTime.now(),
+    ));
+  }
+
+  /// Fallo que detiene la pista y cambia el estado a `error`.
+  void _emitFailure(AudioFailure failure) {
+    if (_disposed) return;
+    _status = AudioPlaybackState.error;
+    _stateController.add(AudioStateEvent.failure(failure));
+    _failureController.add(failure);
+  }
+
+  /// Aviso no bloqueante: no cambia la pista ni el estado principal.
+  void _emitNotice(AudioFailure failure) {
+    if (_disposed) return;
+    _failureController.add(failure);
+  }
 
   void onStateChanged(void Function(PlayerState state) listener) {
     _subscription?.cancel();
@@ -406,10 +1411,13 @@ class LocalAudio {
     await _playerStateSub?.cancel();
     await _subscription?.cancel();
     await _errorSub?.cancel();
+    await preview.dispose();
     await _indexController.close();
     await _repeatController.close();
     await _shuffleController.close();
     await _errorController.close();
+    await _stateController.close();
+    await _failureController.close();
     await _player.dispose();
   }
 }

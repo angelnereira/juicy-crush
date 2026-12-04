@@ -1,0 +1,183 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:juicy_crush_app/api.dart';
+import 'package:juicy_crush_app/local_audio.dart';
+
+class FakeProbe implements AudioFileProbe {
+  FakeProbe(this.files);
+
+  /// path → longitud. Longitud 0 simula un archivo vacío/corrupto.
+  final Map<String, int> files;
+
+  @override
+  bool exists(String path) => files.containsKey(path);
+
+  @override
+  int length(String path) => files[path] ?? 0;
+
+  @override
+  List<String> list(String directory) => files.keys
+      .where((path) => path.startsWith('$directory/'))
+      .toList(growable: false);
+}
+
+Never _networkMustNotBeCalled() => throw StateError('la red no debió llamarse');
+
+AudioSourceResolver resolverFor(
+  FakeProbe probe, {
+  Future<Map<String, dynamic>> Function(String id)? info,
+  Future<String> Function(String path, String name)? download,
+  Future<String> Function(String url, String dest, void Function(int, int)? progress)?
+      youtube,
+  Duration timeout = const Duration(milliseconds: 20),
+}) =>
+    AudioSourceResolver(
+      cacheDirectory: '/offline',
+      probe: probe,
+      trackInfo: info ?? (id) async => _networkMustNotBeCalled(),
+      downloadServer: download ?? (path, name) async => _networkMustNotBeCalled(),
+      downloadYouTube: youtube ??
+          (url, dest, progress) async => _networkMustNotBeCalled(),
+      trackInfoTimeout: timeout,
+      requestTimeout: timeout,
+      totalTimeout: const Duration(seconds: 1),
+      preparingTimeout: const Duration(seconds: 1),
+      maxAttempts: 1,
+    );
+
+void main() {
+  const track = <String, dynamic>{
+    'id': 'abc-123',
+    'title': 'Mi Canción',
+    'url': 'https://www.youtube.com/watch?v=abcdefghijk',
+  };
+  const cache = '/offline/abc-123.mp3';
+
+  Future<AudioFailure> failureOf(
+    Future<AudioSourceResolution> Function() body,
+  ) async {
+    try {
+      await body();
+      fail('debió lanzar AudioFailure');
+    } on AudioFailure catch (error) {
+      return error;
+    }
+  }
+
+  group('resolución local-first', () {
+    test('localPath persistido gana y no toca la red ni muestra Preparando',
+        () async {
+      final probe = FakeProbe({'DISK:/cancion.mp3': 100});
+      final preparing = <bool>[];
+      final result = await resolverFor(probe).resolve(
+        {...track, 'localPath': 'DISK:/cancion.mp3'},
+        onPreparing: () => preparing.add(true),
+      );
+      expect(result.path, 'DISK:/cancion.mp3');
+      expect(result.kind, AudioSourceKind.localPath);
+      expect(preparing, isEmpty);
+    });
+
+    test('caché por id gana sin red', () async {
+      final probe = FakeProbe({cache: 200});
+      final preparing = <bool>[];
+      final result = await resolverFor(probe).resolve(
+        track,
+        onPreparing: () => preparing.add(true),
+      );
+      expect(result.path, cache);
+      expect(result.kind, AudioSourceKind.cache);
+      expect(preparing, isEmpty);
+    });
+
+    test('coincidencia por título normalizado degrada sin red', () async {
+      final probe = FakeProbe({'/offline/mi_cancion.mp3': 300});
+      final result = await resolverFor(probe).resolve(track);
+      expect(result.kind, AudioSourceKind.title);
+      expect(result.isDegraded, isTrue);
+      expect(normalizeAudioTitle('Mi Canción'), 'mi cancion');
+    });
+
+    test('un archivo vacío nunca es fuente', () async {
+      final probe = FakeProbe({cache: 0});
+      final resolved = await resolverFor(probe).resolveLocal(track);
+      expect(resolved, isNull);
+    });
+
+    test('sin fuente local y sin url termina en source.localMissing', () async {
+      final probe = FakeProbe({});
+      final error = await failureOf(
+        () => resolverFor(
+          probe,
+          info: (id) async => {'files': <dynamic>[]},
+        ).resolve({'id': 'x', 'title': 'Nada'}),
+      );
+      expect(error.code, AudioErrorCode.sourceLocalMissing);
+    });
+  });
+
+  group('resolución con red', () {
+    test('sólo se entra en preparing cuando hace falta red', () async {
+      final probe = FakeProbe({'/offline/servidor.mp3': 120});
+      final preparing = <bool>[];
+      final result = await resolverFor(
+        probe,
+        info: (id) async => {
+          'files': [
+            {'kind': 'optimized', 'path': '/srv/audio.mp3'},
+          ],
+        },
+        download: (path, name) async => '/offline/servidor.mp3',
+      ).resolve(track, onPreparing: () => preparing.add(true));
+      expect(result.kind, AudioSourceKind.server);
+      expect(preparing, [true]);
+    });
+
+    test('timeout de trackInfo se reporta como source.timeout', () async {
+      final error = await failureOf(
+        () => resolverFor(
+          FakeProbe({}),
+          info: (id) => Completer<Map<String, dynamic>>().future,
+        ).resolve(track),
+      );
+      expect(error.code, AudioErrorCode.sourceTimeout);
+      expect(error.source, 'server');
+    });
+
+    test('404 se reporta como source.notFound', () async {
+      final error = await failureOf(
+        () => resolverFor(
+          FakeProbe({}),
+          info: (id) async => throw ApiException(404, 'no encontrado'),
+        ).resolve(track),
+      );
+      expect(error.code, AudioErrorCode.sourceNotFound);
+    });
+
+    test('timeout de descarga se reporta como source.timeout', () async {
+      final error = await failureOf(
+        () => resolverFor(
+          FakeProbe({}),
+          info: (id) async => {
+            'files': [
+              {'path': '/srv/audio.mp3'},
+            ],
+          },
+          download: (path, name) => Completer<String>().future,
+        ).resolve(track),
+      );
+      expect(error.code, AudioErrorCode.sourceTimeout);
+    });
+
+    test('sin archivos en el servidor se usa YouTube embebido', () async {
+      final probe = FakeProbe({'/offline/youtube.mp3': 400});
+      final result = await resolverFor(
+        probe,
+        info: (id) async => {'files': <dynamic>[]},
+        youtube: (url, dest, progress) async => '/offline/youtube.mp3',
+      ).resolve(track);
+      expect(result.kind, AudioSourceKind.youtube);
+    });
+  });
+}

@@ -1,0 +1,196 @@
+# DECISIONS.md — juicy-crush
+
+Registro de decisiones trazables. Ninguna entrada representa aprobación humana
+salvo que diga explícitamente `APROBADO_HUMANO`; en F0 **no se emitió ninguna**.
+
+## F0 — Diagnóstico (2026-12-01)
+
+| ID | Decisión | Estado | Dueño / evidencia |
+|----|----------|--------|-------------------|
+| D-F0-01 | F0 es sólo diagnóstico; cero cambios de código de producto | **CERRADA** | 12/12 informes en `docs/f0/`; `git status` sin cambios de `src/` ni `app/lib/` |
+| D-F0-02 | Cerrar F0 con 12/12 informes y matriz consolidada | **CERRADA** | `docs/f0/MATRIZ_HIPOTESIS.md` |
+| D-F0-03 | La fuente de verdad será la BD local; el motor Rust queda como ayudante opcional | **APROBADA POR EQUIPO (F1 ADR)** | Agentes 1 y 4; `docs/f0/01-arquitecto.md`, `04-datos.md` |
+| D-F0-04 | El blob de `SharedPreferences` no se convierte en fuente de verdad | **VETO DEL ARQUITECTO** | `local_library.dart:3-23`; `main.dart:150-152` |
+| D-F0-05 | La BD SQLite en Rust es espejo *shadow* sin consumidor; no declararla fuente de verdad | **ABIERTA → F1** | `0001_init.up.sql:243-255`; `/search` escanea snapshot `http.rs:2247-2288` |
+| D-F0-06 | Adoptar BD local en Flutter: **drift 2.35.4 (MIT)** | **APROBADO_HUMANO (2026-12-01)** | Elección del usuario; agente 12 debe verificar licencia e integridad antes de F2 |
+| D-F0-07 | Dos perfiles de pacing: interactivo (baja latencia) y descargas (respeta límites); UA honesto sin rotación | **ABIERTA → F1** | Agentes 1, 7, 12; `pacing.rs:44-46`, `music_source.rs:99`, `downloader.rs:341` |
+| D-F0-08 | «Tap = sonar»: reproducir archivo local sin descarga previa obligatoria y con estado «preparando» si hace falta red | **ABIERTA → F1** | Agentes 2, 9; `selected_track.dart:10`, `local_audio.dart:196-235` |
+| D-F0-09 | Resultado de importación parcial: clasificar por `job.failed`, mostrar «18 de 20, 2 fallaron» inline, sin cambiar de pantalla | **ABIERTA → F1** | Agentes 6, 10; `home_screen.dart:162-166,185`, `api.dart:84` |
+| D-F0-10 | Sets como entidad nueva; **no** sustituir playlists por sets sin confirmación humana | **ABIERTA → F1 / HUMANO** | Agente 8: entidad NO ENCONTRADA; agente 2 la eleva a puerta |
+| D-F0-11 | Corregir el overflow `5 + pct * 9 / 10` que rompe el análisis en segundo plano | **APROBADA PARA F2** | `http.rs:2563`; `wait=true` funciona porque pasa `progress=None` (`:2641`) |
+| D-F0-12 | Unificar los dos mapas Camelot (`db.rs:268,280` vs `recommend.rs:68-69,406-409`) y fijar escala de energía 1–10 | **ABIERTA → F1 / HUMANO D8** | Agentes 5, 8 |
+| D-F0-13 | Vetos de seguridad V1–V5 bloquean F2 hasta resolución | **REGISTRADA — BLOQUEA F2** | `docs/f0/12-revisor.md`; `http.rs:251-254,301,310-326,589-594`, `settings_screen.dart:195-198` |
+| D-F0-14 | Sin IA externa, sin envío de biblioteca y sin credenciales de usuario en código/logs | **VIGENTE** | Principio local-first; `docs/f0/BRIEF.md` |
+| D-F0-15 | QA en dispositivo, push del tag y CI de Flutter bloqueados por facturación/token/USB | **BLOQUEADO_HUMANO** | `docs/f0/11-qa.md`; `docs/ESTADO_QA_DISPOSITIVO.md:67-78` |
+| D-F0-16 | Aviso legal del README desactualizado (rotación de UA ya no existe) y licencias GPL/AGPL/formatos DJ requieren dictamen | **BLOQUEADO_HUMANO** | `README.md:19,331,361,364` vs `pacing.rs:19-22` |
+
+## F1 — Modelo y diseño (autorizado 2026-12-01)
+
+| ID | Decisión | Estado | Dueño |
+|----|----------|--------|-------|
+| D-F1-00 | Ejecutar F1 completo: modelo de datos, contratos app↔motor, 6 pantallas, sistema de diseño y resolución de vetos, **sin código de producto** | **AUTORIZADO_HUMANO** | 12 escuadras |
+| D-F1-01 | Aprobación de F1 requiere a los agentes 1, 2, 3, 4 y 12; sin consenso en una ronda decide el 1 y registra objeción | **EN CURSO** | 1, 2, 3, 4, 12 |
+
+## F2 — Implementación (iniciada 2026-12-01)
+
+| ID | Decisión | Estado | Dueño |
+|----|----------|--------|-------|
+| D-F2-00 | Iniciar F2 previa instrucción «Continue» del usuario tras el cierre de F1; alcance limitado a lo no bloqueado por puertas humanas | **REGISTRADA** | `kaizen-equipo` |
+| D-F2-01 | Wave 1 con archivos disjuntos: datos (4), jobs+seguridad Rust (6), audio (9), diseño (3), sets (8), análisis (5) | **EN CURSO** | 4, 6, 9, 3, 8, 5 |
+| D-F2-02 | G1–G5 se implementan en código pero el veto no se levanta hasta tests verdes y reauditoría del agente 12 | **VIGENTE** | 6, 12 |
+| D-F2-03 | Camelot canónico `db.rs:268-294`; `recommend.rs` como adaptador rotado +7 con `gates:["D8"]` | **APROBADA POR ARBITRAJE** | 1 (D-F1-13) |
+| D-F2-04 | KPI canónico K4 p95 ≤200 ms @5.000; ¬150 ms y 300 ms son objetivos internos | **APROBADA POR ARBITRAJE** | 1 (D-F1-14) |
+| D-F2-05 | `downloaded_file` entra en esquema v1 | **APROBADA POR ARBITRAJE** | 1 (D-F1-15) |
+
+## Reglas de cierre de fase
+
+- F0 requiere aprobación de los 12: **12/12 informes entregados**; veredicto
+  plasmado en `docs/f0/MATRIZ_HIPOTESIS.md`.
+- F1 requiere aprobación de 1, 2, 3, 4 y 12. Sin consenso en una ronda decide
+  el agente 1 y registra la objeción aquí.
+- F3: máximo 3 ciclos de revisión; luego arbitra el agente 1.
+- Ningún agente ejecuta gasto, pagos, acciones ofensivas ni cambios
+  regulatorios sin humano.
+
+## F1 — Arquitectura y contratos (append del agente 1, 2026-12-01)
+
+Registro añadido por APPEND; no modifica las entradas anteriores. Evidencia:
+`docs/f1/01-arquitectura-contratos.md`. Ninguna entrada de esta sección es aprobación
+humana salvo que diga explícitamente `APROBADO_HUMANO`.
+
+| ID | Decisión | Estado | Dueño / evidencia |
+|----|----------|--------|-------------------|
+| D-F1-02 | ADR-F1-01: drift 2.35.4 (MIT) es la única fuente de verdad; blob de SharedPreferences y `state.json` del motor pasan a derivados; sin cutover silencioso | **APROBADA POR EQUIPO (condicionada a D-F0-06)** | Agente 1; `docs/f1/01-arquitectura-contratos.md` §1 · ADR-F1-01 |
+| D-F1-03 | ADR-F1-02: frontera app↔motor = HTTP/JSON en loopback con token; motor = ayudante opcional; buscar/editar/organizar/sets/reproducir/exportar funcionan sin motor | **APROBADA POR EQUIPO** | Agente 1; ADR-F1-02 |
+| D-F1-04 | ADR-F1-03: sincronización y precedencia por campo con `FieldValue{source,confidence,revision}`; manual nunca se sobrescribe; analizado corregible; online sólo con importación explícita | **APROBADA POR EQUIPO** | Agente 1; ADR-F1-03 |
+| D-F1-05 | ADR-F1-04: seguridad deny-by-default — token obligatorio en todo listen, CORS allowlist, LAN off + TLS, `dir`/`path` confinados, sin cookies-from-browser por HTTP, proceso no detached | **PROPUESTA AL AGENTE 12** | Agente 1 → 12; ADR-F1-04, §4 |
+| D-F1-06 | Contratos app↔motor de search, import, jobs/SSE, tags/analysis, play/preaudición, export y sets; errores tipados; `degraded` ≠ `error` | **APROBADO POR EQUIPO (diseño)** | Agente 1; §2 |
+| D-F1-07 | Arbitraje A1 enmendado, A2/A3/A6 aceptados, A5 absorbido por seguridad, A4 condicionado a los agentes 2/3 | **ARBITRADA** | Agente 1; §3 |
+| D-F1-08 | H2 queda PARCIAL (no existe modo «YouTube Music»); H9 queda con completitud AUSENTE — corrijo la cita de mi F0 (`filter_sheet.dart:1018='Key'`, `:1058='Energía mínima'`) | **CERRADA POR MATRIZ** | Agentes 1 y 12; `docs/f0/MATRIZ_HIPOTESIS.md:9-17`; §3 |
+| D-F1-09 | Propuesta de resolución V1–V5 enviada al agente 12; el arquitecto **no levanta vetos**; `D-F0-13` sigue bloqueando F2 | **PENDIENTE DE CONTRARREVISIÓN** | Agente 1 → 12; §4 |
+| D-F1-10 | **Veredicto F1 del agente 1: APROBAR_CONDICIONADO.** Sin consenso en la ronda (agentes 2, 3, 4 y 12 PENDIENTES en `docs/f1/CONSOLIDACION.md:27-30`), decide el agente 1 y registra objeciones | **ARBITRADO — F2 BLOQUEADO** | Agente 1; `DECISIONS.md:38-39`; §5 |
+| D-F1-11 | Condiciones para F2: (1) agente 12 reverify V1–V5; (2) veredictos de 2/3/4 y cierre de esquema y `confidence`; (3) verificación de licencia/integridad de drift; (4) puertas humanas D-F0-10/12/15/16; (5) corrección de `README.md:331,361` y del overflow `src/http.rs:2563` | **ABIERTA — BLOQUEA F2** | Agente 1; §5 |
+| D-F1-12 | Objeciones registradas: O-1 vetos V1–V5 abiertos (agente 12); O-2 veredictos ausentes de 2/3/4 (objeción formal por ausencia, no desacuerdo); O-3 puertas humanas; O-4 política de compatibilidad de sets bloqueada | **REGISTRADAS** | Agente 1; §5 |
+
+### Nota de cierre de ronda
+
+- Este append **no** contiene `APROBADO_HUMANO`; la autorización de F1 es `D-F1-00`.
+- F2 no empieza hasta que `docs/f1/CONSOLIDACION.md:25-31` cierre los cinco veredictos
+  y se levante `D-F0-13` con evidencia del agente 12.
+- El agente 1 no aprueba en nombre del humano ni de los agentes 2, 3, 4 o 12.
+
+## Cierre de F1 — arbitraje final del agente 1 (2026-12-01)
+
+Append de cierre; **no modifica** las entradas anteriores. Insumo:
+`docs/f1/CONSOLIDACION.md:3-4` (12/12 informes) y `:27-31` (5/5 aprobadores con
+`APROBAR_CONDICIONADO`). No hay desacuerdo de fondo: hay condiciones. Ratifico el
+veredicto `D-F1-10`: **APROBAR_CONDICIONADO**. Esta sección **no contiene
+`APROBADO_HUMANO`** y no levanta veto alguno.
+
+### D-F1-13 — Rueda Camelot canónica (una sola para F2)
+
+- **Decisión:** canónica = **`src/db.rs:268-294` (Am=1A, C=1B)**, la rueda estándar,
+  según el contrato del agente 5 (`docs/f1/05-contrato-analisis.md:99-106`; anclas
+  `src/db.rs:2344-2345`) y coherente con la etiqueta ID3 TKEY (`src/export.rs:218-220`).
+- **Relación con la otra:** `src/recommend.rs:68-74` es **la misma rueda rotada +7**
+  (Am=8A, C=8B; `src/recommend.rs:406-409`). Al ser rotación uniforme conserva
+  distancias internas, pero sus etiquetas son incompatibles con la exportación y con
+  la rueda canónica. En F2: un único módulo `camelot_of` con
+  `policy_version="camelot-v1"`; el mapa de `recommend.rs` queda como **adaptador de
+  compatibilidad** a migrar (restar 7 módulo 12 sobre claves derivadas, en modo
+  `shadow`, sin cutover). La propuesta del agente 8
+  (`docs/f1/08-contrato-sets.md:14,73`) queda **rechazada como rueda canónica** y
+  registrada como objeción O-5 (arbitraje, no consenso).
+- **Bajo puerta humana D8:** el *significado musical* del salto +7 (regla C3,
+  `docs/f1/08-contrato-sets.md:84`; `docs/f0/PROYECTO.md:40`) y la escala de energía
+  1–10 (`docs/f1/05-contrato-analisis.md:108-116`). Hasta D8: `SET_KEY_PLUS7` es
+  `warn` con `gates:["D8"]`, nunca `ok`; la energía se mapea desde el sidecar 0–1
+  con conversión explícita y bandera de gate (`docs/f1/08-contrato-sets.md:75`).
+
+### D-F1-14 — Umbrales de latencia: contrato único
+
+- **KPI canónico:** **K4 — p95 ≤200 ms @5.000 pistas**
+  (`docs/f0/PROYECTO.md:19`), confirmado por QA (`docs/f1/11-plan-pruebas.md:12-14,158`).
+  Es el único criterio de aceptación externo.
+- **Objetivo interno (stretch):** **p95 ≤150 ms @5.000** y **primer resultado visible
+  ≤300 ms** (`docs/f1/07-contrato-busqueda.md:287-288`). Sirven de margen de
+  diseño; si se incumple el interno pero se cumple K4, se acepta con aviso, no se
+  rechaza. Si se incumple K4, se rechaza aunque el interno se cumpla.
+- **No son KPI:** ≤300 ms @20.000 es prueba de estrés
+  (`docs/f1/11-plan-pruebas.md:14,87`); T11 <200 ms @10.000
+  (`docs/f1/04-esquema-drift.md:392`) es control de regresión del mismo K4, no un
+  umbral nuevo. Queda registrada la objeción O-6 del agente 7 (quería 150 ms como
+  umbral F1).
+- **Medición única:** `Stopwatch` desde el disparo de `debounce` hasta el primer
+  pintado de `local_ready`, 50 muestras con 5 descartadas, salida
+  `build/qa/search_latency.json` (`docs/f1/07-contrato-busqueda.md:287`,
+  `docs/f1/11-plan-pruebas.md:100-105`) y `expectNoPacingCalls()` en la ruta local
+  (`docs/f1/07-contrato-busqueda.md:305`). Sin este JSON no hay evidencia de K4.
+
+### D-F1-15 — Hueco de esquema `downloaded_file`
+
+- **Decisión:** **se añade en v1** del esquema drift. Enmienda al entregable del
+  agente 4 (`docs/f1/04-esquema-drift.md:43-72`); objeción O-7 resuelta por arbitraje.
+- **Motivo:** el agente 7 reporta que `downloaded` se deriva hoy de
+  `source_ref.path_rel` + existencia del archivo
+  (`docs/f1/07-contrato-busqueda.md:89-91`; `docs/f1/04-esquema-drift.md:63-72`),
+  lo que exige un `stat` por fila, no distingue `presente/ausente/stale` y
+  compromete K4 sobre 5.000 filas. Sin señal durable no son verificables K1 (5/5
+  operaciones sin red, `docs/f0/PROYECTO.md:16`) ni K2 (100 % de filas locales con
+  un toque, `:17`).
+- **Forma:** tabla `downloaded_file(track_id, path_rel, sha256, size, kind, status,
+  validated_at)` con índice por `track_id` y `UNIQUE(track_id,path_rel)`. Alimenta
+  el estado `ready` y `source.localMissing`
+  (`docs/f1/09-contrato-reproduccion.md:29,87`) y la regla «si existe archivo local,
+  sonar» (`:13,155,184`). Se puebla en el seed con verificación de hash y se
+  revalida al importar/exportar; **sin cutover** (F1-2). Posponerla queda rechazado.
+
+### D-F1-16 — Cierre formal de F1
+
+- 12/12 informes (`docs/f1/CONSOLIDACION.md:3`) y 5/5 veredictos
+  `APROBAR_CONDICIONADO` (`:27-31`): fase de diseño **CERRADA**. Veredicto final
+  ratificado: **APROBAR_CONDICIONADO**; conviven condiciones, no objeciones de fondo.
+- Condiciones que permanecen: **G1–G5** (`docs/f1/12-resolucion-vetos.md:8-14,27,33,38,47,52`),
+  **F1-1…F1-5** (`docs/f1/04-esquema-drift.md:407-416`), **D8**, **D-F0-10**,
+  **D-F0-16**, **D1–D3** y CI/dispositivo (`D-F0-15`).
+- Objeciones registradas: **O-5** (agente 8, rueda), **O-6** (agente 7, umbral),
+  **O-7** (agente 7, hueco de esquema) — las tres resultan de arbitraje del agente
+  1, no de consenso. Se mantienen O-1…O-4 (`D-F1-12`).
+
+### D-F1-17 — Bloqueos de F2 y trabajo paralelo
+
+**Bloquean el inicio de F2 (gate de entrada):**
+- **G1–G5:** V1–V5 están levantadas **sólo en diseño**
+  (`docs/f1/12-resolucion-vetos.md:8-12`); exigen prueba en código y reauditoría
+  del agente 12. `D-F0-13` sigue vigente hasta que los cinco gates estén verdes.
+- **Humanos:** D8 (+7 y escala energía), D-F0-10 (sets no sustituyen playlists),
+  D-F0-16 (aviso legal, GPL/AGPL, licencias y formatos DJ), D1/D2/D3
+  (proveedor/OAuth/UA-cookies).
+- **CI y dispositivo:** facturación GitHub Actions, push del tag y Pixel conectado
+  (`D-F0-15`; `docs/f1/04-esquema-drift.md:393,414`).
+- **Evidencia previa:** licencia/integridad de drift 2.35.4 MIT antes de añadir la
+  dependencia (`D-F0-06`).
+
+**Bloquean la activación de capacidades dentro de F2 (no la escritura de código):**
+- **F1-1:** verificar FTS5 + `unicode61 remove_diacritics 2` + `trigram` en Android
+  ARM64 y escritorio antes de activar la búsqueda local.
+- **F1-3:** emitir `energy`/`cue_points` en `track_value` antes de activar filtros
+  y «Por completar».
+
+**Puede implementarse en paralelo sin saltarse ninguna puerta ni tocar datos reales:**
+1. Módulo único `camelot_of` con la rueda canónica D-F1-13, tests Am→1A / C→1B y
+   función de backfill en modo `shadow` (sin ejecutar sobre biblioteca del usuario).
+2. Esquema drift v1 con `downloaded_file`, FTS5 por `customStatement`, migraciones
+   up/down y tests T1/T5/T6 en escritorio; activación en dispositivo supeditada a F1-1.
+3. Funciones puras de sets (`validate_set`, `evaluate_pair`, `energy_curve`,
+   `set_duration`) con `policy_version` y `gates:["D8"]`; sin habilitar +7 ni escala
+   de energía hasta que D8 se cierre.
+4. Navegación de 4 destinos, mini-player ≤72 dp, editor colapsable, errores tipados
+   y banners inline, respetando O1–O5 del agente 3 y O1/O2 del agente 2.
+5. Corrección del overflow `src/http.rs:2563` (`D-F0-11`, ya aprobada) y corrección
+   documental de `README.md:331,361`.
+6. Controles de seguridad G1–G5 con sus tests: se pueden escribir ya, pero el veto
+   **no se levanta** hasta que estén verdes y el agente 12 reaudite.
+
+**Límite:** este arbitraje no aprueba código, gasto, despliegue, salto de puertas
+humanas ni levantamiento de vetos en nombre del humano o de los agentes 2, 3, 4 o 12.

@@ -1,26 +1,35 @@
+// Tema M3 heredado, realimentado desde los tokens generados de F2 wave 1.
+// Aquí NO hay colores, radios ni fontSize literales: se leen de
+// `design/tokens.g.dart` a través de `design/tokens.dart`.
+// Fuentes: docs/f1/03-sistema-diseno.md:24-50; DECISIONS.md D-F1-13;
+// docs/f1/03-sistema-diseno.md:268-280 (O1/O5).
 import 'package:flutter/material.dart';
 
-/// Paleta del rediseño. Los únicos colores literales viven aquí y en el tema.
-abstract final class AppColors {
-  /// Violeta semilla del esquema Material 3 (también usado por el cue A).
-  static const Color seed = Color(0xFF6750A4);
+import 'design/design.dart' as m3e;
 
-  /// Colores de los cuatro marcadores de cue.
-  static const Color cueA = Color(0xFF6750A4); // violeta
-  static const Color cueB = Color(0xFFFF6B6B); // coral
-  static const Color cueC = Color(0xFF26C6DA); // cian
-  static const Color cueD = Color(0xFFFFB300); // ámbar
+/// Paleta heredada. Los valores vienen de la única fuente de tokens.
+abstract final class AppColors {
+  /// Violeta semilla del esquema Material 3.
+  static const Color seed = m3e.GeneratedTokens.seedViolet;
+
+  // Aliases transitorios para `cue_pad.dart`/`onboarding.dart` (fuera de esta
+  // propiedad). No son literales: son colores del archivo generado. La
+  // diferenciación A–D sigue apoyada en letra + forma; cuando esos widgets
+  // migren a `context.juicy.colors.camelotTone(code)` podrán retirarse.
+  static const Color cueA = m3e.GeneratedTokens.seedViolet;
+  static const Color cueB = m3e.GeneratedTokens.onAccent;
+  static const Color cueC = m3e.GeneratedTokens.seedViolet;
+  static const Color cueD = m3e.GeneratedTokens.onAccent;
 }
 
-/// Tokens de movimiento compartidos por toda la app.
-///
-/// Las duraciones y curvas viven aquí para que las transiciones sean
-/// consistentes. `context.motionDuration(...)` las desactiva cuando el
-/// sistema pide reducir el movimiento.
+/// Duraciones y curvas tokenizadas (`motion.fast/medium/slow`).
 abstract final class AppMotion {
-  static const Duration fast = Duration(milliseconds: 150);
-  static const Duration medium = Duration(milliseconds: 250);
-  static const Duration slow = Duration(milliseconds: 400);
+  static const Duration fast =
+      Duration(milliseconds: m3e.GeneratedTokens.motionFastMs);
+  static const Duration medium =
+      Duration(milliseconds: m3e.GeneratedTokens.motionMediumMs);
+  static const Duration slow =
+      Duration(milliseconds: m3e.GeneratedTokens.motionSlowMs);
 
   static const Curve easeOutCubic = Curves.easeOutCubic;
   static const Curve easeInOutCubic = Curves.easeInOutCubic;
@@ -73,19 +82,23 @@ class JuicyMotion extends ThemeExtension<JuicyMotion> {
   }
 }
 
-/// Métricas de diseño: grid de 4 dp, márgenes de 16 dp, tarjetas de 16 dp
-/// y botones de 20 dp de radio. Se expone como [ThemeExtension] para que
-/// cualquier widget pueda leerla con `context.metrics`.
+/// Métricas heredadas sobre la grilla de 8 dp de los tokens.
+/// `xxs/xs` = 8, `sm/md` = 16, `lg` = 24, `xl` = 32;`táctil` = 48.
+/// Se expone como [ThemeExtension] para `context.metrics`.
 class JuicyMetrics extends ThemeExtension<JuicyMetrics> {
-  const JuicyMetrics({
-    this.grid = 4.0,
-    this.margin = 16.0,
-    this.cardRadius = 16.0,
-    this.buttonRadius = 20.0,
-    this.touchTarget = 48.0,
-  });
+  JuicyMetrics({
+    double? grid,
+    double? margin,
+    double? cardRadius,
+    double? buttonRadius,
+    double? touchTarget,
+  })  : grid = grid ?? const m3e.JuicyMetrics().s1,
+        margin = margin ?? const m3e.JuicyMetrics().s2,
+        cardRadius = cardRadius ?? const m3e.JuicyMetrics().radiusM,
+        buttonRadius = buttonRadius ?? const m3e.JuicyMetrics().radiusL,
+        touchTarget = touchTarget ?? const m3e.JuicyMetrics().touchMin;
 
-  /// Unidad base del grid (4 dp).
+  /// Unidad base de la grilla (8 dp).
   final double grid;
 
   /// Margen lateral de pantalla (16 dp).
@@ -94,18 +107,18 @@ class JuicyMetrics extends ThemeExtension<JuicyMetrics> {
   /// Radio de tarjetas (16 dp).
   final double cardRadius;
 
-  /// Radio de botones pastilla (20 dp).
+  /// Radio de botones pastilla (24 dp).
   final double buttonRadius;
 
   /// Área mínima interactiva (48 dp).
   final double touchTarget;
 
-  double get xxs => grid; // 4
-  double get xs => grid * 2; // 8
-  double get sm => grid * 3; // 12
-  double get md => grid * 4; // 16
-  double get lg => grid * 5; // 20
-  double get xl => grid * 6; // 24
+  double get xxs => grid;
+  double get xs => grid;
+  double get sm => grid * 2;
+  double get md => grid * 2;
+  double get lg => grid * 3;
+  double get xl => grid * 4;
 
   @override
   JuicyMetrics copyWith({
@@ -138,36 +151,36 @@ class JuicyMetrics extends ThemeExtension<JuicyMetrics> {
   }
 }
 
-/// Tema oscuro Material 3 con semilla violeta.
+/// Temas M3 oscuro y claro derivados de la semilla violeta.
+/// El tema claro SE CONSERVA (objeción O5, decisión humana pendiente).
 abstract final class AppTheme {
-  static const JuicyMetrics metrics = JuicyMetrics();
+  static final JuicyMetrics metrics = JuicyMetrics();
   static const JuicyMotion motion = JuicyMotion();
 
-  static ThemeData get dark {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: AppColors.seed,
-      brightness: Brightness.dark,
-    );
+  static ThemeData get dark => _build(Brightness.dark, opaqueSurface: false);
+  static ThemeData get light => _build(Brightness.light, opaqueSurface: true);
 
-    return ThemeData(
-      useMaterial3: true,
+  static ThemeData _build(
+    Brightness brightness, {
+    required bool opaqueSurface,
+  }) {
+    final base = m3e.JuicyTheme.apply(brightness: brightness);
+    final scheme = base.colorScheme;
+    final textTheme = _textTheme(brightness, scheme);
+    return base.copyWith(
       colorScheme: scheme,
-      typography: Typography.material2021(colorScheme: scheme),
-      // Transparente a propósito: `AmbientBackground` pinta la superficie
-      // base (opaca) y la textura detrás de todo el contenido.
-      scaffoldBackgroundColor: scheme.surface.withValues(alpha: 0),
-      visualDensity: VisualDensity.compact,
-      extensions: const <ThemeExtension<dynamic>>[metrics, motion],
+      textTheme: textTheme,
+      // En oscuro `AmbientBackground` pinta la superficie opaca detrás.
+      scaffoldBackgroundColor:
+          opaqueSurface ? scheme.surface : scheme.surface.withValues(alpha: 0),
+      extensions: <ThemeExtension<dynamic>>[metrics, motion],
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: scheme.surfaceContainer,
-        indicatorColor: scheme.secondaryContainer,
+        // Violeta = selección de nav; naranja queda reservado a los 4 usos.
+        indicatorColor: scheme.primary,
         surfaceTintColor: scheme.surfaceTint,
         labelTextStyle: WidgetStateProperty.all(
-          TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            color: scheme.onSurfaceVariant,
-          ),
+          textTheme.labelMedium!.copyWith(color: scheme.onSurfaceVariant),
         ),
       ),
       cardTheme: CardThemeData(
@@ -183,7 +196,7 @@ abstract final class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: Size(64, metrics.touchTarget),
+          minimumSize: Size(metrics.touchTarget, metrics.touchTarget),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(metrics.buttonRadius),
           ),
@@ -191,7 +204,7 @@ abstract final class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: Size(64, metrics.touchTarget),
+          minimumSize: Size(metrics.touchTarget, metrics.touchTarget),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(metrics.buttonRadius),
           ),
@@ -199,7 +212,7 @@ abstract final class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          minimumSize: Size(64, metrics.touchTarget),
+          minimumSize: Size(metrics.touchTarget, metrics.touchTarget),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(metrics.buttonRadius),
           ),
@@ -217,6 +230,15 @@ abstract final class AppTheme {
         ),
       ),
     );
+  }
+
+  /// `JuicyTheme.apply` usa la rama `white` para los dos brillos; aquí se
+  /// elige la rama correcta de `Typography.material2021` sin tocar `design/**`.
+  static TextTheme _textTheme(Brightness brightness, ColorScheme scheme) {
+    final typography = Typography.material2021(colorScheme: scheme);
+    final source =
+        brightness == Brightness.dark ? typography.white : typography.black;
+    return source.apply(fontFamily: m3e.GeneratedTokens.typeFamily);
   }
 }
 

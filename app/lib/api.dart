@@ -1,53 +1,298 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:flutter/services.dart' show MissingPluginException;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import 'local_library.dart';
 import 'local_youtube.dart';
 
-/// Cliente para la API HTTP de juicy-crush.
+/// Ultimo fallo **traducido**: nunca contiene IP, puerto, URI, token ni stack.
+/// La UI puede mostrar [ApiFault.humanMessage] sin filtrar nada.
+class ApiFault {
+  final String code;
+  final String humanMessage;
+  final DateTime at;
+
+  ApiFault(this.code, this.humanMessage) : at = DateTime.now();
+
+  @override
+  String toString() => humanMessage;
+}
+
+/// Excepcion de API. [body] se conserva para diagnosticos internos, jamás se
+/// devuelve en [toString] sin antes sanear direcciones y secretos.
+class ApiException implements Exception {
+  final int statusCode;
+  final String body;
+  final String? detail;
+
+  ApiException(this.statusCode, this.body, {this.detail});
+
+  String get message => detail ?? _messageForStatus(statusCode, body);
+
+  @override
+  String toString() => message;
+
+  static String _messageForStatus(int status, String raw) {
+    switch (status) {
+      case 400:
+        return 'No pudimos leer los datos enviados. Revisa el formulario y vuelve a intentarlo.';
+      case 401:
+        return 'Conexión local no autorizada. Comprueba la conexión con la app.';
+      case 403:
+        return 'No pudimos acceder a ese archivo desde tu biblioteca.';
+      case 404:
+        return 'No encontramos ese elemento en tu biblioteca.';
+      case 409:
+        return 'Ese trabajo ya terminó. Vuelve a intentarlo si lo necesitas.';
+      case 422:
+        return 'Faltan datos por completar. Revisa los campos y vuelve a intentarlo.';
+      case 429:
+        return 'La fuente está limitando las peticiones. Inténtalo en unos minutos.';
+      case 500:
+      case 502:
+      case 503:
+      case 504:
+        return 'El servicio no responde ahora. Inténtalo en unos minutos.';
+      default:
+        return 'No pudimos completar la operación. Inténtalo de nuevo.';
+    }
+  }
+}
+
+/// Traduce cualquier error de red a lenguaje humano. No se devuelve nunca
+/// `error.toString()` de `SocketException`/`ClientException`: en dispositivo
+/// contiene `address = 127.0.0.1, port = …, uri = …` (evidencia `CAPTURAS.md`).
+ApiFault humanFault(Object error, [String where = 'api']) {
+  if (error is ApiException) return ApiFault('E_API_${error.statusCode}', error.message);
+  if (error is TimeoutException) {
+    return ApiFault('E_TIMEOUT', 'El servicio tardó demasiado en responder. Inténtalo en unos minutos.');
+  }
+  if (error is SocketException || error is http.ClientException) {
+    return ApiFault('E_OFFLINE', 'El motor local no responde. Tu biblioteca sigue guardada en el dispositivo.');
+  }
+  if (error is FormatException || error is JsonDecoder) {
+    return ApiFault('E_SCHEMA', 'La respuesta no se pudo leer. Inténtalo de nuevo.');
+  }
+  if (error is StateError) return ApiFault('E_STATE', error.toString());
+  if (error is ApiFault) return error;
+  return ApiFault('E_UNKNOWN', where.isEmpty
+      ? 'No pudimos completar la operación. Inténtalo de nuevo.'
+      : 'No pudimos completar $where. Inténtalo de nuevo.');
+}
+
+/// Token del motor. **Unico** destino persistente: FlutterSecureStorage.
+/// El archivo 0600 escrito por `src/cli.rs` se lee una sola vez al arrancar y
+/// se borra de memoria en cuanto se guarda en el almacen seguro.
+class TokenStore {
+  static const storage = FlutterSecureStorage();
+  static const key = 'engine_token';
+  static ApiFault? lastFault;
+
+  /// 32 bytes del RNG del SO = 256 bits, en hexadecimal.
+  static String generate() {
+    final random = Random.secure();
+    return List<int>.generate(32, (_) => random.nextInt(256))
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+
+  static bool isValid(String value) {
+    final trimmed = value.trim();
+    return trimmed.length >= 32 &&
+        !trimmed.contains(RegExp(r'\s')) &&
+        RegExp(r'^[0-9a-fA-F]+$').hasMatch(trimmed);
+  }
+
+  static Future<String?> read() async {
+    try {
+      final value = await storage.read(key: key);
+      return (value != null && isValid(value)) ? value.trim() : null;
+    } on MissingPluginException catch (e) {
+      lastFault = humanFault(e, 'al leer el token');
+      return null;
+    } catch (e) {
+      lastFault = humanFault(e, 'al leer el token');
+      return null;
+    }
+  }
+
+  static Future<void> save(String value) async {
+    if (!isValid(value)) throw StateError('Token no válido; no se guardó.');
+    try {
+      await storage.write(key: key, value: value.trim());
+    } on MissingPluginException catch (e) {
+      lastFault = humanFault(e, 'al guardar el token');
+      rethrow;
+    }
+  }
+
+  static Future<void> clear() async {
+    try {
+      await storage.delete(key: key);
+    } on MissingPluginException catch (e) {
+      lastFault = humanFault(e, 'al borrar el token');
+    }
+  }
+
+  /// Lee el token autogenerado por el motor en `<data_dir>/token` (0600).
+  /// [explicitPath] se usa cuando la config escrita por la app fija `data_dir`.
+  static Future<String?> readEngineTokenFile([String? explicitPath]) async {
+    final candidates = <String>[
+      if (explicitPath != null && explicitPath.isNotEmpty) explicitPath,
+      '${Platform.environment['HOME'] ?? ''}/.local/share/juicy-crush/token',
+    ];
+    for (final candidate in candidates) {
+      final file = File(candidate);
+      if (!file.existsSync()) continue;
+      try {
+        // G3: rechazar un archivo legible por grupo/otros.
+        if (!Platform.isWindows && (file.statSync().mode & 0x077) != 0) {
+          lastFault = ApiFault(
+            'E_TOKEN_PERMS',
+            'El token del motor no tiene permisos seguros. Reinicia la app.',
+          );
+          continue;
+        }
+        final value = (await file.readAsString()).trim();
+        if (isValid(value)) return value;
+      } catch (e) {
+        lastFault = humanFault(e, 'al leer el token del motor');
+      }
+    }
+    return null;
+  }
+}
+
+/// Cliente para la API HTTP de juicy-crush (G1: Bearer en todas las rutas).
 class JuicyApi {
+  static const _shortTimeout = Duration(seconds: 8);
+  static const _defaultTimeout = Duration(seconds: 12);
+  static const _sseConnectTimeout = Duration(seconds: 8);
+  static const _sseIdleTimeout = Duration(seconds: 45);
+  static const _pollBackoffMs = [2000, 4000, 8000, 10000];
+  static const _terminalStatuses = ['done', 'partial', 'failed', 'cancelled'];
+
   final String baseUrl;
+  /// Compatibilidad con `AppSettings.api`. El valor eficaz se toma primero de
+  /// FlutterSecureStorage; este campo sólo es respaldo en pruebas/CLI.
   final String token;
+  final bool useSecureToken;
   final LocalLibrary _local = LocalLibrary();
   final LocalYouTube _youtube = LocalYouTube();
 
-  JuicyApi(this.baseUrl, this.token);
+  static ApiFault? lastFault;
+
+  JuicyApi(this.baseUrl, this.token, {this.useSecureToken = true});
 
   Uri _uri(String path, [Map<String, String>? query]) =>
       Uri.parse(baseUrl.replaceAll(RegExp(r'/+$'), '') + path)
           .replace(queryParameters: query);
 
-  Map<String, String> get _headers => {
-        'Content-Type': 'application/json',
-        if (token.trim().isNotEmpty) 'Authorization': 'Bearer ${token.trim()}',
-      };
-
-  Future<Map<String, dynamic>> _getJson(String path, [Map<String, String>? query]) async {
-    final response = await http.get(_uri(path, query), headers: _headers);
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
+  Future<String> _bearer() async {
+    if (useSecureToken) {
+      final stored = await TokenStore.read();
+      if (stored != null && stored.isNotEmpty) return stored;
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    return token.trim();
+  }
+
+  Future<Map<String, String>> _headers({bool json = true}) async {
+    final bearer = await _bearer();
+    return {
+      if (json) 'Content-Type': 'application/json',
+      if (bearer.isNotEmpty) 'Authorization': 'Bearer $bearer',
+    };
+  }
+
+  static void _remember(Object error, String where) {
+    lastFault = humanFault(error, where);
+    TokenStore.lastFault = lastFault;
+  }
+
+  Map<String, dynamic> _decode(http.Response response, {bool accepted = false}) {
+    final ok = response.statusCode == 200 ||
+        (accepted && response.statusCode == 202);
+    if (!ok) throw ApiException(response.statusCode, response.body);
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (e) {
+      _remember(e, 'al leer la respuesta');
+    }
+    throw ApiException(
+      response.statusCode,
+      response.body,
+      detail: 'La respuesta no se pudo leer. Inténtalo de nuevo.',
+    );
+  }
+
+  Future<Map<String, dynamic>> _getJson(
+    String path, [
+    Map<String, String>? query,
+    Duration? timeout,
+  ]) async {
+    final response = await http
+        .get(_uri(path, query), headers: await _headers())
+        .timeout(timeout ?? _defaultTimeout);
+    return _decode(response);
+  }
+
+  Future<Map<String, dynamic>> _sendJson(
+    String method,
+    String path, {
+    Object? body,
+    Duration? timeout,
+    bool accepted = false,
+  }) async {
+    final client = http.Client();
+    try {
+      final request = await _request(method, path, body: body);
+      final streamed = await client.send(request).timeout(timeout ?? _defaultTimeout);
+      return _decode(
+        await http.Response.fromStream(streamed),
+        accepted: accepted,
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<http.Request> _request(String method, String path, {Object? body}) async {
+    final request = http.Request(method, _uri(path));
+    request.headers.addAll(await _headers());
+    if (body != null) request.body = jsonEncode(body);
+    return request;
+  }
+
+  Future<Map<String, dynamic>> _postJson(
+    String path,
+    Object? body, {
+    Duration? timeout,
+    bool accepted = false,
+  }) async {
+    final response = await http
+        .post(
+          _uri(path),
+          headers: await _headers(),
+          body: body == null ? null : jsonEncode(body),
+        )
+        .timeout(timeout ?? _defaultTimeout);
+    return _decode(response, accepted: accepted);
   }
 
   Future<Map<String, dynamic>> health() => _getJson('/health');
 
   Future<Map<String, dynamic>> list(List<String> urls) async {
     try {
-      final response = await http.post(
-        _uri('/list'),
-        headers: _headers,
-        body: jsonEncode({'urls': urls}),
-      ).timeout(const Duration(seconds: 12));
-      if (response.statusCode != 200) {
-        throw ApiException(response.statusCode, response.body);
-      }
-      return jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
+      return await _postJson('/list', {'urls': urls});
+    } catch (e) {
+      _remember(e, 'al buscar en línea');
       if (urls.isEmpty) throw StateError('Pega un enlace para importar.');
       final url = urls.first;
       final Map<String, dynamic> result;
@@ -68,26 +313,25 @@ class JuicyApi {
     }
   }
 
-  /// Lanza una descarga asíncrona y devuelve job_id / poll / stream.
-  Future<Map<String, dynamic>> startDownload(Map<String, dynamic> body) async {
-    final response = await http.post(
-      _uri('/download'),
-      headers: _headers,
-      body: jsonEncode(body),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
-  }
+  /// 202 del servidor: el job nace en `queued`.
+  Future<Map<String, dynamic>> startDownload(Map<String, dynamic> body) =>
+      _postJson('/download', body, accepted: true);
 
   Future<Map<String, dynamic>> job(String id) => _getJson('/jobs/$id');
 
+  /// Cancelación real (202, idempotente).
+  Future<Map<String, dynamic>> cancelJob(String id) =>
+      _postJson('/jobs/$id/cancel', null, accepted: true);
+
+  /// Reanuda sólo los ítems faltantes.
+  Future<Map<String, dynamic>> resumeJob(String id) =>
+      _postJson('/jobs/$id/resume', null, accepted: true);
+
   Future<Map<String, dynamic>> files({String? dir}) async {
     try {
-      return await _getJson('/files', dir == null || dir.isEmpty ? null : {'dir': dir})
-          .timeout(const Duration(seconds: 12));
-    } catch (_) {
+      return await _getJson('/files', dir == null || dir.isEmpty ? null : {'dir': dir});
+    } catch (e) {
+      _remember(e, 'al listar archivos');
       final docs = await getApplicationDocumentsDirectory();
       final folder = Directory('${docs.path}/juicy-crush/offline');
       final files = <dynamic>[];
@@ -95,10 +339,7 @@ class JuicyApi {
         for (final entity in folder.listSync()) {
           if (entity is File &&
               (entity.path.endsWith('.mp3') || entity.path.endsWith('.webm'))) {
-            files.add({
-              'path': entity.path,
-              'size': entity.lengthSync(),
-            });
+            files.add({'path': entity.path, 'size': entity.lengthSync()});
           }
         }
       }
@@ -108,9 +349,9 @@ class JuicyApi {
 
   Future<Map<String, dynamic>> playlists({String query = ''}) async {
     try {
-      return await _getJson('/playlists', query.isEmpty ? null : {'q': query})
-          .timeout(const Duration(seconds: 12));
-    } catch (_) {
+      return await _getJson('/playlists', query.isEmpty ? null : {'q': query});
+    } catch (e) {
+      _remember(e, 'al abrir la biblioteca');
       final all = await _local.playlists();
       final q = query.toLowerCase();
       final filtered = q.isEmpty
@@ -123,128 +364,86 @@ class JuicyApi {
 
   Future<Map<String, dynamic>> playlist(String id) async {
     try {
-      return await _getJson('/playlists/$id').timeout(const Duration(seconds: 12));
-    } catch (_) {
+      return await _getJson('/playlists/${Uri.encodeComponent(id)}');
+    } catch (e) {
+      _remember(e, 'al abrir la playlist');
       final local = await _local.playlist(id);
       if (local != null) return local;
       throw StateError('No encontramos esa playlist en el dispositivo.');
     }
   }
 
-  Future<Map<String, dynamic>> refreshPlaylist(String id) async {
-    final response = await http.post(
-      _uri('/playlists/${Uri.encodeComponent(id)}/refresh'),
-      headers: _headers,
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
-  }
+  Future<Map<String, dynamic>> refreshPlaylist(String id) =>
+      _postJson('/playlists/${Uri.encodeComponent(id)}/refresh', null);
 
-  /// Reordena las canciones de una playlist enviando la lista completa de IDs.
-  Future<Map<String, dynamic>> reorderPlaylist(String id, List<String> ids) async {
-    final response = await http.post(
-      _uri('/playlists/${Uri.encodeComponent(id)}/reorder'),
-      headers: _headers,
-      body: jsonEncode({'ids': ids}),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
-  }
+  Future<Map<String, dynamic>> reorderPlaylist(String id, List<String> ids) =>
+      _postJson('/playlists/${Uri.encodeComponent(id)}/reorder', {'ids': ids});
 
-  /// Restaura el orden original de las canciones de una playlist.
-  Future<Map<String, dynamic>> restorePlaylistOrder(String id) async {
-    final response = await http.post(
-      _uri('/playlists/${Uri.encodeComponent(id)}/restore'),
-      headers: _headers,
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
-  }
+  Future<Map<String, dynamic>> restorePlaylistOrder(String id) =>
+      _postJson('/playlists/${Uri.encodeComponent(id)}/restore', null);
 
-  /// Actualiza metadatos de una canción (título, BPM, key, género, notas,
-  /// etiquetas, cue points, letra, …).
-  Future<Map<String, dynamic>> updateTrack(
-    String id,
-    Map<String, dynamic> patch,
-  ) async {
+  Future<Map<String, dynamic>> updateTrack(String id, Map<String, dynamic> patch) async {
     try {
-      final response = await http.patch(
-        _uri('/tracks/${Uri.encodeComponent(id)}'),
-        headers: _headers,
-        body: jsonEncode(patch),
-      ).timeout(const Duration(seconds: 12));
-      if (response.statusCode != 200) {
-        throw ApiException(response.statusCode, response.body);
-      }
-      return jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
+      return await _sendJson(
+        'PATCH',
+        '/tracks/${Uri.encodeComponent(id)}',
+        body: patch,
+      );
+    } catch (e) {
+      _remember(e, 'al guardar los cambios');
       await _local.patchTrack(id, patch);
       return await _local.findTrack(id) ?? {'id': id, ...patch};
     }
   }
 
-  /// Metadata completa de una canción: cue_points, lyrics y files.
   Future<Map<String, dynamic>> trackInfo(String id) async {
     try {
-      return await _getJson('/tracks/${Uri.encodeComponent(id)}/info')
-          .timeout(const Duration(seconds: 12));
-    } catch (_) {
+      return await _getJson('/tracks/${Uri.encodeComponent(id)}/info');
+    } catch (e) {
+      _remember(e, 'al abrir la canción');
       final track = await _local.findTrack(id);
       if (track == null) throw StateError('Canción no encontrada.');
       return {...track, 'files': <dynamic>[]};
     }
   }
 
-  /// Fuerza la actualización de métricas. Si [ids] es null se refresca todo.
-  Future<Map<String, dynamic>> refreshMetrics({List<String>? ids}) async {
+  Future<Map<String, dynamic>> refreshMetrics({List<String>? ids}) {
     final body = <String, dynamic>{};
     if (ids != null && ids.isNotEmpty) body['ids'] = ids;
-    final response = await http.post(
-      _uri('/metrics/refresh'),
-      headers: _headers,
-      body: jsonEncode(body),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    return _postJson('/metrics/refresh', body);
   }
 
-  /// Métricas actuales e historial de una canción.
-  Future<Map<String, dynamic>> trackMetrics(String id) =>
-      _getJson('/tracks/${Uri.encodeComponent(id)}/metrics');
+  Future<Map<String, dynamic>> trackMetrics(String id) async {
+    try {
+      return await _getJson(
+        '/tracks/${Uri.encodeComponent(id)}/metrics',
+        null,
+        _shortTimeout,
+      );
+    } catch (e) {
+      _remember(e, 'al leer métricas');
+      return {'id': id, 'current': null, 'history': <dynamic>[]};
+    }
+  }
 
-  /// Exporta una playlist como texto plano (json o m3u).
   Future<String> exportPlaylistText(String id, String format) async {
-    final response = await http.get(
-      _uri('/playlists/${Uri.encodeComponent(id)}/export', {'format': format}),
-      headers: _headers,
-    );
+    final response = await http
+        .get(
+          _uri('/playlists/${Uri.encodeComponent(id)}/export', {'format': format}),
+          headers: await _headers(json: false),
+        )
+        .timeout(_defaultTimeout);
     if (response.statusCode != 200) {
       throw ApiException(response.statusCode, response.body);
     }
     return response.body;
   }
 
-  /// Pide al servidor que escriba playlist.json / playlist.m3u8 en disco.
-  Future<Map<String, dynamic>> exportPlaylistFiles(String id) async {
-    final response = await http.post(
-      _uri('/playlists/${Uri.encodeComponent(id)}/export'),
-      headers: _headers,
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
-  }
+  Future<Map<String, dynamic>> exportPlaylistFiles(String id) =>
+      _postJson('/playlists/${Uri.encodeComponent(id)}/export', null);
 
-  /// Registra un archivo MP3 local en la biblioteca.
+  /// G4: el selector entrega una ruta; el backend emite un `grant_id` de un
+  /// solo uso (TTL 120 s). La ruta **nunca** se envía a `/library/import`.
   Future<Map<String, dynamic>> importLocalFile({
     required String path,
     String? title,
@@ -255,7 +454,12 @@ class JuicyApi {
     List<String>? tags,
     String? trackId,
   }) async {
-    final body = <String, dynamic>{'path': path};
+    final granted = await _postJson('/library/grants', {'path': path});
+    final grantId = granted['grant_id']?.toString() ?? '';
+    if (grantId.isEmpty) {
+      throw StateError('No pudimos preparar el archivo seleccionado. Vuelve a intentarlo.');
+    }
+    final body = <String, dynamic>{'grant_id': grantId};
     if (trackId != null && trackId.trim().isNotEmpty) {
       body['track_id'] = trackId.trim();
     }
@@ -267,34 +471,16 @@ class JuicyApi {
     if (genre != null && genre.trim().isNotEmpty) body['genre'] = genre.trim();
     if (notes != null && notes.trim().isNotEmpty) body['notes'] = notes.trim();
     if (tags != null && tags.isNotEmpty) body['tags'] = tags;
-    final response = await http.post(
-      _uri('/library/import'),
-      headers: _headers,
-      body: jsonEncode(body),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    return _postJson('/library/import', body, accepted: true);
   }
 
-  /// Importa una playlist desde una URL y devuelve su detalle.
   Future<Map<String, dynamic>> importPlaylist(String url, {String? title}) async {
     final body = <String, dynamic>{'url': url};
-    if (title != null && title.trim().isNotEmpty) {
-      body['title'] = title.trim();
-    }
+    if (title != null && title.trim().isNotEmpty) body['title'] = title.trim();
     try {
-      final response = await http.post(
-        _uri('/playlists/import'),
-        headers: _headers,
-        body: jsonEncode(body),
-      ).timeout(const Duration(seconds: 12));
-      if (response.statusCode != 200) {
-        throw ApiException(response.statusCode, response.body);
-      }
-      return jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
+      return await _postJson('/playlists/import', body);
+    } catch (e) {
+      _remember(e, 'al importar la playlist');
       final result = url.contains('list=')
           ? await _youtube.playlist(url)
           : {
@@ -309,23 +495,14 @@ class JuicyApi {
     }
   }
 
-  /// Sincroniza una playlist (equivalente a refrescarla).
-  Future<Map<String, dynamic>> syncPlaylist(String id) async {
-    final response = await http.post(
-      _uri('/playlists/${Uri.encodeComponent(id)}/sync'),
-      headers: _headers,
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
-  }
+  Future<Map<String, dynamic>> syncPlaylist(String id) =>
+      _postJson('/playlists/${Uri.encodeComponent(id)}/sync', null);
 
   Future<Map<String, dynamic>> search(String query) async {
     try {
-      return await _getJson('/search', {'q': query})
-          .timeout(const Duration(seconds: 12));
-    } catch (_) {
+      return await _getJson('/search', {'q': query});
+    } catch (e) {
+      _remember(e, 'al buscar');
       final q = query.toLowerCase();
       final local = await _local.playlists();
       final playlists = local.where((p) =>
@@ -343,65 +520,75 @@ class JuicyApi {
         'query': query,
         'playlists': playlists,
         'tracks': tracks,
-        'count': playlists.length + tracks.length
+        'count': playlists.length + tracks.length,
       };
     }
   }
 
-  Future<Map<String, dynamic>> tags() => _getJson('/tags');
+  Future<Map<String, dynamic>> tags() async {
+    try {
+      return await _getJson('/tags', null, _shortTimeout);
+    } catch (e) {
+      _remember(e, 'al leer etiquetas');
+      final tags = <String>{};
+      for (final playlist in await _local.playlists()) {
+        for (final track in (playlist['tracks'] as List? ?? const <dynamic>[])) {
+          if (track is Map && track['tags'] is List) {
+            for (final t in track['tags'] as List) {
+              tags.add(t.toString());
+            }
+          }
+        }
+      }
+      return {'tags': tags.map((t) => {'tag': t, 'count': 1}).toList()};
+    }
+  }
 
-  /// Genera etiquetas automáticas, opcionalmente para una playlist concreta.
-  Future<Map<String, dynamic>> generateAutoTags({String? playlistId}) async {
+  Future<Map<String, dynamic>> generateAutoTags({String? playlistId}) {
     final body = <String, dynamic>{};
     if (playlistId != null && playlistId.trim().isNotEmpty) {
       body['playlist_id'] = playlistId.trim();
     }
-    final response = await http.post(
-      _uri('/tags/auto'),
-      headers: _headers,
-      body: jsonEncode(body),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
-    }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    return _postJson('/tags/auto', body);
   }
 
-  /// Charts disponibles en el servidor.
-  Future<Map<String, dynamic>> charts() => _getJson('/charts');
+  Future<Map<String, dynamic>> charts() async {
+    try {
+      return await _getJson('/charts', null, _shortTimeout);
+    } catch (e) {
+      _remember(e, 'al leer listas');
+      return {'count': 0, 'charts': <dynamic>[]};
+    }
+  }
 
-  Future<Map<String, dynamic>> tracksByTag(String tag) =>
-      _getJson('/tags/${Uri.encodeComponent(tag)}');
+  Future<Map<String, dynamic>> tracksByTag(String tag) async {
+    try {
+      return await _getJson('/tags/${Uri.encodeComponent(tag)}', null, _shortTimeout);
+    } catch (e) {
+      _remember(e, 'al leer una etiqueta');
+      return {'tag': tag, 'tracks': <dynamic>[], 'count': 0};
+    }
+  }
 
   Future<Map<String, dynamic>> setTags(String trackId, List<String> tags) async {
     try {
-      final response = await http.put(
-        _uri('/tracks/${Uri.encodeComponent(trackId)}/tags'),
-        headers: _headers,
-        body: jsonEncode({'tags': tags}),
-      ).timeout(const Duration(seconds: 12));
-      if (response.statusCode != 200) {
-        throw ApiException(response.statusCode, response.body);
-      }
-      return jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
+      return await _postJson('/tracks/${Uri.encodeComponent(trackId)}/tags', {'tags': tags});
+    } catch (e) {
+      _remember(e, 'al guardar etiquetas');
       await _local.patchTrack(trackId, {'tags': tags});
       return {'id': trackId, 'tags': tags};
     }
   }
 
-  /// Descarga un MP3 al almacenamiento local de la app para reproducirlo sin red.
   Future<File> downloadAudioFile(String serverPath, String localName) async {
     final docs = await getApplicationDocumentsDirectory();
     final dir = Directory('${docs.path}/juicy-crush/offline');
     if (!dir.existsSync()) dir.createSync(recursive: true);
     final target = File('${dir.path}/$localName');
     if (target.existsSync() && target.lengthSync() > 0) return target;
-
-    final response = await http.get(
-      _uri('/file', {'path': serverPath}),
-      headers: _headers,
-    );
+    final response = await http
+        .get(_uri('/file', {'path': serverPath}), headers: await _headers(json: false))
+        .timeout(_defaultTimeout);
     if (response.statusCode != 200) {
       throw ApiException(response.statusCode, response.body);
     }
@@ -411,9 +598,9 @@ class JuicyApi {
 
   Future<Map<String, dynamic>> onlineSearch(String query) async {
     try {
-      return await _getJson('/online/search', {'q': query})
-          .timeout(const Duration(seconds: 12));
-    } catch (_) {
+      return await _getJson('/online/search', {'q': query});
+    } catch (e) {
+      _remember(e, 'al buscar en línea');
       final results = await _youtube.search(query);
       return {'query': query, 'count': results.length, 'results': results};
     }
@@ -423,16 +610,9 @@ class JuicyApi {
     final body = <String, dynamic>{'url': url};
     if (title != null && title.isNotEmpty) body['title'] = title;
     try {
-      final response = await http.post(
-        _uri('/tracks/import-url'),
-        headers: _headers,
-        body: jsonEncode(body),
-      ).timeout(const Duration(seconds: 12));
-      if (response.statusCode != 200) {
-        throw ApiException(response.statusCode, response.body);
-      }
-      return jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
+      return await _postJson('/tracks/import-url', body);
+    } catch (e) {
+      _remember(e, 'al importar el enlace');
       final video = await _youtube.video(url);
       if (title != null && title.isNotEmpty) video['title'] = title;
       final existing = await _local.playlist('online:finds');
@@ -450,73 +630,135 @@ class JuicyApi {
     }
   }
 
-  Future<Map<String, dynamic>> watchList() => _getJson('/watch');
-
-  Future<Map<String, dynamic>> addWatch(String url) async {
-    final response = await http.post(
-      _uri('/watch'),
-      headers: _headers,
-      body: jsonEncode({'url': url}),
-    );
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
+  Future<Map<String, dynamic>> watchList() async {
+    try {
+      return await _getJson('/watch', null, _shortTimeout);
+    } catch (e) {
+      _remember(e, 'al leer vigilancias');
+      return {'count': 0, 'watch': <dynamic>[]};
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
   }
+
+  Future<Map<String, dynamic>> addWatch(String url) =>
+      _postJson('/watch', {'url': url});
 
   Future<Map<String, dynamic>> checkWatch() async {
-    final response = await http.post(_uri('/watch/check'), headers: _headers);
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
+    try {
+      return await _postJson('/watch/check', null, timeout: _shortTimeout);
+    } catch (e) {
+      _remember(e, 'al comprobar vigilancias');
+      return {'new_tracks': 0};
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
-  /// Eventos Server-Sent Events del job (progreso en vivo).
+  /// SSE con `snapshot`, `progress`, `heartbeat` y `terminal`.
+  /// - dedupe por `(job_id, seq)` y `Last-Event-ID` en cada reconexión;
+  /// - 3 reconexiones con backoff 2→4→8 s; luego polling a `GET /jobs/{id}`;
+  /// - el estado final se lee del job, nunca de `onDone`.
   Stream<Map<String, dynamic>> jobEvents(String id) async* {
-    final request = http.Request('GET', _uri('/jobs/$id/events'));
-    request.headers.addAll({'Accept': 'text/event-stream'});
-    if (token.trim().isNotEmpty) {
-      request.headers.addAll({'Authorization': 'Bearer ${token.trim()}'});
-    }
-    final client = http.Client();
-    try {
-      final response = await client.send(request);
-      if (response.statusCode != 200) {
-        throw ApiException(response.statusCode, 'No se pudo abrir el stream');
-      }
-      String event = 'message';
-      await for (final line
-          in response.stream.transform(utf8.decoder).transform(const LineSplitter())) {
-        if (line.startsWith('event:')) {
-          event = line.substring(6).trim();
-        } else if (line.startsWith('data:')) {
-          final payload = jsonDecode(line.substring(5).trim());
-          if (payload is Map<String, dynamic>) {
-            yield {'event': event, ...payload};
+    final seen = <String>{};
+    var lastId = 0;
+    var reconnects = 0;
+    http.Client? client;
+    while (true) {
+      try {
+        client = http.Client();
+        final request = http.Request('GET', _uri('/jobs/$id/events'));
+        request.headers.addAll(await _headers(json: false));
+        request.headers['Accept'] = 'text/event-stream';
+        if (lastId > 0) request.headers['Last-Event-ID'] = '$lastId';
+        final response = await client.send(request).timeout(_sseConnectTimeout);
+        if (response.statusCode != 200) {
+          final body = await response.stream.bytesToString();
+          throw ApiException(response.statusCode, body);
+        }
+        var name = 'message';
+        int? seq;
+        await for (final line in response.stream
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .timeout(_sseIdleTimeout)) {
+          if (line.startsWith('id:')) {
+            seq = int.tryParse(line.substring(3).trim()) ?? seq;
+          } else if (line.startsWith('event:')) {
+            name = line.substring(6).trim();
+          } else if (line.startsWith('data:')) {
+            final decoded = jsonDecode(line.substring(5).trim());
+            if (decoded is! Map<String, dynamic>) continue;
+            final payload = Map<String, dynamic>.from(decoded);
+            final eventSeq = payload['seq'] ?? seq;
+            if (eventSeq != null) {
+              final key = '$id:$eventSeq';
+              if (!seen.add(key)) continue; // nunca contar dos veces
+              final n = eventSeq is int ? eventSeq : int.tryParse('$eventSeq');
+              if (n != null && n > lastId) lastId = n;
+            }
+            payload['event'] = name;
+            if (name == 'terminal' || _terminalStatuses.contains(payload['status'])) {
+              final finished = await job(id); // estado final del job
+              final status = finished['status']?.toString() ??
+                  payload['status']?.toString() ??
+                  'partial';
+              yield {
+                ...finished,
+                ...payload,
+                'event': 'terminal',
+                'status': status,
+                'result': finished['result'] ?? payload['result'],
+              };
+              client.close();
+              return;
+            }
+            yield payload;
+          }
+        }
+        client.close(); // stream cerrado sin terminal: reconectar
+      } catch (e) {
+        _remember(e, 'al seguir el progreso');
+        final old = client;
+        client = null;
+        if (old != null) {
+          try {
+            old.close();
+          } catch (closeError) {
+            _remember(closeError, 'al cerrar el stream');
           }
         }
       }
-    } finally {
-      client.close();
+      reconnects++;
+      if (reconnects > 3) {
+        yield* _pollJob(id, seen);
+        return;
+      }
+      await Future.delayed(
+        Duration(seconds: [2, 4, 8][reconnects - 1]),
+      );
     }
   }
-}
 
-class ApiException implements Exception {
-  final int statusCode;
-  final String body;
-
-  ApiException(this.statusCode, this.body);
-
-  @override
-  String toString() {
-    try {
-      final decoded = jsonDecode(body);
-      if (decoded is Map && decoded['error'] != null) {
-        return 'HTTP $statusCode: ${decoded['error']}';
+  /// Respaldo tras 3 reconexiones: sondea el job con backoff del servidor.
+  Stream<Map<String, dynamic>> _pollJob(String id, Set<String> seen) async* {
+    for (final backoff in _pollBackoffMs) {
+      await Future.delayed(Duration(milliseconds: backoff));
+      try {
+        final finished = await job(id);
+        final status = finished['status']?.toString() ?? '';
+        if (_terminalStatuses.contains(status)) {
+          final key = '$id:terminal';
+          if (seen.add(key)) {
+            yield {
+              ...finished,
+              'event': 'terminal',
+              'status': status,
+              'result': finished['result'],
+            };
+          }
+          return;
+        }
+      } catch (e) {
+        _remember(e, 'al consultar el trabajo');
       }
-    } catch (_) {}
-    return 'HTTP $statusCode: $body';
+    }
+    throw ApiException(503, '');
   }
 }

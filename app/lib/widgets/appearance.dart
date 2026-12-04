@@ -36,25 +36,10 @@ class JuicyAppearance extends ChangeNotifier {
         _ => null,
       };
 
-  ThemeData get themeData => _theme == 'light' ? _light : AppTheme.dark;
-
-  ThemeData get _light {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: AppColors.seed,
-      brightness: Brightness.light,
-    );
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      typography: Typography.material2021(colorScheme: scheme),
-      scaffoldBackgroundColor: scheme.surface,
-      visualDensity: VisualDensity.compact,
-      extensions: const <ThemeExtension<dynamic>>[
-        AppTheme.metrics,
-        AppTheme.motion,
-      ],
-    );
-  }
+  /// Ambos temas se construyen en `AppTheme` desde los tokens generados.
+  /// El tema claro permanece disponible (objeción O5: no se elimina sin
+  /// decisión humana).
+  ThemeData get themeData => _theme == 'light' ? AppTheme.light : AppTheme.dark;
 
   /// Carga las preferencias una sola vez por proceso.
   Future<void> load() async {

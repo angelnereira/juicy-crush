@@ -5,12 +5,15 @@
 // mientras ese propietario decide la migración.
 // ignore_for_file: deprecated_member_use
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:just_audio/just_audio.dart' show AudioSource, ConcatenatingAudioSource;
 import 'package:path_provider/path_provider.dart';
+
+import 'local_audio.dart';
 
 /// Contrato mínimo que el reproductor local (`LocalAudio`, propiedad de la
 /// pantalla «Ahora suena») expone al handler de la sesión multimedia.
@@ -33,7 +36,94 @@ abstract class JuicyTransport {
   Future<void> setRating(Rating rating);
 }
 
+/// Configuración canónica de la sesión nativa (F1 §6).
+///
+/// `androidStopForegroundOnPause: false` es obligatorio: al pausar debe
+/// conservarse el servicio en primer plano para que los controles de la
+/// notificación sigan respondiendo. El agente 10 debe usar esta fábrica en
+/// `main.dart` en lugar de la configuración inline actual.
+AudioServiceConfig juicyAudioServiceConfig() => AudioServiceConfig(
+      androidNotificationChannelId: 'com.juicycrush.juicy_crush_app.audio',
+      androidNotificationChannelName: 'Reproducción',
+      androidNotificationChannelDescription:
+          'Controles de la pista que está sonando',
+      androidNotificationIcon: 'mipmap/ic_launcher',
+      androidNotificationOngoing: false,
+      androidStopForegroundOnPause: false,
+      androidResumeOnClick: true,
+      preloadArtwork: false,
+      artDownscaleWidth: 256,
+      artDownscaleHeight: 256,
+    );
+
+/// Inicializa la sesión de forma explícita: si la plataforma la rechaza se
+/// publica `notification.denied` y el audio en primer plano sigue funcionando.
+/// Devuelve `true` cuando la sesión nativa quedó registrada.
+Future<bool> initJuicyAudioService({AudioServiceConfig? config}) async {
+  try {
+    await AudioService.init(
+      builder: () => juicyAudioHandler,
+      config: config ?? juicyAudioServiceConfig(),
+    );
+    return true;
+  } catch (error) {
+    juicyAudioHandler.publishFailure(AudioFailure.notificationDenied());
+    return false;
+  }
+}
+
+/// Transporte acoplable en el arranque de la app (no sólo desde «Ahora suena»).
+/// Sustituye al `_ScreenTransport` privado de la pantalla.
+class LocalAudioTransport extends JuicyTransport {
+  const LocalAudioTransport(this.audio);
+
+  final LocalAudio audio;
+
+  @override
+  Future<void> play() async {
+    if (audio.isPlaying) return;
+    if (audio.hasSource) {
+      await audio.toggle();
+    } else {
+      await audio.playIndex(audio.index < 0 ? 0 : audio.index);
+    }
+  }
+
+  @override
+  Future<void> pause() async {
+    if (audio.isPlaying) await audio.toggle();
+  }
+
+  @override
+  Future<void> stop() async {
+    if (audio.isPlaying) await audio.toggle();
+    await audio.seek(Duration.zero);
+  }
+
+  @override
+  Future<void> skipNext() => audio.next();
+
+  @override
+  Future<void> skipPrevious() => audio.previous();
+
+  @override
+  Future<void> seek(Duration position) => audio.seek(position);
+
+  @override
+  Future<void> playQueueIndex(int index) => audio.playIndex(index);
+
+  @override
+  Future<void> setRating(Rating rating) async {
+    // La valoración ya se publica en la sesión; no hay persistencia aún.
+  }
+}
+
 Uri? _localArtUri;
+
+/// Último motivo por el que no se pudo materializar el arte local. Se expone
+/// para que el diagnóstico no dependa de un catch silencioso.
+String? _lastArtworkError;
+String? get lastArtworkError => _lastArtworkError;
 
 /// Arte local de la notificación: se extrae **una sola vez** desde el asset
 /// incluido en el paquete. No hay fetch remoto de arte (ADR-004 / D7).
@@ -59,8 +149,10 @@ Future<Uri?> prepareLocalArtwork() async {
     }
     _localArtUri = Uri.file(file.path);
     return _localArtUri;
-  } catch (_) {
-    // Sin arte local: mejor sin arte que una petición de red.
+  } catch (error) {
+    // Recuperación documentada: sin arte local es mejor no publicar `artUri`
+    // que dejar que `audio_service` intente descargar una URI de red.
+    _lastArtworkError = error.toString();
     return null;
   }
 }
@@ -98,6 +190,13 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   /// Tope defensivo: la notificación no debe crecer sin límite.
   final int maxQueueLength;
 
+  final StreamController<AudioFailure> _failures =
+      StreamController<AudioFailure>.broadcast();
+
+  /// Fallos publicados por la sesión (notificación denegada, transporte sin
+  /// acoplar, cola vacía). Nunca se silencia una acción del sistema.
+  Stream<AudioFailure> get failures => _failures.stream;
+
   JuicyTransport? _transport;
 
   /// Fuente concatenada preparada a partir **sólo** de rutas locales ya
@@ -118,21 +217,32 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     }
   }
 
+  /// Publica un fallo de la sesión sin cambiar el estado del reproductor.
+  void publishFailure(AudioFailure failure) {
+    if (!_failures.isClosed) _failures.add(failure);
+  }
+
+  JuicyTransport? _requireTransport() {
+    final transport = _transport;
+    if (transport == null) publishFailure(AudioFailure.transportMissing());
+    return transport;
+  }
+
   @override
   Future<void> play() async {
-    final transport = _transport;
+    final transport = _requireTransport();
     if (transport != null) await transport.play();
   }
 
   @override
   Future<void> pause() async {
-    final transport = _transport;
+    final transport = _requireTransport();
     if (transport != null) await transport.pause();
   }
 
   @override
   Future<void> stop() async {
-    final transport = _transport;
+    final transport = _requireTransport();
     if (transport != null) await transport.stop();
     playbackState.add(PlaybackState(
       processingState: AudioProcessingState.idle,
@@ -142,19 +252,19 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
 
   @override
   Future<void> skipToNext() async {
-    final transport = _transport;
+    final transport = _requireTransport();
     if (transport != null) await transport.skipNext();
   }
 
   @override
   Future<void> skipToPrevious() async {
-    final transport = _transport;
+    final transport = _requireTransport();
     if (transport != null) await transport.skipPrevious();
   }
 
   @override
   Future<void> seek(Duration position) async {
-    final transport = _transport;
+    final transport = _requireTransport();
     if (transport != null) await transport.seek(position);
   }
 
@@ -167,8 +277,11 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   @override
   Future<void> skipToQueueItem(int index) async {
     final items = queue.value;
-    if (index < 0 || index >= items.length) return;
-    final transport = _transport;
+    if (index < 0 || index >= items.length) {
+      publishFailure(AudioFailure.queueEmpty());
+      return;
+    }
+    final transport = _requireTransport();
     if (transport != null) await transport.playQueueIndex(index);
     mediaItem.add(items[index]);
     playbackState.add(
@@ -229,7 +342,17 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     }
 
     queueTitle.add(queueTitleText);
-    await super.updateQueue(trimmed);
+    try {
+      await super.updateQueue(trimmed);
+    } catch (error) {
+      // La cola se intentó publicar siempre. Si la sesión nativa la rechaza,
+      // el audio en primer plano sigue y el fallo se hace visible.
+      publishFailure(AudioFailure(
+        AudioErrorCode.notificationDenied,
+        'No pudimos publicar la cola en la notificación. La música sigue sonando aquí.',
+        source: 'notification',
+      ));
+    }
 
     if (initialIndex != null &&
         initialIndex >= 0 &&
@@ -242,6 +365,56 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
         ),
       );
     }
+  }
+
+  /// Publica la cola desde las filas que ya tiene la interfaz.
+  ///
+  /// `localFilePaths` se envía **sólo** cuando todas las rutas están resueltas
+  /// y existen; en caso contrario la sesión resuelve cada pista bajo demanda.
+  /// `updateQueue` se llama siempre, incluso con la cola vacía.
+  Future<void> updateQueueFromTracks({
+    required List<Map<String, dynamic>> tracks,
+    List<String>? resolvedLocalPaths,
+    int? initialIndex,
+    String queueTitleText = 'juicy-crush',
+  }) async {
+    final items = <MediaItem>[];
+    for (final track in tracks) {
+      final id = track['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      final seconds = (track['duration_secs'] as num?)?.toInt();
+      items.add(juicyMediaItem(
+        id: id,
+        title: track['title']?.toString() ?? 'Sin título',
+        artist: track['channel']?.toString() ?? track['artist']?.toString(),
+        duration: seconds == null ? null : Duration(seconds: seconds),
+      ));
+    }
+    final paths = resolvedLocalPaths;
+    final allResolved = paths != null &&
+        paths.length == items.length &&
+        paths.every((path) => path.isNotEmpty && File(path).existsSync());
+    await updateQueue(
+      items,
+      localFilePaths: allResolved ? paths : null,
+      initialIndex: initialIndex,
+      queueTitleText: queueTitleText,
+    );
+  }
+
+  /// Estado `buffering` de «Preparando…» mientras se resuelve la red.
+  void publishBuffering({
+    required MediaItem item,
+    Duration position = Duration.zero,
+    int? queueIndex,
+  }) {
+    publishTrack(
+      item: item,
+      playing: true,
+      position: position,
+      processingState: AudioProcessingState.buffering,
+      queueIndex: queueIndex,
+    );
   }
 
   /// Publica el estado de reproducción. La posición se envía sólo en cambios

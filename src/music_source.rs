@@ -226,7 +226,11 @@ pub(crate) fn source_playlist(playlist: &Playlist, source: Source) -> SourcePlay
         id: playlist.id.clone().unwrap_or_default(),
         title: playlist.title.clone().unwrap_or_default(),
         url: playlist.source_url.clone(),
-        tracks: playlist.tracks.iter().map(|t| source_track(t, source)).collect(),
+        tracks: playlist
+            .tracks
+            .iter()
+            .map(|t| source_track(t, source))
+            .collect(),
         source,
         fetched_at: crate::store::now(),
     }

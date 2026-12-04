@@ -249,6 +249,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 SizedBox(height: m.md),
                 _buildPreferencesCard(),
                 SizedBox(height: m.md),
+                _buildAutomaticCard(),
+                SizedBox(height: m.md),
                 _buildLocalCard(),
                 SizedBox(height: m.md),
                 _buildAboutCard(),
@@ -376,6 +378,77 @@ class _SettingsScreenState extends State<SettingsScreen> {
               setState(() => _language = values.first);
               await JuicyAppearance.instance.setLanguage(_language);
             },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAutomaticCard() {
+    final m = context.metrics;
+    final settings = widget.settings;
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Automático', style: context.type.titleMedium),
+          SizedBox(height: m.xs),
+          Text(
+            'Estas acciones ocurren al descargar, sin que tengas que hacer nada.',
+            style: context.type.bodySmall?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Analizar tempo y tonalidad'),
+            subtitle: const Text('Sólo canciones de menos de 6 minutos.'),
+            value: settings.autoAnalyzeOnDownload,
+            onChanged: (value) {
+              setState(() => settings.update(autoAnalyze: value));
+              settings.save();
+            },
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Buscar carátulas automáticamente'),
+            subtitle: const Text('Muestra la portada real de cada canción.'),
+            value: settings.autoFetchArtwork,
+            onChanged: (value) {
+              setState(() => settings.update(fetchArtwork: value));
+              settings.save();
+            },
+          ),
+          Text(
+            'Duración máxima: ${settings.analysisMaxDurationSec ~/ 60} min',
+            style: context.type.labelLarge,
+          ),
+          Slider(
+            value: settings.analysisMaxDurationSec.toDouble(),
+            min: 120,
+            max: 600,
+            divisions: 8,
+            label: '${settings.analysisMaxDurationSec ~/ 60} min',
+            onChanged: (value) {
+              setState(() => settings.update(maxDuration: value.round()));
+            },
+            onChangeEnd: (_) => settings.save(),
+          ),
+          Text(
+            'Confianza mínima del análisis: '
+            '${(settings.analysisConfidenceMin * 100).toStringAsFixed(0)}%',
+            style: context.type.labelLarge,
+          ),
+          Slider(
+            value: settings.analysisConfidenceMin,
+            min: 0.1,
+            max: 0.9,
+            divisions: 8,
+            label: '${(settings.analysisConfidenceMin * 100).toStringAsFixed(0)}%',
+            onChanged: (value) {
+              setState(() => settings.update(minConfidence: value));
+            },
+            onChangeEnd: (_) => settings.save(),
           ),
         ],
       ),

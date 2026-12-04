@@ -10,6 +10,7 @@ import '../api.dart';
 import '../app_state.dart';
 import '../models.dart';
 import '../theme.dart';
+import '../widgets/juicy_artwork.dart';
 import '../widgets/appearance.dart';
 import '../widgets/filter_sheet.dart';
 import '../widgets/selected_track.dart';
@@ -2428,11 +2429,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           child: Stack(
             alignment: Alignment.bottomRight,
             children: [
-              Image.asset(
-                'assets/images/logo.png',
-                width: 48,
-                height: 48,
-                fit: BoxFit.cover,
+              JuicyArtwork(
+                url: map['thumbnail']?.toString(),
+                size: 48,
+                borderRadius: BorderRadius.circular(context.metrics.xs),
               ),
               if (isMix)
                 Container(

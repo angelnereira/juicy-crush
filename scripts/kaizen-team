@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# kaizen-team — registro mínimo de projeto, standups, asignaciones y decisiones.
+# Uso:
+#   scripts/kaizen-team project "<objetivo>" "<KPI>"
+#   scripts/kaizen-team standup "<resumen>"
+#   scripts/kaizen-team assign "<agente>" "<tarea>" "<entregable>"
+#   scripts/kaizen-team decide "<tema>" "<decision>" "<estado>"
+#   scripts/kaizen-team verify "<check>" "<resultado>"
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+K="$ROOT/.kaizen"
+mkdir -p "$K/team" "$K/standups" "$K/assignments"
+STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  project)
+    printf '%s | PROJECT | objetivo=%s | KPI=%s\n' "$STAMP" "${1:-}" "${2:-}" >> "$K/project.log" ;;
+  standup)
+    printf '%s | STANDUP | %s\n' "$STAMP" "${1:-}" >> "$K/standups/$(date -u +%Y-%m-%d).log" ;;
+  assign)
+    printf '%s | ASSIGN | %s | %s | %s\n' "$STAMP" "${1:-}" "${2:-}" "${3:-}" >> "$K/assignments/$(date -u +%Y-%m-%d).log" ;;
+  decide)
+    printf '%s | DECIDE | %s | %s | %s\n' "$STAMP" "${1:-}" "${2:-}" "${3:-}" >> "$K/decisions.log" ;;
+  verify)
+    printf '%s | VERIFY | %s | %s\n' "$STAMP" "${1:-}" "${2:-}" >> "$K/verification.log" ;;
+  help|*) sed -n '2,10p' "$0" ;;
+esac

@@ -1,0 +1,11 @@
+# F2 wave 1 · F2 — generación de código drift y migraciones guiadas.
+# Todos los artefactos generados quedan dentro de lib/data/** y test/data/**.
+targets:
+  $default:
+    builders:
+      drift_dev:
+        options:
+          databases:
+            library_db: lib/data/db/database.dart
+          schema_dir: lib/data/drift_schemas/
+          test_dir: test/data/drift/

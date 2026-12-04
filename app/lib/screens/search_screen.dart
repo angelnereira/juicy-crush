@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../theme.dart';
+import '../widgets/juicy_artwork.dart';
 import '../widgets/appearance.dart';
 import '../widgets/filter_sheet.dart';
 import '../widgets/selected_track.dart';
@@ -771,8 +772,11 @@ class _SearchScreenState extends State<SearchScreen> {
                 dense: true,
                 leading: ClipRRect(
                   borderRadius: BorderRadius.circular(m.xxs + 2),
-                  child: Image.asset('assets/images/logo.png',
-                      width: 40, height: 40, fit: BoxFit.cover),
+                  child: JuicyArtwork(
+                    url: p['thumbnail']?.toString(),
+                    size: 40,
+                    borderRadius: BorderRadius.circular(m.xxs + 2),
+                  ),
                 ),
                 title: Text(
                   p['title']?.toString() ?? '',

@@ -6,9 +6,9 @@
 //! que apuntan a ids reales de snapshot, análisis o eventos de reproducción.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
+use serde_json::Value;
 use std::collections::HashMap;
 
 use crate::http::analysis::AnalysisResult;
@@ -62,7 +62,8 @@ fn camelot(key: &str, scale: Option<&str>) -> Option<(u8, char)> {
         "b" => 11,
         _ => return None,
     };
-    let minor = scale.is_some_and(|s| s.eq_ignore_ascii_case("minor") || s.eq_ignore_ascii_case("min"));
+    let minor =
+        scale.is_some_and(|s| s.eq_ignore_ascii_case("minor") || s.eq_ignore_ascii_case("min"));
     // Mapeo canónico por clase de tónica: C=8B / A=8A (nunca por fórmula
     // inventada, para no desplazar el círculo de quintas).
     const MAJOR_BY_PC: [u8; 12] = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1];
@@ -107,10 +108,7 @@ fn effective_camelot(track: &StoredTrack, analysis: Option<&AnalysisResult>) -> 
         }
     }
     let analysis = analysis?;
-    camelot(
-        analysis.musical_key.as_deref()?,
-        analysis.scale.as_deref(),
-    )
+    camelot(analysis.musical_key.as_deref()?, analysis.scale.as_deref())
 }
 
 fn metrics_refs(id: &str, metrics: &Metrics) -> String {
@@ -335,7 +333,10 @@ pub fn recommend(
                     0.18,
                     compatibility,
                     "KEY_CAMELOT_COMPATIBLE".into(),
-                    format!("Camelot {}{} frente a {}{} del track actual", b.0, b.1, a.0, a.1),
+                    format!(
+                        "Camelot {}{} frente a {}{} del track actual",
+                        b.0, b.1, a.0, a.1
+                    ),
                 ));
             }
         }
@@ -463,7 +464,9 @@ mod tests {
         assert_eq!(first.len(), 1);
         let rec = &first[0];
         assert_eq!(rec.track_id, "candidate");
-        assert!(rec.reason_codes.contains(&"BPM_WITHIN_3_PERCENT".to_string()));
+        assert!(rec
+            .reason_codes
+            .contains(&"BPM_WITHIN_3_PERCENT".to_string()));
         assert!(rec.reason_codes.contains(&"LOCAL_PLAY_HISTORY".to_string()));
         assert!(rec.evidence_refs.contains(&"play_event:evt-1".to_string()));
         assert!(rec.evidence_refs.iter().any(|r| r.starts_with("snapshot:")));

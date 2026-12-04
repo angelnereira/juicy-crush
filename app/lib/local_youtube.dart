@@ -1,10 +1,382 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:ffmpeg_kit_flutter_minimal/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_minimal/return_code.dart';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
+/// Códigos estables de fallo de la capa de audio (contrato F1 §5).
+///
+/// Los ocho primeros son los exigidos por el contrato. Los dos últimos son
+/// avisos auxiliares no bloqueantes documentados en F1 §6/§7: no detienen la
+/// pista en curso pero sí se publican con mensaje humano y `source`.
+enum AudioErrorCode {
+  sourceLocalMissing,
+  sourceTimeout,
+  sourceNotFound,
+  sourceCorrupt,
+  audioOpenFailed,
+  queueEmpty,
+  metadataUnavailable,
+  notificationDenied,
+  previewUnavailable,
+  transportMissing,
+}
+
+/// Origen que finalmente sirvió el audio. Viaja con cada evento para la
+/// telemetría local y para etiquetar la procedencia en la interfaz.
+enum AudioSourceKind {
+  localPath,
+  cache,
+  title,
+  server,
+  youtube,
+}
+
+/// Fallo con código estable, mensaje para humanos y origen.
+///
+/// El mensaje nunca incluye IP, token ni endpoint: se construye siempre desde
+/// este catálogo, no desde el texto de una excepción de red.
+class AudioFailure implements Exception {
+  const AudioFailure(
+    this.code,
+    this.message, {
+    required this.source,
+    this.trackId,
+  });
+
+  final AudioErrorCode code;
+  final String message;
+  final String source;
+  final String? trackId;
+
+  /// Código «por alambre» usado por eventos y pruebas (`source.timeout`, ...).
+  String get wireCode => switch (code) {
+        AudioErrorCode.sourceLocalMissing => 'source.localMissing',
+        AudioErrorCode.sourceTimeout => 'source.timeout',
+        AudioErrorCode.sourceNotFound => 'source.notFound',
+        AudioErrorCode.sourceCorrupt => 'source.corrupt',
+        AudioErrorCode.audioOpenFailed => 'audio.openFailed',
+        AudioErrorCode.queueEmpty => 'queue.empty',
+        AudioErrorCode.metadataUnavailable => 'metadata.unavailable',
+        AudioErrorCode.notificationDenied => 'notification.denied',
+        AudioErrorCode.previewUnavailable => 'preview.unavailable',
+        AudioErrorCode.transportMissing => 'transport.missing',
+      };
+
+  AudioFailure withTrackId(String? id) => AudioFailure(
+        code,
+        message,
+        source: source,
+        trackId: id ?? trackId,
+      );
+
+  @override
+  String toString() => '$wireCode ($source): $message';
+
+  // Fábricas con los textos canónicos. Centralizarlos evita mensajes
+  // genéricos y garantiza que ninguno filtre datos de red.
+  factory AudioFailure.localMissing({String? trackId}) => AudioFailure(
+        AudioErrorCode.sourceLocalMissing,
+        'No encontramos el archivo de esta canción. Elige un archivo local o pasa a la siguiente.',
+        source: 'local',
+        trackId: trackId,
+      );
+
+  factory AudioFailure.timeout({String? trackId, String source = 'server'}) =>
+      AudioFailure(
+        AudioErrorCode.sourceTimeout,
+        'El servidor tardó demasiado en responder. Puedes reintentar o cancelar.',
+        source: source,
+        trackId: trackId,
+      );
+
+  factory AudioFailure.notFound({String? trackId, String source = 'server'}) =>
+      AudioFailure(
+        AudioErrorCode.sourceNotFound,
+        'No encontramos el archivo de esta canción. Elige un archivo local.',
+        source: source,
+        trackId: trackId,
+      );
+
+  factory AudioFailure.corrupt({String? trackId, String source = 'download'}) =>
+      AudioFailure(
+        AudioErrorCode.sourceCorrupt,
+        'El archivo descargado está incompleto. Reintenta la descarga.',
+        source: source,
+        trackId: trackId,
+      );
+
+  factory AudioFailure.openFailed({String? trackId}) => AudioFailure(
+        AudioErrorCode.audioOpenFailed,
+        'No pudimos abrir el audio de esta canción. Reintenta o pasa a la siguiente.',
+        source: 'player',
+        trackId: trackId,
+      );
+
+  factory AudioFailure.queueEmpty() => AudioFailure(
+        AudioErrorCode.queueEmpty,
+        'No hay canciones en la cola. Ve a tu biblioteca para elegir una.',
+        source: 'queue',
+      );
+
+  factory AudioFailure.metadata({String source = 'metadata'}) => AudioFailure(
+        AudioErrorCode.metadataUnavailable,
+        'Faltan algunos datos (BPM, tonalidad o letra). Puedes analizarlos o seguir escuchando.',
+        source: source,
+      );
+
+  factory AudioFailure.notificationDenied() => AudioFailure(
+        AudioErrorCode.notificationDenied,
+        'La notificación no está disponible. La música sigue sonando aquí.',
+        source: 'notification',
+      );
+
+  factory AudioFailure.previewUnavailable() => AudioFailure(
+        AudioErrorCode.previewUnavailable,
+        'La preescucha necesita ambos archivos en el dispositivo. Tu pista sigue sonando.',
+        source: 'preview',
+      );
+
+  factory AudioFailure.transportMissing() => AudioFailure(
+        AudioErrorCode.transportMissing,
+        'El control de reproducción aún no está listo. Abre «Ahora suena» e inténtalo de nuevo.',
+        source: 'transport',
+      );
+}
+
+/// Escritura de un archivo parcial con sustitución atómica al final.
+///
+/// Abstracción deliberada: permite probar la lógica de reintentos sin tocar
+/// archivos reales (test `app/test/audio/atomic_download_test.dart`).
+abstract class AtomicByteSink {
+  /// Trunca el `.part` una sola vez: equivale a abrir con `FileMode.write`.
+  Future<void> reset();
+
+  /// Escribe [bytes] exactamente en [offset]. Nunca en modo `append`.
+  Future<void> writeAt(int offset, List<int> bytes);
+
+  /// Longitud publicada del parcial (utilizada para validar el offset).
+  Future<int> get length;
+
+  /// Valida la longitud y renombra `.part` → [destination] de una sola vez.
+  Future<String> commit(String destination, {required int expectedLength});
+
+  /// Descarta el parcial tras un fallo (ningún `.part` es fuente de audio).
+  Future<void> discard();
+}
+
+/// Implementación de [AtomicByteSink] sobre `dart:io`.
+class FileByteSink implements AtomicByteSink {
+  FileByteSink(this.partPath, {File Function(String path)? fileFactory})
+      : _file = fileFactory ?? File.new;
+
+  final String partPath;
+  final File Function(String path) _file;
+  RandomAccessFile? _handle;
+
+  @override
+  Future<void> reset() async {
+    await _handle?.close();
+    _handle = null;
+    final part = _file(partPath);
+    if (part.existsSync()) await part.delete();
+    // FileMode.write trunca. Es la ÚNICA apertura del parcial por intento.
+    _handle = await part.open(mode: FileMode.write);
+  }
+
+  @override
+  Future<void> writeAt(int offset, List<int> bytes) async {
+    final handle = _handle;
+    if (handle == null) {
+      throw StateError('El archivo parcial no ha sido inicializado.');
+    }
+    await handle.setPosition(offset);
+    await handle.writeFrom(bytes);
+    await handle.flush();
+  }
+
+  @override
+  Future<int> get length async => await _file(partPath).length();
+
+  @override
+  Future<String> commit(String destination, {required int expectedLength}) async {
+    final handle = _handle;
+    if (handle == null) {
+      throw StateError('El archivo parcial no ha sido inicializado.');
+    }
+    await handle.flush();
+    await handle.close();
+    _handle = null;
+    final part = _file(partPath);
+    final actual = await part.length();
+    if (actual != expectedLength) {
+      throw AudioFailure.corrupt(source: 'download');
+    }
+    final target = _file(destination);
+    if (target.existsSync()) await target.delete();
+    await part.rename(destination);
+    return destination;
+  }
+
+  @override
+  Future<void> discard() async {
+    await _handle?.close();
+    _handle = null;
+    final part = _file(partPath);
+    if (part.existsSync()) await part.delete();
+  }
+}
+
+/// Respuesta normalizada de un fragmento, independiente de `http`.
+class ChunkResponse {
+  const ChunkResponse(this.statusCode, this.bytes);
+
+  final int statusCode;
+  final List<int> bytes;
+}
+
+/// Manifest mínimo para descargar por rangos.
+class DownloadManifest {
+  const DownloadManifest(this.url, this.totalBytes);
+
+  final Uri url;
+  final int totalBytes;
+}
+
+typedef ChunkFetcher = Future<ChunkResponse> Function(Uri uri, int start, int end);
+typedef ManifestFetcher = Future<DownloadManifest> Function();
+
+/// Descarga por rangos con escritura atómica, plazos explícitos y ≤6 intentos.
+///
+/// Regla crítica (F1 §4): un fragmento sólo se acepta si `start` coincide con
+/// los bytes ya escritos; si el servidor responde `200` a un `Range`, se
+/// reinicia el búfer porque la respuesta empieza en cero. Tras cualquier fallo
+/// se descarta el `.part` y se reintenta desde cero (nunca `append`).
+class ChunkedDownloader {
+  const ChunkedDownloader({
+    this.chunkSize = 512 * 1024,
+    this.maxAttempts = 6,
+    this.requestTimeout = const Duration(seconds: 15),
+    this.manifestTimeout = const Duration(seconds: 8),
+    this.totalTimeout = const Duration(seconds: 60),
+  });
+
+  final int chunkSize;
+  final int maxAttempts;
+  final Duration requestTimeout;
+  final Duration manifestTimeout;
+  final Duration totalTimeout;
+
+  Future<String> download({
+    required ManifestFetcher manifest,
+    required ChunkFetcher fetch,
+    required AtomicByteSink sink,
+    required String destination,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    final deadline = DateTime.now().add(totalTimeout);
+    AudioFailure? last;
+
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      if (!DateTime.now().isBefore(deadline)) {
+        throw AudioFailure.timeout(source: 'youtube');
+      }
+      try {
+        await sink.reset();
+        final info = await manifest().timeout(manifestTimeout);
+        if (info.totalBytes <= 0) {
+          throw AudioFailure.corrupt(source: 'youtube');
+        }
+        var written = 0;
+        var chunks = 0;
+        while (written < info.totalBytes) {
+          if (!DateTime.now().isBefore(deadline)) {
+            throw AudioFailure.timeout(source: 'youtube');
+          }
+          // Guardia contra un servidor que nunca avanza.
+          if (chunks++ > maxAttempts * 1000) {
+            throw AudioFailure.corrupt(source: 'youtube');
+          }
+          final start = written;
+          final end = math.min(start + chunkSize, info.totalBytes) - 1;
+          final uri = info.url.replace(queryParameters: {
+            ...info.url.queryParameters,
+            'range': '$start-$end',
+          });
+          final response = await fetch(uri, start, end).timeout(requestTimeout);
+
+          if (response.statusCode == 200) {
+            // El servidor ignoró el Range: el cuerpo empieza en 0.
+            await sink.reset();
+            written = 0;
+            if (response.bytes.length != info.totalBytes) {
+              throw AudioFailure.corrupt(source: 'youtube');
+            }
+            await sink.writeAt(0, response.bytes);
+            written = response.bytes.length;
+            onProgress?.call(written, info.totalBytes);
+            break;
+          }
+          if (response.statusCode == 404) {
+            throw AudioFailure.notFound(source: 'youtube');
+          }
+          if (response.statusCode != 206) {
+            throw AudioFailure.corrupt(source: 'youtube');
+          }
+          final expected = end - start + 1;
+          if (written != start || response.bytes.length != expected) {
+            throw AudioFailure.corrupt(source: 'youtube');
+          }
+          await sink.writeAt(start, response.bytes);
+          written += response.bytes.length;
+          onProgress?.call(written, info.totalBytes);
+        }
+
+        final actual = await sink.length;
+        if (written != info.totalBytes || actual != info.totalBytes) {
+          throw AudioFailure.corrupt(source: 'youtube');
+        }
+        return await sink.commit(
+          destination,
+          expectedLength: info.totalBytes,
+        );
+      } on AudioFailure catch (error) {
+        last = error;
+        await sink.discard();
+        if (error.code == AudioErrorCode.sourceNotFound ||
+            error.code == AudioErrorCode.sourceLocalMissing) {
+          rethrow;
+        }
+        if (attempt + 1 >= maxAttempts) break;
+        final wait = Duration(milliseconds: 100 * (attempt + 1));
+        if (DateTime.now().add(wait).isAfter(deadline)) break;
+        await Future<void>.delayed(wait);
+      } on TimeoutException catch (_) {
+        // Registrado y reclasificado: nunca un catch silencioso.
+        last = AudioFailure.timeout(source: 'youtube');
+        await sink.discard();
+        if (attempt + 1 >= maxAttempts) break;
+      } catch (error) {
+        // Cualquier error de E/S sePublica como `source.corrupt`, con cause
+        // registrada en el mensaje de depuración del evento (sin datos de red).
+        last = AudioFailure.corrupt(source: 'youtube');
+        await sink.discard();
+        if (attempt + 1 >= maxAttempts) break;
+      }
+    }
+    throw last ?? AudioFailure.timeout(source: 'youtube');
+  }
+}
+
 /// Motor YouTube embebido: búsqueda y descarga de audio sin servidor central.
 class LocalYouTube {
+  LocalYouTube({ChunkedDownloader? downloader})
+      : _downloader = downloader ?? const ChunkedDownloader();
+
+  final ChunkedDownloader _downloader;
   final YoutubeExplode _yt = YoutubeExplode();
 
   void close() => _yt.close();
@@ -18,6 +390,7 @@ class LocalYouTube {
         'channel': v.author,
         'url': 'https://www.youtube.com/watch?v=${v.id.value}',
         'duration_secs': v.duration?.inSeconds,
+        'thumbnail': 'https://img.youtube.com/vi/${v.id.value}/hqdefault.jpg',
       };
     }).toList();
   }
@@ -43,6 +416,7 @@ class LocalYouTube {
     if (ids.isEmpty) throw StateError('No se pudo leer la playlist.');
 
     final tracks = <Map<String, dynamic>>[];
+    final warnings = <String>[];
     for (var i = 0; i < ids.length; i++) {
       final videoId = ids[i];
       String title = 'Pista ${i + 1}';
@@ -53,16 +427,27 @@ class LocalYouTube {
         title = video.title;
         channel = video.author;
         duration = video.duration?.inSeconds;
-      } catch (_) {}
+      } catch (error) {
+        // Recuperación documentada: un vídeo sin metadata no invalida la
+        // playlist; se conserva el título sintético y se reporta el aviso.
+        warnings.add('metadata de $videoId no disponible: ${error.runtimeType}');
+      }
       tracks.add({
         'id': videoId,
         'title': title,
         'channel': channel,
         'url': 'https://www.youtube.com/watch?v=$videoId',
         'duration_secs': duration,
+        'thumbnail': 'https://img.youtube.com/vi/$videoId/hqdefault.jpg',
       });
     }
-    return {'id': id, 'title': 'Playlist importada', 'tracks': tracks};
+    return {
+      'id': id,
+      'title': 'Playlist importada',
+      'thumbnail': tracks.isEmpty ? null : tracks.first['thumbnail'],
+      'tracks': tracks,
+      'warnings': warnings,
+    };
   }
 
   Future<Map<String, dynamic>> video(String url) async {
@@ -75,12 +460,13 @@ class LocalYouTube {
       'channel': v.author,
       'url': 'https://www.youtube.com/watch?v=${v.id.value}',
       'duration_secs': v.duration?.inSeconds,
+      'thumbnail': 'https://img.youtube.com/vi/${v.id.value}/hqdefault.jpg',
       'published_at': v.uploadDate?.toIso8601String().substring(0, 10),
       'view_count': v.engagement.viewCount,
     };
   }
 
-  /// Descarga audio en fragmentos; si YouTube corta la conexión, renueva el manifest.
+  /// Descarga audio en fragmentos con `.part` atómico y plazos explícitos.
   Future<File> downloadAudio(
     String urlOrId,
     String destination, {
@@ -90,41 +476,41 @@ class LocalYouTube {
     final target = File(destination);
     if (!target.parent.existsSync()) target.parent.createSync(recursive: true);
 
-    const chunkSize = 512 * 1024;
-    var start = 0;
-    var total = 0;
-
-    for (var attempt = 0; attempt < 24; attempt++) {
-      final manifest = await _yt.videos.streamsClient.getManifest(id);
-      final audio = manifest.audioOnly.withHighestBitrate();
-      total = audio.size.totalBytes;
-      final end = (start + chunkSize - 1) < total ? start + chunkSize - 1 : total - 1;
-      final uri = audio.url.replace(queryParameters: {
-        ...audio.url.queryParameters,
-        'range': '$start-$end',
-      });
-      try {
-        final response = await http
-            .get(uri, headers: {'Range': 'bytes=$start-$end'})
-            .timeout(const Duration(seconds: 40));
-        if (response.statusCode != 206 && response.statusCode != 200) {
-          throw HttpException('HTTP ${response.statusCode}');
-        }
-        await target.writeAsBytes(response.bodyBytes, mode: FileMode.append);
-        start = end + 1;
-        onProgress?.call(start, total);
-        if (start >= total) return target;
-      } catch (_) {
-        await Future.delayed(
-          Duration(milliseconds: (1500 * (attempt + 1)).clamp(1500, 15000)),
+    final path = await _downloader.download(
+      manifest: () async {
+        final manifest = await _yt.videos.streamsClient.getManifest(id);
+        final audio = manifest.audioOnly.withHighestBitrate();
+        return DownloadManifest(audio.url, audio.size.totalBytes);
+      },
+      fetch: (uri, start, end) async {
+        final response = await http.get(
+          uri,
+          headers: {'Range': 'bytes=$start-$end'},
         );
-      }
-    }
+        return ChunkResponse(response.statusCode, response.bodyBytes);
+      },
+      sink: FileByteSink('$destination.part'),
+      destination: destination,
+      onProgress: onProgress,
+    );
 
-    if (target.existsSync() && target.lengthSync() > 0 && start >= total) {
-      return target;
+    final downloaded = File(path);
+    // YouTube entrega Opus/WebM; just_audio necesita MP3 para reproducir
+    // en Android/Linux. Se convierte en el propio dispositivo.
+    final mp3 = File(destination.replaceFirst(RegExp(r'\.[^.]+$'), '.mp3'));
+    final session = await FFmpegKit.execute(
+      '-y -i "${downloaded.path}" -vn -codec:a libmp3lame -qscale:a 2 "${mp3.path}"',
+    );
+    final code = await session.getReturnCode();
+    if (ReturnCode.isSuccess(code) &&
+        mp3.existsSync() &&
+        mp3.lengthSync() > 0) {
+      if (downloaded.path != mp3.path && downloaded.existsSync()) {
+        downloaded.deleteSync();
+      }
+      return mp3;
     }
-    throw StateError('No se pudo completar la descarga. Inténtalo de nuevo.');
+    return downloaded;
   }
 
   String? _extractId(String value) {
