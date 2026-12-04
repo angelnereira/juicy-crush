@@ -1063,7 +1063,11 @@ class LocalAudio {
 
   bool _fileValid(File file) {
     try {
-      return file.existsSync() && file.lengthSync() > 0;
+      if (!file.existsSync() || file.lengthSync() <= 0) return false;
+      // just_audio no abre Opus/WebM en Android: fuerza una nueva descarga
+      // con conversión local a MP3 (LocalYouTube ya la aplica).
+      final path = file.path.toLowerCase();
+      return !path.endsWith('.webm') && !path.endsWith('.opus');
     } on FileSystemException catch (error) {
       _emitNotice(AudioFailure.metadata(source: 'local:${error.runtimeType}'));
       return false;
