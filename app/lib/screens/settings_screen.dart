@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../app_state.dart';
 import '../local_engine.dart';
+import '../local_share_server.dart';
 import '../theme.dart';
 import '../widgets/appearance.dart';
 
@@ -51,6 +55,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _autoDownload = JuicyAppearance.instance.autoDownload;
       _language = JuicyAppearance.instance.language;
     });
+  }
+
+  LocalShareServer? _shareServer;
+
+  Future<void> _toggleShareServer(bool value) async {
+    if (value) {
+      _shareServer ??= LocalShareServer();
+      await _shareServer!.start();
+    } else {
+      await _shareServer?.stop();
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _shareMixxxLink() async {
+    final server = _shareServer;
+    if (server == null) return;
+    final url = 'http://${server.address}:${server.port}/mixxx.m3u';
+    await SharePlus.instance.share(
+      ShareParams(text: 'Abre esta playlist en Mixxx: $url'),
+    );
+  }
+
+  Future<void> _shareAudioFiles() async {
+    final docs = await getApplicationDocumentsDirectory();
+    final dir = Directory('${docs.path}/juicy-crush/offline');
+    if (!dir.existsSync()) return;
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.mp3'))
+        .map((f) => XFile(f.path))
+        .toList();
+    if (files.isEmpty) return;
+    await SharePlus.instance.share(
+      ShareParams(files: files, text: 'Audios de juicy-crush'),
+    );
   }
 
   Future<void> _toggleLocal(bool value) async {
@@ -251,6 +292,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 SizedBox(height: m.md),
                 _buildAutomaticCard(),
                 SizedBox(height: m.md),
+                _buildShareCard(),
+                SizedBox(height: m.md),
                 _buildLocalCard(),
                 SizedBox(height: m.md),
                 _buildAboutCard(),
@@ -450,6 +493,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
             onChangeEnd: (_) => settings.save(),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildShareCard() {
+    final m = context.metrics;
+    final running = _shareServer?.isRunning ?? false;
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Compartir y Mixxx', style: context.type.titleMedium),
+          SizedBox(height: m.xs),
+          Text(
+            'Los audios quedan en este dispositivo. Comparte por Wi-Fi con '
+            'Mixxx sin descargar en el PC, o por Bluetooth.',
+            style: context.type.bodySmall?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Servidor local para Mixxx'),
+            subtitle: Text(
+              running ? 'Activo en ${_shareServer?.address ?? '…'}:${_shareServer?.port ?? ''}'
+                  : 'Apagado. Mixxx abre el enlace que aparece al activarlo.',
+            ),
+            value: running,
+            onChanged: _toggleShareServer,
+          ),
+          if (running) ...[
+            SelectableText(
+              'http://${_shareServer?.address}:${_shareServer?.port}/mixxx.m3u',
+              style: context.type.bodySmall,
+            ),
+            SizedBox(height: m.xs),
+            OutlinedButton.icon(
+              onPressed: _shareMixxxLink,
+              icon: const Icon(Icons.share),
+              label: const Text('Compartir enlace M3U'),
+            ),
+            SizedBox(height: m.xs),
+            OutlinedButton.icon(
+              onPressed: _shareAudioFiles,
+              icon: const Icon(Icons.bluetooth),
+              label: const Text('Compartir MP3 por Bluetooth'),
+            ),
+          ],
         ],
       ),
     );

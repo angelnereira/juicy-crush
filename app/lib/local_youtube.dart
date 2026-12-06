@@ -422,11 +422,15 @@ class LocalYouTube {
       String title = 'Pista ${i + 1}';
       String? channel;
       int? duration;
+      String? publishedAt;
+      int? viewCount;
       try {
         final video = await _yt.videos.get(VideoId(videoId));
         title = video.title;
         channel = video.author;
         duration = video.duration?.inSeconds;
+        publishedAt = video.uploadDate?.toIso8601String().substring(0, 10);
+        viewCount = video.engagement.viewCount;
       } catch (error) {
         // Recuperación documentada: un vídeo sin metadata no invalida la
         // playlist; se conserva el título sintético y se reporta el aviso.
@@ -438,6 +442,8 @@ class LocalYouTube {
         'channel': channel,
         'url': 'https://www.youtube.com/watch?v=$videoId',
         'duration_secs': duration,
+        'published_at': publishedAt,
+        'view_count': viewCount,
         'thumbnail': 'https://img.youtube.com/vi/$videoId/hqdefault.jpg',
       });
     }

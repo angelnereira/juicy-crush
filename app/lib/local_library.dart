@@ -2,6 +2,19 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Nombre de archivo canónico y estable por identificador de vídeo.
+/// No depende de la posición en la playlist: evita duplicados al reordenar.
+String canonicalAudioFileName(Map<String, dynamic> track) {
+  final id = track['id']?.toString() ?? 'unknown';
+  final rawTitle = track['title']?.toString() ?? id;
+  final safe = rawTitle
+      .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ');
+  final trimmed = safe.length > 90 ? safe.substring(0, 90) : safe;
+  return '$id - $trimmed.mp3';
+}
+
 /// Biblioteca persistida en el dispositivo, sin servidor central.
 class LocalLibrary {
   static const _key = 'juicy_local_library_v1';
@@ -27,6 +40,8 @@ class LocalLibrary {
     return List<dynamic>.from(data['playlists'] ?? const <dynamic>[]);
   }
 
+  /// Inserta o actualiza una playlist SIN duplicar pistas por ID de vídeo.
+  /// Conserva orden, metadata DJ y etiquetas ya existentes; añade sólo lo nuevo.
   Future<void> upsertPlaylist(Map<String, dynamic> playlist) async {
     final data = await _read();
     final list = List<Map<String, dynamic>>.from(
@@ -35,6 +50,59 @@ class LocalLibrary {
     );
     final id = playlist['id']?.toString() ?? '';
     final index = list.indexWhere((p) => p['id']?.toString() == id);
+
+    final incoming = (playlist['tracks'] as List? ?? const <dynamic>[])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    final seen = <String>{};
+    final tracks = <Map<String, dynamic>>[];
+    for (final track in incoming) {
+      final trackId = track['id']?.toString();
+      if (trackId == null || trackId.isEmpty || seen.contains(trackId)) {
+        continue;
+      }
+      seen.add(trackId);
+      final previous = index >= 0
+          ? (list[index]['tracks'] as List? ?? const <dynamic>[])
+              .whereType<Map<String, dynamic>>()
+              .cast<Map<String, dynamic>>()
+              .firstWhere(
+                (old) => old['id']?.toString() == trackId,
+                orElse: () => const <String, dynamic>{},
+              )
+          : const <String, dynamic>{};
+      tracks.add({...previous, ...track});
+    }
+
+    // Conserva el orden previo del DJ si existía; añade las nuevas al final.
+    if (index >= 0) {
+      final previousTracks = (list[index]['tracks'] as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+      final ordered = <Map<String, dynamic>>[];
+      final already = <String>{};
+      for (final old in previousTracks) {
+        final oldId = old['id']?.toString();
+        if (oldId == null || oldId.isEmpty || already.contains(oldId)) continue;
+        already.add(oldId);
+        final replacement = tracks.firstWhere(
+          (t) => t['id'] == oldId,
+          orElse: () => old,
+        );
+        ordered.add(replacement);
+      }
+      for (final track in tracks) {
+        if (!already.contains(track['id'])) ordered.add(track);
+      }
+      tracks
+        ..clear()
+        ..addAll(ordered);
+    }
+
+    playlist['tracks'] = tracks;
+    playlist['track_count'] = tracks.length;
+    playlist['updated_at'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
     if (index >= 0) {
       list[index] = playlist;
     } else {
@@ -81,10 +149,37 @@ class LocalLibrary {
       if (playlist is! Map<String, dynamic>) continue;
       for (final track in (playlist['tracks'] as List? ?? const <dynamic>[])) {
         if (track is Map<String, dynamic> && track['id']?.toString() == id) {
-          return track;
+          return {...track, 'file_name': canonicalAudioFileName(track)};
         }
       }
     }
     return null;
+  }
+
+  /// Sincronización incremental desde la fuente: devuelve IDs nuevos y respeta orden.
+  Future<List<String>> syncPlaylist(
+    String id,
+    List<Map<String, dynamic>> freshTracks,
+  ) async {
+    final existing = await playlist(id) ?? <String, dynamic>{};
+    final existingTracks = (existing['tracks'] as List? ?? const <dynamic>[])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    final known = existingTracks.map((t) => t['id']?.toString()).toSet();
+    final added = <String>[];
+    for (final track in freshTracks) {
+      final tid = track['id']?.toString();
+      if (tid != null && tid.isNotEmpty && !known.contains(tid)) {
+        added.add(tid);
+      }
+    }
+    if (added.isNotEmpty) {
+      existing['tracks'] = <dynamic>[...existingTracks, ...freshTracks.where(
+        (t) => added.contains(t['id']),
+      )];
+      existing['updated_at'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await upsertPlaylist(existing);
+    }
+    return added;
   }
 }
