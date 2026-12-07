@@ -1,37 +1,42 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../app_state.dart';
 import '../theme.dart';
-import '../widgets/juicy_artwork.dart';
 import '../widgets/appearance.dart';
-import '../widgets/filter_sheet.dart';
+import '../widgets/juicy_artwork.dart';
 import '../widgets/selected_track.dart';
-
-// Campo de búsqueda y chips de etiquetas compartidos con la biblioteca.
-import 'library_screen.dart';
-
-class _TrackMeta {
-  _TrackMeta({required this.hasCues, required this.downloaded});
-
-  final bool hasCues;
-  final bool downloaded;
-}
 
 num? _asNum(dynamic value) =>
     value is num ? value : num.tryParse(value?.toString() ?? '');
 
 String _formatDuration(dynamic value) {
-  final secs = _asNum(value);
-  if (secs == null) return '';
-  final total = secs.round();
-  return '${(total ~/ 60).toString().padLeft(2, '0')}:'
-      '${(total % 60).toString().padLeft(2, '0')}';
+  final seconds = _asNum(value)?.round();
+  if (seconds == null || seconds < 0) return '';
+  return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
 }
 
-/// Errores en lenguaje humano: nunca IPs, tokens, endpoints ni códigos.
+String _artworkOf(Map<String, dynamic> item) =>
+    (item['thumbnail'] ?? item['artwork'] ?? item['cover'])?.toString() ?? '';
+
+String _artistOf(Map<String, dynamic> item) {
+  for (final key in const [
+    'artist',
+    'channel',
+    'channel_title',
+    'author',
+    'playlist_title',
+  ]) {
+    final value = item[key]?.toString().trim() ?? '';
+    if (value.isNotEmpty) return value;
+  }
+  return 'Artista desconocido';
+}
+
 String _friendlyError(Object error) {
   if (error is ApiException) {
     if (error.statusCode == 401 || error.statusCode == 403) {
@@ -55,31 +60,34 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> {
+  static const _recentStorageKey = 'juicy_search_recent_v2';
+
   final _controller = TextEditingController();
   final _focus = FocusNode();
   Timer? _debounce;
+  int _searchGeneration = 0;
 
   bool _loading = false;
-  String? _error;
-  List<dynamic> _playlists = [];
-  List<dynamic> _tracks = [];
-  List<dynamic> _tags = [];
+  bool _videosLoading = false;
+  String? _localError;
+  String? _onlineError;
+  String? _videosError;
 
-  final Map<String, _TrackMeta> _meta = {};
-
-  /// El mismo estado de filtros que usa la biblioteca (un solo componente).
-  TrackFilters _filters = const TrackFilters();
-  SearchQuery _parsedQuery = const SearchQuery();
+  List<Map<String, dynamic>> _onlineResults = const [];
+  List<Map<String, dynamic>> _playlists = const [];
+  List<Map<String, dynamic>> _tracks = const [];
+  List<Map<String, dynamic>> _tags = const [];
+  List<Map<String, dynamic>> _videos = const [];
+  List<Map<String, dynamic>> _recent = const [];
 
   String get _query => _controller.text.trim();
-
-  bool _online = false;
-  List<dynamic> _onlineResults = [];
 
   @override
   void initState() {
     super.initState();
     widget.settings.addListener(_onSettingsChanged);
+    _loadRecent();
+    _loadVideos();
   }
 
   @override
@@ -93,233 +101,248 @@ class _SearchScreenState extends State<SearchScreen> {
 
   void _onSettingsChanged() {
     if (!mounted) return;
-    _meta.clear();
-    if (_query.isNotEmpty) _search();
+    if (_query.isEmpty) {
+      _loadVideos();
+    } else {
+      _search();
+    }
   }
 
-  void _onChanged() {
-    _parsedQuery = SearchQuery.parse(_query);
-    // Refresca de inmediato el botón "Limpiar" del campo compartido.
-    setState(() {});
+  void _onChanged(String _) {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), _search);
+    setState(() {});
+    _debounce = Timer(const Duration(milliseconds: 350), () => _search());
   }
 
-  Future<void> _search() async {
-    _parsedQuery = SearchQuery.parse(_query);
-    final query = _parsedQuery.text.isEmpty ? _query : _parsedQuery.text;
+  List<Map<String, dynamic>> _maps(dynamic value) =>
+      (value as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+
+  Future<void> _search({bool remember = false}) async {
+    final generation = ++_searchGeneration;
+    _debounce?.cancel();
+    final query = _query;
     if (query.isEmpty) {
-      if (!mounted) return;
       setState(() {
-        _playlists = [];
-        _tracks = [];
-        _tags = [];
-        _error = null;
         _loading = false;
+        _localError = null;
+        _onlineError = null;
+        _onlineResults = const [];
+        _playlists = const [];
+        _tracks = const [];
+        _tags = const [];
       });
       return;
     }
+
     setState(() {
       _loading = true;
-      _error = null;
+      _localError = null;
+      _onlineError = null;
     });
-    if (_online) {
-      try {
-        final data = await widget.settings.api.onlineSearch(query);
-        if (!mounted) return;
-        setState(() {
-          _onlineResults = data['results'] as List? ?? [];
-          _loading = false;
-        });
-      } catch (_) {
-        if (!mounted) return;
-        setState(() {
-          _error = 'No pudimos buscar en ese momento.';
-          _loading = false;
-        });
-      }
-      return;
+
+    Map<String, dynamic> local = const {};
+    Map<String, dynamic> online = const {};
+    Map<String, dynamic> tagData = const {};
+    Object? localFailure;
+    Object? onlineFailure;
+
+    await Future.wait<void>([
+      widget.settings.api
+          .search(query)
+          .then<void>((value) => local = value)
+          .catchError((Object error) {
+            localFailure = error;
+          }),
+      widget.settings.api
+          .onlineSearch(query)
+          .then<void>((value) => online = value)
+          .catchError((Object error) {
+            onlineFailure = error;
+          }),
+      widget.settings.api
+          .tags()
+          .then<void>((value) => tagData = value)
+          .catchError((Object _) {}),
+    ]);
+
+    if (!mounted || generation != _searchGeneration) return;
+    final normalizedQuery = query.toLowerCase();
+    final resultTags = <String, Map<String, dynamic>>{};
+    for (final tag in [..._maps(local['tags']), ..._maps(tagData['tags'])]) {
+      final name =
+          (tag['tag'] ?? tag['name'] ?? tag['title'])?.toString() ?? '';
+      if (name.toLowerCase().contains(normalizedQuery)) resultTags[name] = tag;
     }
+
+    setState(() {
+      _onlineResults = _maps(online['results']);
+      _playlists = _maps(local['playlists']);
+      _tracks = _maps(local['tracks']);
+      _tags = resultTags.values.toList();
+      _localError = localFailure == null ? null : _friendlyError(localFailure!);
+      _onlineError = onlineFailure == null
+          ? null
+          : 'YouTube no está disponible ahora. Inténtalo de nuevo.';
+      _loading = false;
+    });
+    if (remember) unawaited(_rememberSearch(query));
+  }
+
+  Future<void> _loadVideos() async {
+    setState(() {
+      _videosLoading = true;
+      _videosError = null;
+    });
     try {
-      final results = await widget.settings.api.search(query);
+      final data = await widget.settings.api.onlineSearch(
+        'new music videos 2026',
+      );
       if (!mounted) return;
-      final tagData = await widget.settings.api.tags();
+      setState(() => _videos = _maps(data['results']).take(12).toList());
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _playlists = results['playlists'] as List? ?? [];
-        _tracks = results['tracks'] as List? ?? [];
-        _tags = tagData['tags'] as List? ?? [];
+        _videos = const [];
+        _videosError = 'No pudimos cargar los vídeos. Desliza para reintentar.';
       });
-      await _preloadMeta(_tracks.whereType<Map<String, dynamic>>().toList());
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = _friendlyError(e));
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) setState(() => _videosLoading = false);
     }
   }
 
-  Future<void> _preloadMeta(List<Map<String, dynamic>> tracks) async {
-    if (!_filters.needsTrackInfo && !_parsedQuery.filters.needsTrackInfo) {
+  Future<void> _loadRecent() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final raw = preferences.getString(_recentStorageKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final items = decoded
+          .whereType<Map>()
+          .map(
+            (item) => item.map((key, value) => MapEntry(key.toString(), value)),
+          )
+          .take(8)
+          .toList();
+      if (mounted) setState(() => _recent = items);
+    } catch (_) {
+      // Las búsquedas recientes son opcionales; la búsqueda sigue disponible.
+    }
+  }
+
+  Future<void> _saveRecent() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(_recentStorageKey, jsonEncode(_recent));
+    } catch (_) {
+      // No se muestra un falso estado de persistencia si el almacenamiento falla.
+    }
+  }
+
+  Future<void> _rememberSearch(String query) async {
+    final first = _tracks.isNotEmpty
+        ? _tracks.first
+        : _onlineResults.isNotEmpty
+        ? _onlineResults.first
+        : null;
+    final item = <String, dynamic>{
+      'query': query,
+      'title': query,
+      'artist': first == null
+          ? 'Búsqueda reciente'
+          : '${first['title'] ?? 'Resultado'} · ${_artistOf(first)}',
+      'thumbnail': first == null ? '' : _artworkOf(first),
+    };
+    await _addRecent(item, key: query.toLowerCase());
+  }
+
+  Future<void> _rememberTrack(Map<String, dynamic> track) async {
+    final id =
+        (track['id'] ?? track['url'] ?? track['title'])?.toString() ?? '';
+    await _addRecent(<String, dynamic>{
+      ...track,
+      'query': '',
+      'artist': _artistOf(track),
+    }, key: id.toLowerCase());
+  }
+
+  Future<void> _addRecent(
+    Map<String, dynamic> item, {
+    required String key,
+  }) async {
+    if (!mounted) return;
+    final next = _recent.where((recent) {
+      final recentKey =
+          (recent['query']?.toString().isNotEmpty == true
+                  ? recent['query']
+                  : recent['id'] ?? recent['url'] ?? recent['title'])
+              ?.toString()
+              .toLowerCase();
+      return recentKey != key;
+    }).toList();
+    next.insert(0, item);
+    setState(() => _recent = next.take(8).toList());
+    await _saveRecent();
+  }
+
+  void _openRecent(Map<String, dynamic> item) {
+    final query = item['query']?.toString().trim() ?? '';
+    if (query.isNotEmpty) {
+      _controller.text = query;
+      _controller.selection = TextSelection.collapsed(offset: query.length);
+      _search();
       return;
     }
-    final needed = tracks
-        .where((track) {
-          final id = track['id']?.toString() ?? '';
-          return id.isNotEmpty && !_meta.containsKey(id);
-        })
-        .take(60)
-        .toList();
-    if (needed.isEmpty) return;
-    final pairs = await Future.wait(needed.map((track) async {
-      final id = track['id']?.toString() ?? '';
-      try {
-        final info = await widget.settings.api.trackInfo(id);
-        return MapEntry<String, _TrackMeta>(
-          id,
-          _TrackMeta(
-            hasCues: (info['cue_points'] as List? ?? []).isNotEmpty,
-            downloaded: (info['files'] as List? ?? []).isNotEmpty ||
-                track['downloaded'] == true,
-          ),
-        );
-      } catch (_) {
-        return MapEntry<String, _TrackMeta>(
-          id,
-          _TrackMeta(
-            hasCues: (track['cue_points'] as List? ?? []).isNotEmpty,
-            downloaded: track['downloaded'] == true,
-          ),
-        );
-      }
-    }));
-    if (!mounted) return;
-    setState(() {
-      for (final pair in pairs) {
-        _meta[pair.key] = pair.value;
-      }
-    });
+    final track = Map<String, dynamic>.from(item)..remove('query');
+    selectTrack(track);
+    _focus.unfocus();
   }
 
-  bool _matches(Map<String, dynamic> track) {
-    bool hasCues(String id) => _meta[id]?.hasCues ?? false;
-    bool downloaded(String id) => _meta[id]?.downloaded ?? false;
-    return trackMatchesFilters(
-          track,
-          _filters,
-          hasCues: hasCues,
-          downloaded: downloaded,
-        ) &&
-        trackMatchesFilters(
-          track,
-          _parsedQuery.filters,
-          hasCues: hasCues,
-          downloaded: downloaded,
-        );
+  void _removeRecent(Map<String, dynamic> item) {
+    setState(() => _recent = _recent.where((entry) => entry != item).toList());
+    unawaited(_saveRecent());
   }
 
-  List<Map<String, dynamic>> get _visibleTracks => _tracks
-      .whereType<Map<String, dynamic>>()
-      .where(_matches)
-      .toList();
-
-  List<Map<String, dynamic>> get _visibleTags {
-    final lists = _tags.whereType<Map<String, dynamic>>().toList();
-    if (_filters.tags.isEmpty) return lists;
-    return lists
-        .where((tag) => _filters.tags.contains(tag['tag']?.toString()))
-        .toList();
+  void _selectOnline(Map<String, dynamic> item) {
+    selectTrack(item);
+    unawaited(_rememberTrack(item));
+    _focus.unfocus();
   }
 
-  /// Abre el panel unificado de filtros, compartido con la biblioteca.
-  Future<void> _openFilters() async {
-    final tags = tagEntries(_tags).map((entry) => entry.raw).toList();
-    final next = await FilterSheet.show(
-      context: context,
-      initial: _filters,
-      availableTags: tags,
-      online: _online,
-    );
-    if (next == null || !mounted) return;
-    setState(() => _filters = next);
-    await _preloadMeta(_tracks.whereType<Map<String, dynamic>>().toList());
-  }
-
-  void _clearFilters() {
-    setState(() => _filters = const TrackFilters());
-  }
-
-  Future<void> _savePreset() async {
-    final saved = await FilterPresetStore.promptAndSave(context, _filters);
-    if (saved != null && mounted) {
+  Future<void> _importOnline(Map<String, dynamic> item) async {
+    try {
+      await widget.settings.api.importFoundTrack(
+        item['url']?.toString() ?? '',
+        title: item['title']?.toString(),
+      );
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Filtro guardado')),
+        const SnackBar(content: Text('Canción añadida a tu biblioteca')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No pudimos añadir esa canción')),
       );
     }
   }
 
-  Widget _filterRow({int? visible, int? total}) {
-    return FilterSummaryRow(
-      filters: _filters,
-      onOpen: _openFilters,
-      onClear: _clearFilters,
-      onRemoveCriterion: (criterion) =>
-          setState(() => _filters = _filters.without(criterion)),
-      onSavePreset: _filters.isActive && !_online ? _savePreset : null,
-      online: _online,
-      visible: visible,
-      total: total,
-    );
-  }
-
-  /// Las playlists y etiquetas se abren en una hoja de sólo lectura.
   Future<void> _showPlaylist(String id, String title) async {
     if (id.isEmpty) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-          child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.75,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(title, style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 10),
-                Expanded(
-                  child: FutureBuilder<Map<String, dynamic>>(
-                    future: widget.settings.api.playlist(id),
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState != ConnectionState.done) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      if (snapshot.hasError) {
-                        return _empty(
-                          Icons.cloud_off,
-                          _friendlyError(snapshot.error!),
-                        );
-                      }
-                      final tracks = (snapshot.data?['tracks'] as List? ?? [])
-                          .whereType<Map<String, dynamic>>()
-                          .toList();
-                      if (tracks.isEmpty) {
-                        return _empty(Icons.music_off, 'Sin canciones');
-                      }
-                      return ListView(
-                        children: tracks
-                            .map((t) => _trackTile(t, Theme.of(context)))
-                            .toList(),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+      builder: (sheetContext) => _TrackCollectionSheet(
+        title: title,
+        future: widget.settings.api.playlist(id),
+        artworkBuilder: _artworkOf,
+        onSelected: (track) {
+          selectTrack(track);
+          unawaited(_rememberTrack(track));
+        },
       ),
     );
   }
@@ -330,310 +353,60 @@ class _SearchScreenState extends State<SearchScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-          child: SizedBox(
-            height: MediaQuery.of(context).size.height * 0.75,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Etiqueta: $tag',
-                    style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 10),
-                Expanded(
-                  child: FutureBuilder<Map<String, dynamic>>(
-                    future: widget.settings.api.tracksByTag(tag),
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState != ConnectionState.done) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      if (snapshot.hasError) {
-                        return _empty(
-                          Icons.cloud_off,
-                          _friendlyError(snapshot.error!),
-                        );
-                      }
-                      final tracks = (snapshot.data?['tracks'] as List? ?? [])
-                          .whereType<Map<String, dynamic>>()
-                          .toList();
-                      if (tracks.isEmpty) {
-                        return _empty(Icons.music_off, 'Sin canciones');
-                      }
-                      return ListView(
-                        children: tracks
-                            .map((t) => _trackTile(t, Theme.of(context)))
-                            .toList(),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+      builder: (sheetContext) => _TrackCollectionSheet(
+        title: 'Etiqueta: $tag',
+        future: widget.settings.api.tracksByTag(tag),
+        artworkBuilder: _artworkOf,
+        onSelected: (track) {
+          selectTrack(track);
+          unawaited(_rememberTrack(track));
+        },
       ),
     );
   }
 
-  Widget _metaChip(String text) {
-    final theme = Theme.of(context);
-    final m = context.metrics;
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: m.xs, vertical: m.xxs / 2),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(m.xs),
-      ),
-      child: Text(
-        text,
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-
-  /// Fila densa con título+versión / artista / chips técnicos.
-  Widget _trackTile(Map<String, dynamic> track, ThemeData theme) {
-    final scheme = theme.colorScheme;
-    final id = track['id']?.toString() ?? '';
-    final version = (track['version'] ??
-            track['title_version'] ??
-            track['subtitle'])
-        ?.toString() ?? '';
-    final artist = (track['artist'] ??
-            track['channel'] ??
-            track['playlist_title'])
-        ?.toString() ?? '';
-    final chips = <Widget>[];
-    final bpm = _asNum(track['bpm']);
-    if (bpm != null && bpm > 0) {
-      chips.add(_metaChip(
-        '${bpm.toStringAsFixed(bpm % 1 == 0 ? 0 : 1)} BPM',
-      ));
+  void _goBack() {
+    if (_query.isNotEmpty) {
+      _controller.clear();
+      _focus.unfocus();
+      _search();
+      return;
     }
-    final key = track['musical_key']?.toString() ?? '';
-    if (key.isNotEmpty) chips.add(_metaChip(key));
-    final duration = _formatDuration(track['duration_secs'] ?? track['duration']);
-    if (duration.isNotEmpty) chips.add(_metaChip(duration));
-    final cues = (track['cue_points'] as List? ?? []).length;
-    if (cues > 0) {
-      chips.add(_metaChip('$cues cues'));
-    } else if (_meta[id]?.hasCues == true) {
-      chips.add(_metaChip('cues'));
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      _focus.unfocus();
     }
-    if (track['downloaded'] == true || _meta[id]?.downloaded == true) {
-      chips.add(_metaChip('Descargada'));
-    }
-    final m = context.metrics;
-    final tagGroups = splitTagEntries(
-      tagEntries(track['tags'], track['auto_tags']),
-    );
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 4),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(context.metrics.cardRadius),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          track['title']?.toString() ?? 'Sin título',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      if (version.isNotEmpty) ...[
-                        const SizedBox(width: 6),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 100),
-                          child: Text(
-                            version,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  if (artist.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  if (chips.isNotEmpty) const SizedBox(height: 4),
-                  if (chips.isNotEmpty)
-                    Wrap(spacing: 6, runSpacing: 2, children: chips),
-                  if (tagGroups.manual.isNotEmpty)
-                    Padding(
-                      padding: EdgeInsets.only(top: m.xxs),
-                      child: Wrap(
-                        spacing: m.xs,
-                        runSpacing: m.xxs / 2,
-                        children: [
-                          for (final tag in tagGroups.manual.take(3))
-                            TagChip(tag: tag),
-                          if (tagGroups.manual.length > 3)
-                            _metaChip('+${tagGroups.manual.length - 3}'),
-                        ],
-                      ),
-                    ),
-                  if (tagGroups.auto.isNotEmpty)
-                    Padding(
-                      padding: EdgeInsets.only(top: m.xxs),
-                      child: Wrap(
-                        spacing: m.xs,
-                        runSpacing: m.xxs / 2,
-                        children: [
-                          for (final tag in tagGroups.auto.take(2))
-                            TagChip(tag: tag),
-                          if (tagGroups.auto.length > 2)
-                            _metaChip('+${tagGroups.auto.length - 2} auto'),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: 'Ahora suena',
-            icon: Icon(Icons.play_circle_outline, color: scheme.primary),
-            onPressed: () => selectTrack(track),
-          ),
-        ],
-      ),
-    );
   }
 
-  Widget _empty(IconData icon, String text, {VoidCallback? cta, String? label}) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                Container(
-                  width: 92,
-                  height: 92,
-                  decoration: BoxDecoration(
-                    color: scheme.primaryContainer,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                Icon(icon, size: 44, color: scheme.onPrimaryContainer),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text(text, textAlign: TextAlign.center),
-            if (cta != null && label != null) ...[
-              const SizedBox(height: 14),
-              FilledButton(onPressed: cta, child: Text(label)),
-            ],
-          ],
-        ),
-      ),
-    );
+  void _searchShortcut(String query) {
+    _controller.text = query;
+    _controller.selection = TextSelection.collapsed(offset: query.length);
+    _focus.unfocus();
+    _search(remember: true);
   }
 
-  Widget _sectionTitle(ThemeData theme, String text) => Padding(
-        padding: EdgeInsets.only(bottom: context.metrics.xs),
-        child: Text(
-          text,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
+  Future<void> _refresh() =>
+      _query.isEmpty ? _loadVideos() : _search(remember: false);
 
   @override
   Widget build(BuildContext context) =>
       JuicyAppearanceScope(child: _buildContent(context));
 
   Widget _buildContent(BuildContext context) {
-    final theme = Theme.of(context);
     final m = context.metrics;
-    final playlists = _playlists.whereType<Map<String, dynamic>>().toList();
-    final tracks = _visibleTracks;
-    final tags = _visibleTags;
-    final visibleCount = _online
-        ? _onlineResults.length
-        : playlists.length + tracks.length + tags.length;
-    final totalCount = _online
-        ? _onlineResults.length
-        : _playlists.length + _tracks.length + _tags.length;
-
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: [
-            JuicySearchField(
-              controller: _controller,
-              focusNode: _focus,
-              hintText: 'bpm: key: tag: descargada cues: o texto libre…',
-              onChanged: (_) => _onChanged(),
-              onClear: () {
-                _debounce?.cancel();
-                _controller.clear();
-                _search();
-              },
+            Padding(
+              padding: EdgeInsets.fromLTRB(m.xs, m.xs, m.xs, m.sm),
+              child: _searchField(),
             ),
-            Divider(
-              height: m.md,
-              thickness: 1,
-              indent: m.md,
-              endIndent: m.md,
-              color: theme.colorScheme.outlineVariant,
-            ),
-            SearchScopeRow(
-              online: _online,
-              onChanged: (value) {
-                setState(() => _online = value);
-                if (_query.isNotEmpty) _search();
-              },
-            ),
-            Divider(
-              height: m.xxs,
-              thickness: 1,
-              indent: m.md,
-              endIndent: m.md,
-              color: theme.colorScheme.outlineVariant,
-            ),
-            _filterRow(visible: visibleCount, total: totalCount),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: _search,
-                child: _online
-                    ? _buildOnlineResults(theme)
-                    : _buildResults(theme, playlists, tracks, tags),
+                onRefresh: _refresh,
+                child: _query.isEmpty ? _discovery() : _results(),
               ),
             ),
           ],
@@ -642,174 +415,668 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Future<void> _importOnline(Map<String, dynamic> item) async {
-    try {
-      await widget.settings.api.importFoundTrack(
-        item['url']?.toString() ?? '',
-        title: item['title']?.toString(),
-      );
-      if (!mounted) return;
-      setState(() => _online = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Canción añadida a tu biblioteca')),
-      );
-      _search();
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No pudimos añadir esa canción')),
-      );
-    }
-  }
-
-  Widget _buildOnlineResults(ThemeData theme) {
+  Widget _searchField() {
     final m = context.metrics;
-    if (_error != null) {
-      return _empty(Icons.cloud_off, _error!, cta: _search, label: 'Reintentar');
-    }
-    if (_query.isEmpty) {
-      return _empty(
-        Icons.search,
-        'Busca una canción en YouTube Music.',
-        cta: () => _focus.requestFocus(),
-        label: 'Buscar',
-      );
-    }
-    if (_loading && _onlineResults.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    final items = _onlineResults.whereType<Map<String, dynamic>>().toList();
-    if (items.isEmpty) {
-      return _empty(Icons.search_off, 'Sin resultados para "$_query".');
-    }
-    return ListView.separated(
-      padding: EdgeInsets.all(m.md),
-      itemCount: items.length,
-      separatorBuilder: (_, _) => SizedBox(height: m.xs),
-      itemBuilder: (context, index) {
-        final item = items[index];
-        final views = item['view_count'];
-        final subtitle = [
-          item['channel']?.toString() ?? '',
-          if (views is int) '$views vistas',
-        ].where((s) => s.isNotEmpty).join(' · ');
-        return Card(
-          child: ListTile(
-            title: Text(
-              item['title']?.toString() ?? '',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: IconButton(
-              tooltip: 'Añadir a mi biblioteca',
-              icon: const Icon(Icons.add),
-              onPressed: () => _importOnline(item),
-            ),
+    final colors = context.colors;
+    return Semantics(
+      container: true,
+      label: 'Buscar música',
+      child: Container(
+        constraints: BoxConstraints(minHeight: m.touchTarget + m.xs),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(m.buttonRadius + m.xs),
+          border: Border.all(
+            color: _focus.hasFocus ? colors.primary : colors.outlineVariant,
           ),
-        );
-      },
+        ),
+        child: Row(
+          children: [
+            Semantics(
+              button: true,
+              label: 'Volver',
+              hint: 'Limpia la búsqueda o cierra esta pantalla',
+              child: IconButton(
+                tooltip: 'Volver',
+                onPressed: _goBack,
+                icon: const Icon(Icons.arrow_back),
+                style: IconButton.styleFrom(
+                  minimumSize: Size(m.touchTarget, m.touchTarget),
+                ),
+              ),
+            ),
+            Expanded(
+              child: TextField(
+                controller: _controller,
+                focusNode: _focus,
+                onChanged: _onChanged,
+                onSubmitted: (_) => _search(remember: true),
+                textInputAction: TextInputAction.search,
+                textCapitalization: TextCapitalization.none,
+                decoration: InputDecoration(
+                  hintText: 'Type to search',
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  filled: false,
+                  isDense: true,
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : Semantics(
+                          button: true,
+                          label: 'Limpiar búsqueda',
+                          child: IconButton(
+                            tooltip: 'Limpiar búsqueda',
+                            onPressed: () {
+                              _controller.clear();
+                              _search();
+                              _focus.requestFocus();
+                            },
+                            icon: const Icon(Icons.close),
+                            style: IconButton.styleFrom(
+                              minimumSize: Size(m.touchTarget, m.touchTarget),
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+            ),
+            Semantics(
+              button: true,
+              label: 'Buscar por voz',
+              hint: 'Comprueba si la entrada por voz está disponible',
+              child: IconButton(
+                tooltip: 'Buscar por voz',
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'La búsqueda por voz no está disponible en este dispositivo.',
+                      ),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.mic_none),
+                color: colors.primary,
+                style: IconButton.styleFrom(
+                  minimumSize: Size(m.touchTarget, m.touchTarget),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildResults(
-    ThemeData theme,
-    List<Map<String, dynamic>> playlists,
-    List<Map<String, dynamic>> tracks,
-    List<Map<String, dynamic>> tags,
-  ) {
-    if (_error != null) {
-      return _empty(
-        Icons.cloud_off,
-        _error!,
-        cta: _search,
-        label: 'Reintentar',
-      );
-    }
-    if (_query.isEmpty) {
-      return _empty(
-        Icons.search,
-        'Busca por título, artista o etiqueta.',
-        cta: () => _focus.requestFocus(),
-        label: 'Buscar',
-      );
-    }
-    if (_loading && playlists.isEmpty && tracks.isEmpty && tags.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (playlists.isEmpty && tracks.isEmpty && tags.isEmpty) {
-      final hasFilters = _filters.isActive;
-      return _empty(
-        Icons.search_off,
-        'No encontramos resultados para "$_query".',
-        cta: hasFilters
-            ? _clearFilters
-            : () {
-                _controller.clear();
-                _search();
-              },
-        label: hasFilters ? 'Limpiar filtros' : 'Limpiar búsqueda',
-      );
-    }
-
-    final scheme = theme.colorScheme;
+  Widget _discovery() {
     final m = context.metrics;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0);
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(m.md, m.xs, m.md, m.xl),
       children: [
-        if (playlists.isNotEmpty) ...[
-          _sectionTitle(theme, 'Playlists'),
-          ...playlists.map(
-            (p) => Card(
-              color: scheme.surfaceContainer,
-              elevation: 0,
-              margin: EdgeInsets.only(bottom: m.xs),
-              child: ListTile(
-                dense: true,
-                leading: ClipRRect(
-                  borderRadius: BorderRadius.circular(m.xxs + 2),
-                  child: JuicyArtwork(
-                    url: p['thumbnail']?.toString(),
-                    size: 40,
-                    borderRadius: BorderRadius.circular(m.xxs + 2),
+        _heading('Recent searches'),
+        SizedBox(height: m.xs),
+        if (_recent.isEmpty)
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: m.xs),
+            child: Text(
+              'Tus búsquedas y pistas recientes aparecerán aquí.',
+              style: context.type.bodyMedium?.copyWith(
+                color: context.colors.onSurfaceVariant,
+              ),
+            ),
+          )
+        else
+          for (final item in _recent) _recentTile(item),
+        SizedBox(height: m.md),
+        SizedBox(
+          height: 112 * scale.clamp(1.0, 1.6),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final cardWidth = ((constraints.maxWidth - 2 * m.xs) / 3)
+                  .clamp(132.0, 184.0)
+                  .toDouble();
+              return ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  _shortcut(
+                    'New releases',
+                    Icons.new_releases_outlined,
+                    () => _searchShortcut('new releases 2026'),
+                    cardWidth,
                   ),
+                  SizedBox(width: m.xs),
+                  _shortcut(
+                    'Charts',
+                    Icons.bar_chart_rounded,
+                    () => _searchShortcut('top charts 2026'),
+                    cardWidth,
+                  ),
+                  SizedBox(width: m.xs),
+                  _shortcut(
+                    'Moods & genres',
+                    Icons.mood_outlined,
+                    () => _searchShortcut('moods and genres'),
+                    cardWidth,
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        SizedBox(height: m.lg),
+        Row(
+          children: [
+            Expanded(child: _heading('New music videos')),
+            if (_videosLoading)
+              const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+          ],
+        ),
+        SizedBox(height: m.xs),
+        if (_videosError != null)
+          Text(
+            _videosError!,
+            style: context.type.bodyMedium?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          )
+        else if (!_videosLoading && _videos.isEmpty)
+          Text(
+            'No hay vídeos nuevos disponibles.',
+            style: context.type.bodyMedium?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          )
+        else
+          SizedBox(
+            height: 224 * scale.clamp(1.0, 1.35),
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _videos.length,
+              separatorBuilder: (_, _) => SizedBox(width: m.sm),
+              itemBuilder: (context, index) => _videoCard(_videos[index]),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _recentTile(Map<String, dynamic> item) {
+    final m = context.metrics;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0);
+    final title = item['title']?.toString() ?? 'Búsqueda reciente';
+    return Semantics(
+      button: true,
+      label: 'Abrir búsqueda reciente $title',
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        minVerticalPadding: m.xxs,
+        leading: JuicyArtwork(
+          url: _artworkOf(item),
+          size: m.touchTarget + m.xs,
+          borderRadius: BorderRadius.circular(m.xs),
+        ),
+        title: Text(
+          title,
+          maxLines: scale > 1.3 ? 2 : 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text(
+          item['artist']?.toString() ?? 'Búsqueda reciente',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Semantics(
+          button: true,
+          label: 'Quitar $title de búsquedas recientes',
+          child: IconButton(
+            tooltip: 'Quitar de recientes',
+            onPressed: () => _removeRecent(item),
+            icon: const Icon(Icons.close),
+            style: IconButton.styleFrom(
+              minimumSize: Size(m.touchTarget, m.touchTarget),
+            ),
+          ),
+        ),
+        onTap: () => _openRecent(item),
+      ),
+    );
+  }
+
+  Widget _shortcut(
+    String label,
+    IconData icon,
+    VoidCallback onTap,
+    double width,
+  ) {
+    final m = context.metrics;
+    final colors = context.colors;
+    return Semantics(
+      button: true,
+      label: label,
+      child: SizedBox(
+        width: width,
+        child: Card(
+          margin: EdgeInsets.zero,
+          color: colors.surfaceContainerHigh,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(m.cardRadius),
+            child: Padding(
+              padding: EdgeInsets.all(m.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  ExcludeSemantics(
+                    child: Icon(icon, color: colors.primary, size: m.xl),
+                  ),
+                  Text(
+                    label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.type.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _videoCard(Map<String, dynamic> item) {
+    final m = context.metrics;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0);
+    final title = item['title']?.toString() ?? 'Sin título';
+    return Semantics(
+      button: true,
+      label: 'Reproducir vídeo $title de ${_artistOf(item)}',
+      child: SizedBox(
+        width: 156,
+        child: InkWell(
+          onTap: () => _selectOnline(item),
+          borderRadius: BorderRadius.circular(m.cardRadius),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Stack(
+                children: [
+                  JuicyArtwork(
+                    url: _artworkOf(item),
+                    size: 156,
+                    borderRadius: BorderRadius.circular(m.cardRadius),
+                  ),
+                  Positioned(
+                    right: m.xxs,
+                    bottom: m.xxs,
+                    child: ExcludeSemantics(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: context.colors.scrim.withValues(alpha: 0.72),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.all(m.xxs),
+                          child: Icon(
+                            Icons.play_arrow,
+                            color: context.colors.onPrimary,
+                            size: m.lg,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: m.xs),
+              Text(
+                title,
+                maxLines: scale > 1.3 ? 3 : 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.type.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
                 ),
-                title: Text(
-                  p['title']?.toString() ?? '',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                _artistOf(item),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.type.bodySmall?.copyWith(
+                  color: context.colors.onSurfaceVariant,
                 ),
-                subtitle: Text('${p['track_count'] ?? 0} pistas'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => _showPlaylist(
-                  p['id']?.toString() ?? '',
-                  p['title']?.toString() ?? 'Playlist',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _results() {
+    final m = context.metrics;
+    final count =
+        _onlineResults.length +
+        _tracks.length +
+        _playlists.length +
+        _tags.length;
+    final hasFailure = _localError != null || _onlineError != null;
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.fromLTRB(m.md, m.xs, m.md, m.xl),
+      children: [
+        if (_loading)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 16),
+            child: LinearProgressIndicator(minHeight: 3),
+          ),
+        if (hasFailure)
+          Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: m.sm),
+              child: Text(
+                [_localError, _onlineError].whereType<String>().join('\n'),
+                style: context.type.bodySmall?.copyWith(
+                  color: context.colors.error,
                 ),
               ),
             ),
           ),
-          SizedBox(height: m.xs),
+        if (!_loading && count == 0 && !hasFailure)
+          _empty(Icons.search_off, 'No encontramos resultados para "$_query".'),
+        if (_onlineResults.isNotEmpty) ...[
+          _groupHeading('YouTube', _onlineResults.length),
+          for (final item in _onlineResults) _onlineTile(item),
+          SizedBox(height: m.md),
         ],
-        if (tracks.isNotEmpty) ...[
-          _sectionTitle(theme, 'Canciones'),
-          ...tracks.map((t) => _trackTile(t, theme)),
-          SizedBox(height: m.xs),
+        if (_tracks.isNotEmpty) ...[
+          _groupHeading('Mi biblioteca', _tracks.length),
+          for (final track in _tracks) _trackTile(track),
+          SizedBox(height: m.md),
         ],
-        if (tags.isNotEmpty) ...[
-          _sectionTitle(theme, 'Etiquetas'),
-          Padding(
-            padding: EdgeInsets.only(bottom: m.xs),
-            child: TagChipList(
-              entries: tagEntries(tags),
-              onTap: (tag) => _showTag(tag.raw),
-            ),
+        if (_playlists.isNotEmpty) ...[
+          _groupHeading('Playlists', _playlists.length),
+          for (final playlist in _playlists) _playlistTile(playlist),
+          SizedBox(height: m.md),
+        ],
+        if (_tags.isNotEmpty) ...[
+          _groupHeading('Etiquetas', _tags.length),
+          Wrap(
+            spacing: m.xs,
+            runSpacing: m.xs,
+            children: [for (final tag in _tags) _tagChip(tag)],
           ),
         ],
       ],
+    );
+  }
+
+  Widget _groupHeading(String title, int count) {
+    return Semantics(
+      header: true,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: context.metrics.xs),
+        child: Row(
+          children: [
+            Expanded(child: _heading(title)),
+            Text(
+              '$count',
+              style: context.type.labelLarge?.copyWith(
+                color: context.colors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _heading(String text) => Text(
+    text,
+    style: context.type.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+  );
+
+  Widget _onlineTile(Map<String, dynamic> item) {
+    final title = item['title']?.toString() ?? 'Sin título';
+    return _resultTile(
+      item: item,
+      title: title,
+      subtitle: _artistOf(item),
+      onTap: () => _selectOnline(item),
+      actionLabel: 'Añadir $title a mi biblioteca',
+      actionIcon: Icons.add_circle_outline,
+      onAction: () => _importOnline(item),
+    );
+  }
+
+  Widget _trackTile(Map<String, dynamic> track) {
+    final title = track['title']?.toString() ?? 'Sin título';
+    final duration = _formatDuration(
+      track['duration_secs'] ?? track['duration'],
+    );
+    final bpm = _asNum(track['bpm']);
+    final key = track['musical_key']?.toString() ?? '';
+    final details = [
+      _artistOf(track),
+      if (bpm != null && bpm > 0) '${bpm.round()} BPM',
+      if (key.isNotEmpty) key,
+      if (duration.isNotEmpty) duration,
+      if (track['downloaded'] == true) 'Descargada',
+    ].join(' · ');
+    return _resultTile(
+      item: track,
+      title: title,
+      subtitle: details,
+      onTap: () {
+        selectTrack(track);
+        unawaited(_rememberTrack(track));
+      },
+      actionLabel: 'Reproducir $title',
+      actionIcon: Icons.play_circle_outline,
+      onAction: () {
+        selectTrack(track);
+        unawaited(_rememberTrack(track));
+      },
+    );
+  }
+
+  Widget _playlistTile(Map<String, dynamic> playlist) {
+    final title = playlist['title']?.toString() ?? 'Playlist';
+    return _resultTile(
+      item: playlist,
+      title: title,
+      subtitle: '${playlist['track_count'] ?? 0} pistas',
+      onTap: () => _showPlaylist(playlist['id']?.toString() ?? '', title),
+      actionLabel: 'Abrir $title',
+      actionIcon: Icons.chevron_right,
+      onAction: () => _showPlaylist(playlist['id']?.toString() ?? '', title),
+    );
+  }
+
+  Widget _resultTile({
+    required Map<String, dynamic> item,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    required String actionLabel,
+    required IconData actionIcon,
+    required VoidCallback onAction,
+  }) {
+    final m = context.metrics;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0);
+    return Semantics(
+      button: true,
+      label: '$title, $subtitle',
+      child: Card(
+        margin: EdgeInsets.only(bottom: m.xs),
+        color: context.colors.surfaceContainerLow,
+        child: ListTile(
+          contentPadding: EdgeInsets.fromLTRB(m.xs, m.xxs, 0, m.xxs),
+          leading: JuicyArtwork(
+            url: _artworkOf(item),
+            size: m.touchTarget + m.xs,
+            borderRadius: BorderRadius.circular(m.xs),
+          ),
+          title: Text(
+            title,
+            maxLines: scale > 1.3 ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(
+            subtitle,
+            maxLines: scale > 1.5 ? 3 : 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: context.colors.onSurfaceVariant),
+          ),
+          trailing: Semantics(
+            button: true,
+            label: actionLabel,
+            child: IconButton(
+              tooltip: actionLabel,
+              onPressed: onAction,
+              icon: Icon(actionIcon),
+              color: context.colors.primary,
+              style: IconButton.styleFrom(
+                minimumSize: Size(m.touchTarget, m.touchTarget),
+              ),
+            ),
+          ),
+          onTap: onTap,
+        ),
+      ),
+    );
+  }
+
+  Widget _tagChip(Map<String, dynamic> tag) {
+    final name = (tag['tag'] ?? tag['name'] ?? tag['title'])?.toString() ?? '';
+    final count = tag['count'];
+    return Semantics(
+      button: true,
+      label: 'Abrir etiqueta $name${count == null ? '' : ', $count pistas'}',
+      child: ActionChip(
+        avatar: const Icon(Icons.sell_outlined, size: 18),
+        label: Text(count == null ? name : '$name ($count)'),
+        onPressed: () => _showTag(name),
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+      ),
+    );
+  }
+
+  Widget _empty(IconData icon, String text) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: context.metrics.lg,
+        vertical: context.metrics.xl,
+      ),
+      child: Column(
+        children: [
+          ExcludeSemantics(
+            child: Icon(icon, size: 48, color: context.colors.primary),
+          ),
+          SizedBox(height: context.metrics.sm),
+          Text(text, textAlign: TextAlign.center),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrackCollectionSheet extends StatelessWidget {
+  const _TrackCollectionSheet({
+    required this.title,
+    required this.future,
+    required this.artworkBuilder,
+    required this.onSelected,
+  });
+
+  final String title;
+  final Future<Map<String, dynamic>> future;
+  final String Function(Map<String, dynamic>) artworkBuilder;
+  final ValueChanged<Map<String, dynamic>> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = context.metrics;
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.75,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(m.md, m.xs, m.md, m.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(title, style: context.type.titleLarge),
+              ),
+              SizedBox(height: m.sm),
+              Expanded(
+                child: FutureBuilder<Map<String, dynamic>>(
+                  future: future,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    if (snapshot.hasError) {
+                      return Center(
+                        child: Text(_friendlyError(snapshot.error!)),
+                      );
+                    }
+                    final tracks =
+                        (snapshot.data?['tracks'] as List? ?? const <dynamic>[])
+                            .whereType<Map<String, dynamic>>()
+                            .toList();
+                    if (tracks.isEmpty) {
+                      return const Center(child: Text('Sin canciones'));
+                    }
+                    return ListView.builder(
+                      itemCount: tracks.length,
+                      itemBuilder: (context, index) {
+                        final track = tracks[index];
+                        final trackTitle =
+                            track['title']?.toString() ?? 'Sin título';
+                        return Semantics(
+                          button: true,
+                          label: 'Reproducir $trackTitle',
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: JuicyArtwork(
+                              url: artworkBuilder(track),
+                              size: m.touchTarget,
+                              borderRadius: BorderRadius.circular(m.xs),
+                            ),
+                            title: Text(
+                              trackTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(_artistOf(track)),
+                            trailing: const Icon(Icons.play_arrow),
+                            onTap: () {
+                              onSelected(track);
+                              Navigator.of(context).pop();
+                            },
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

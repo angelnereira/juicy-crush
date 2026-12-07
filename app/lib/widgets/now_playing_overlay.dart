@@ -3,13 +3,15 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import 'juicy_artwork.dart';
+import 'selected_track.dart';
 
 /// Capa de reproducción dentro de la app (`JuicyNowPlayingOverlay`).
 ///
 /// Complementa —no sustituye— a la notificación nativa de `audio_service`.
-/// Todo su estado es local: el arte es el asset incluido, la onda se deriva de
-/// una semilla determinista y el progreso llega del notificador real del
-/// reproductor. No hay fetch remoto de arte.
+/// Todo su estado es local: la carátula procede de la pista seleccionada y el
+/// progreso llega del notificador real del reproductor. El control ampliado
+/// permite buscar una posición real; no dibuja análisis de audio ficticios.
 ///
 /// Formatos: **112 dp** compacta (arte 48 + título/artista + progreso + 5
 /// botones de 48 dp) y **168 dp** expandida (añade mini-onda de 32 dp y cues
@@ -44,7 +46,7 @@ class JuicyNowPlayingOverlay extends StatefulWidget {
   final Duration position;
   final Duration duration;
 
-  /// Semilla determinista para la mini-onda; sin análisis remoto.
+  /// Identificador semántico conservado para compatibilidad con el integrador.
   final String seed;
 
   /// Cues del track (`cue_points`), ya leídos de metadatos locales.
@@ -71,7 +73,8 @@ class _JuicyNowPlayingOverlayState extends State<JuicyNowPlayingOverlay> {
       final raw = cue['slot'];
       final slot = raw is int ? raw : int.tryParse(raw?.toString() ?? '');
       if (slot == null || slot < 1 || slot > 4) continue;
-      labels[slot - 1] = cue['label']?.toString().trim() ?? 'Cue ${'ABCD'[slot - 1]}';
+      labels[slot - 1] =
+          cue['label']?.toString().trim() ?? 'Cue ${'ABCD'[slot - 1]}';
     }
     return labels;
   }
@@ -142,9 +145,7 @@ class _JuicyNowPlayingOverlayState extends State<JuicyNowPlayingOverlay> {
                 duration: context.motionDuration(motion.fast),
                 curve: motion.easeOut,
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minHeight: _expanded ? 168 : 112,
-                  ),
+                  constraints: BoxConstraints(minHeight: _expanded ? 168 : 112),
                   child: Padding(
                     padding: EdgeInsets.symmetric(
                       horizontal: m.xs,
@@ -197,7 +198,12 @@ class _JuicyNowPlayingOverlayState extends State<JuicyNowPlayingOverlay> {
     );
   }
 
-  Widget _body(BuildContext context, JuicyMetrics m, ColorScheme colors, int lines) {
+  Widget _body(
+    BuildContext context,
+    JuicyMetrics m,
+    ColorScheme colors,
+    int lines,
+  ) {
     return Row(
       children: [
         Expanded(
@@ -207,21 +213,21 @@ class _JuicyNowPlayingOverlayState extends State<JuicyNowPlayingOverlay> {
             hint: 'Toca para ver la canción completa',
             child: InkWell(
               onTap: widget.onOpen,
-              child: SizedBox(
-                height: m.touchTarget,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: m.touchTarget),
                 child: Row(
                   children: [
                     Semantics(
                       image: true,
-                      label: 'Portada local de ${widget.title}',
-                      child: ClipRRect(
+                      label: 'Carátula de ${widget.title}',
+                      child: JuicyArtwork(
+                        url:
+                            (selectedTrack.value?['thumbnail'] ??
+                                    selectedTrack.value?['artwork'] ??
+                                    selectedTrack.value?['cover'])
+                                ?.toString(),
+                        size: m.touchTarget,
                         borderRadius: BorderRadius.circular(m.xs),
-                        child: Image.asset(
-                          'assets/images/logo.png',
-                          width: m.touchTarget,
-                          height: m.touchTarget,
-                          fit: BoxFit.cover,
-                        ),
                       ),
                     ),
                     SizedBox(width: m.xs),
@@ -262,10 +268,7 @@ class _JuicyNowPlayingOverlayState extends State<JuicyNowPlayingOverlay> {
     return Semantics(
       label: 'Progreso de la pista',
       value: '${(progress * 100).round()} %',
-      child: LinearProgressIndicator(
-        value: progress,
-        minHeight: m.xxs * 0.75,
-      ),
+      child: LinearProgressIndicator(value: progress, minHeight: m.xxs * 0.75),
     );
   }
 
@@ -335,7 +338,11 @@ class _JuicyNowPlayingOverlayState extends State<JuicyNowPlayingOverlay> {
     bool animated = false,
     JuicyMotion? motion,
   }) {
-    Widget child = Icon(icon, size: m.xl);
+    Widget child = Icon(
+      icon,
+      key: animated ? ValueKey<bool>(widget.playing) : null,
+      size: m.xl,
+    );
     if (animated && motion != null) {
       child = AnimatedSwitcher(
         duration: context.motionDuration(motion.fast),
@@ -364,7 +371,7 @@ class _JuicyNowPlayingOverlayState extends State<JuicyNowPlayingOverlay> {
     );
   }
 
-  /// Mini-onda ilustrativa y determinista: no se presenta como análisis real.
+  /// Control de posición conectado al mismo seek que la pantalla completa.
   Widget _miniWave(
     BuildContext context,
     JuicyMetrics m,
@@ -373,29 +380,32 @@ class _JuicyNowPlayingOverlayState extends State<JuicyNowPlayingOverlay> {
   ) {
     final total = widget.duration.inMilliseconds;
     Duration shifted(int delta) => Duration(
-          milliseconds: (widget.position.inMilliseconds + delta)
-              .clamp(0, total > 0 ? total : 0)
-              .round(),
-        );
+      milliseconds: (widget.position.inMilliseconds + delta)
+          .clamp(0, total > 0 ? total : 0)
+          .round(),
+    );
+    final canSeek = widget.onSeek != null && total > 0;
     return Semantics(
       slider: true,
-      label: 'Mini-onda (ilustrativa)',
+      label: 'Buscar posición en la pista',
       value: '${(progress * 100).round()} %',
       increasedValue: '+5 segundos',
       decreasedValue: '-5 segundos',
-      onIncrease: widget.onSeek == null ? null : () => widget.onSeek!(shifted(5000)),
-      onDecrease: widget.onSeek == null ? null : () => widget.onSeek!(shifted(-5000)),
+      enabled: canSeek,
+      onIncrease: canSeek ? () => widget.onSeek!(shifted(5000)) : null,
+      onDecrease: canSeek ? () => widget.onSeek!(shifted(-5000)) : null,
       child: SizedBox(
-        height: m.touchTarget * 2 / 3,
+        height: m.touchTarget,
         width: double.infinity,
-        child: CustomPaint(
-          painter: _MiniWavePainter(
-            seed: widget.seed,
-            progress: progress,
-            played: colors.primary,
-            pending: colors.surfaceContainerHighest,
-            radius: m.xxs / 4,
-          ),
+        child: Slider(
+          value: progress,
+          activeColor: colors.primary,
+          inactiveColor: colors.surfaceContainerHighest,
+          onChanged: canSeek
+              ? (value) => widget.onSeek!(
+                  Duration(milliseconds: (value * total).round()),
+                )
+              : null,
         ),
       ),
     );
@@ -446,61 +456,4 @@ class _JuicyNowPlayingOverlayState extends State<JuicyNowPlayingOverlay> {
       ),
     );
   }
-}
-
-/// Pintor puro: barras derivadas de [seed] y coloreadas hasta [progress].
-class _MiniWavePainter extends CustomPainter {
-  const _MiniWavePainter({
-    required this.seed,
-    required this.progress,
-    required this.played,
-    required this.pending,
-    required this.radius,
-  });
-
-  final String seed;
-  final double progress;
-  final Color played;
-  final Color pending;
-  final double radius;
-
-  static const _bars = 40;
-
-  int get _seedValue => seed.codeUnits.fold<int>(
-        0,
-        (acc, char) => (acc * 31 + char) & 0x7fffffff,
-      );
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final playedBars = (progress * _bars).round();
-    final barWidth = size.width / _bars;
-    for (var i = 0; i < _bars; i++) {
-      final amplitude = ((_seedValue + i * 2654435761) % 101) / 100.0;
-      final height = math.max(radius, amplitude * size.height);
-      final paint = Paint()
-        ..color = i < playedBars ? played : pending
-        ..style = PaintingStyle.fill;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(
-            i * barWidth,
-            (size.height - height) / 2,
-            math.max(radius, barWidth - radius),
-            height,
-          ),
-          Radius.circular(radius),
-        ),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _MiniWavePainter old) =>
-      old.seed != seed ||
-      old.progress != progress ||
-      old.played != played ||
-      old.pending != pending ||
-      old.radius != radius;
 }

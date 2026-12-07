@@ -40,10 +40,8 @@ class _TrackDetailsSheetState extends State<TrackDetailsSheet> {
   }
 
   void _save() {
-    Navigator.of(context).pop(<String, dynamic>{
-      'bpm': _bpm,
-      'musical_key': _key.text.trim(),
-    });
+    Navigator.of(context)
+        .pop(<String, dynamic>{'bpm': _bpm, 'musical_key': _key.text.trim()});
   }
 
   @override
@@ -58,50 +56,58 @@ class _TrackDetailsSheetState extends State<TrackDetailsSheet> {
           m.margin,
           m.xl + MediaQuery.viewInsetsOf(context).bottom,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Editar detalles · ${widget.title}',
-              style: context.type.titleLarge,
-            ),
-            SizedBox(height: m.sm),
-            BpmDial(
-              value: _bpm,
-              onChanged: (value) => setState(() => _bpm = value),
-            ),
-            SizedBox(height: m.md),
-            TextField(
-              controller: _key,
-              textCapitalization: TextCapitalization.characters,
-              decoration: InputDecoration(
-                labelText: 'Key musical',
-                hintText: 'Ej. Am, F#m, 8A',
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(m.cardRadius),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  'Metadata · ${widget.title}',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.type.titleLarge,
                 ),
               ),
-            ),
-            SizedBox(height: m.md),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancelar'),
+              SizedBox(height: m.sm),
+              BpmDial(
+                value: _bpm,
+                onChanged: (value) => setState(() => _bpm = value),
+              ),
+              SizedBox(height: m.md),
+              TextField(
+                controller: _key,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(
+                  labelText: 'Key musical',
+                  hintText: 'Ej. Am, F#m, 8A',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(m.cardRadius),
                   ),
                 ),
-                SizedBox(width: m.xs),
-                Expanded(
-                  child: FilledButton(
-                    onPressed: _save,
-                    child: const Text('Guardar'),
+              ),
+              SizedBox(height: m.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Cancelar'),
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ],
+                  SizedBox(width: m.xs),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _save,
+                      child: const Text('Guardar'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

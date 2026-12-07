@@ -1,228 +1,367 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../app_state.dart';
-import '../models.dart';
-import '../theme.dart';
+import '../widgets/home_cards.dart';
+import '../widgets/juicy_artwork.dart';
+import '../widgets/mini_player.dart';
+import '../widgets/selected_track.dart';
 
-enum QualityChoice { maximum, optimized, both }
+class _Mood {
+  const _Mood(this.label, this.icon);
 
-extension QualityChoiceX on QualityChoice {
-  String get value => switch (this) {
-        QualityChoice.maximum => 'max',
-        QualityChoice.optimized => 'optimized',
-        QualityChoice.both => 'both',
-      };
-
-  String get description => switch (this) {
-        QualityChoice.maximum => 'El mejor sonido disponible.',
-        QualityChoice.optimized => 'Ocupa menos espacio en tu dispositivo.',
-        QualityChoice.both => 'Guarda las dos versiones: mejor sonido y menos espacio.',
-      };
+  final String label;
+  final IconData icon;
 }
 
-/// Pantalla de importación: un enlace, una calidad y un botón. Sin datos
-/// técnicos ni estados de conexión en la interfaz del DJ.
+const _moods = <_Mood>[
+  _Mood('Energize', Icons.bolt_rounded),
+  _Mood('Relax', Icons.spa_outlined),
+  _Mood('Feel good', Icons.sentiment_satisfied_alt_rounded),
+  _Mood('Party', Icons.celebration_outlined),
+  _Mood('Workout', Icons.fitness_center_rounded),
+];
+
+List<Map<String, dynamic>> _maps(dynamic value) {
+  if (value is! List) return <Map<String, dynamic>>[];
+  return value
+      .whereType<Map>()
+      .map((item) => Map<String, dynamic>.from(item))
+      .toList();
+}
+
+/// Inicio musical: contenido local primero y descubrimiento online como apoyo.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.settings});
+  const HomeScreen({super.key, required this.settings, this.onOpenNowPlaying});
 
   final AppSettings settings;
+  final VoidCallback? onOpenNowPlaying;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const _storage = FlutterSecureStorage();
-  static const _importError =
-      'No pudimos importar el enlace. Comprueba que sea de YouTube o '
-      'YouTube Music e inténtalo de nuevo.';
-
-  final _urlController = TextEditingController();
-  QualityChoice _quality = QualityChoice.maximum;
-
-  bool _busy = false;
-  String? _summary;
+  List<Map<String, dynamic>> _mixes = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _tracks = <Map<String, dynamic>>[];
+  bool _loading = true;
+  bool _playAllBusy = false;
   String? _error;
-  int _done = 0;
-  int _total = 0;
-  bool _showProgress = false;
-  StreamSubscription<Map<String, dynamic>>? _eventsSub;
-
-  AppSettings get settings => widget.settings;
+  String? _activeMood;
+  int _request = 0;
 
   @override
   void initState() {
     super.initState();
-    _loadDefaultQuality();
-  }
-
-  /// La calidad elegida en Ajustes se aplica también aquí, sin mostrar datos
-  /// técnicos al DJ.
-  Future<void> _loadDefaultQuality() async {
-    try {
-      final saved = await _storage.read(key: 'pref_quality');
-      if (!mounted || saved == null || saved.isEmpty) return;
-      setState(() {
-        _quality = switch (saved) {
-          'max' => QualityChoice.maximum,
-          'optimized' => QualityChoice.optimized,
-          'both' => QualityChoice.both,
-          _ => _quality,
-        };
-      });
-    } catch (_) {
-      // La preferencia es opcional.
-    }
+    widget.settings.addListener(_onSettingsChanged);
+    _loadHome();
   }
 
   @override
   void dispose() {
-    _eventsSub?.cancel();
-    _urlController.dispose();
+    _request++;
+    widget.settings.removeListener(_onSettingsChanged);
     super.dispose();
   }
 
-  List<String> get _urls => _urlController.text
-      .split(RegExp(r'\s+'))
-      .map((s) => s.trim())
-      .where((s) => s.isNotEmpty)
-      .toList();
+  void _onSettingsChanged() => _loadHome();
 
-  Future<void> _paste() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim();
-    if (text != null && text.isNotEmpty && mounted) {
-      setState(() => _urlController.text = text);
+  bool get _hasContent => _mixes.isNotEmpty || _tracks.isNotEmpty;
+
+  Future<Map<String, dynamic>> _loadMix(Map<String, dynamic> summary) async {
+    final id = summary['id']?.toString() ?? '';
+    if (id.isEmpty || _maps(summary['tracks']).isNotEmpty) return summary;
+    try {
+      final detail = await widget.settings.api.playlist(id);
+      return <String, dynamic>{...summary, ...detail};
+    } catch (_) {
+      return summary;
     }
   }
 
-  Future<void> _import() async {
-    if (_busy) return;
-    final urls = _urls;
-    if (urls.isEmpty) {
-      _message('Pega un enlace de YouTube o YouTube Music');
-      return;
+  List<Map<String, dynamic>> _uniqueTracks(
+    Iterable<Map<String, dynamic>> source,
+  ) {
+    final seen = <String>{};
+    final result = <Map<String, dynamic>>[];
+    for (final track in source) {
+      final id = track['id']?.toString().trim() ?? '';
+      final url = track['url']?.toString().trim() ?? '';
+      final key = id.isNotEmpty
+          ? 'id:$id'
+          : url.isNotEmpty
+          ? 'url:$url'
+          : 'title:${homeTitle(track)}:${homeArtist(track)}';
+      if (seen.add(key)) result.add(track);
     }
-    FocusScope.of(context).unfocus();
-    setState(() {
-      _busy = true;
-      _error = null;
-      _summary = null;
-      _done = 0;
-      _total = 0;
-      _showProgress = false;
-    });
+    return result;
+  }
+
+  Future<void> _loadHome() async {
+    final request = ++_request;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
 
     try {
-      // Solo pedimos lo que le interesa al DJ: cuántas canciones hay y cómo
-      // se llama la lista. Nunca mostramos detalles técnicos.
-      final preview = await settings.api.list(urls);
-      if (!mounted) return;
+      final playlistData = await widget.settings.api.playlists();
+      final summaries = _maps(playlistData['playlists']);
+      final detailed = await Future.wait(summaries.take(10).map(_loadMix));
+      final mixes = <Map<String, dynamic>>[...detailed, ...summaries.skip(10)];
 
-      final playlistId = preview['playlist_id']?.toString() ??
-          preview['id']?.toString() ?? '';
-      Map<String, dynamic> detail = preview;
-      if (playlistId.isNotEmpty) {
+      var tracks = <Map<String, dynamic>>[];
+      try {
+        final searchData = await widget.settings.api.search('');
+        tracks = _maps(searchData['tracks']);
+      } catch (_) {
+        // Las pistas de los mixes siguen siendo suficientes para Speed dial.
+      }
+      if (tracks.isEmpty) {
+        tracks = mixes.expand((mix) => _maps(mix['tracks'])).toList();
+      }
+      if (tracks.isEmpty) {
         try {
-          detail = await settings.api.playlist(playlistId);
+          final online = await widget.settings.api.onlineSearch('music mix');
+          tracks = _maps(online['results']);
         } catch (_) {
-          // El resumen es opcional: seguimos con lo que devolvió la lista.
+          if (mixes.isEmpty) rethrow;
         }
       }
-      if (!mounted) return;
 
-      final count = (detail['tracks'] as List? ?? const []).length;
-      final title = detail['title']?.toString() ?? '';
+      if (!mounted || request != _request) return;
       setState(() {
-        _summary = title.isNotEmpty
-            ? '$title · $count canciones listas'
-            : '$count canciones listas para importar';
+        _mixes = mixes;
+        _tracks = _uniqueTracks(tracks).take(8).toList();
+        _loading = false;
+        _error = null;
       });
-
-      final created = await settings.api.startDownload({
-        'urls': urls,
-        'out_dir': settings.outDir,
-        'quality': _quality.value,
-        'jobs': settings.jobs,
-        'playlist_subdir': settings.playlistSubdir,
-      });
-      if (!mounted) return;
-      final jobId = created['job_id']?.toString() ?? '';
-      if (jobId.isEmpty) throw StateError('job');
-
-      setState(() {
-        _total = count;
-        _showProgress = true;
-      });
-      _listenJob(jobId);
     } catch (_) {
-      // Los errores de red pueden contener direcciones o puertos: jamás se
-      // muestran tal cual.
-      _fail();
+      if (!mounted || request != _request) return;
+      setState(() {
+        _loading = false;
+        _error = 'No pudimos cargar tu música. Inténtalo de nuevo.';
+      });
     }
   }
 
-  void _listenJob(String jobId) {
-    _eventsSub = settings.api
-        .jobEvents(jobId)
-        .timeout(const Duration(minutes: 60))
-        .listen(
-      (event) {
-        if (!mounted) return;
-        final line = ProgressLine.fromEvent(event);
-        setState(() {
-          if (line.total > 0) _total = line.total;
-          if (const ['ok', 'skipped', 'failed'].contains(line.status)) {
-            _done++;
-          }
-        });
-        if (_total > 0 && _done >= _total) _finish(ok: true);
-      },
-      onError: (_) => _fail(),
-      onDone: () => _finish(ok: true),
-      cancelOnError: true,
+  Future<List<Map<String, dynamic>>> _tracksForMix(
+    Map<String, dynamic> mix,
+  ) async {
+    var tracks = _maps(mix['tracks']);
+    if (tracks.isEmpty) {
+      final id = mix['id']?.toString() ?? '';
+      if (id.isEmpty) return tracks;
+      final detail = await widget.settings.api.playlist(id);
+      tracks = _maps(detail['tracks']);
+    }
+    final playlistTitle = homeTitle(mix, fallback: 'Mix');
+    return tracks
+        .map(
+          (track) => <String, dynamic>{
+            ...track,
+            if (homeArtist(track).isEmpty) 'playlist_title': playlistTitle,
+          },
+        )
+        .toList();
+  }
+
+  Future<List<Map<String, dynamic>>> _searchMood(String mood) async {
+    final tracks = <Map<String, dynamic>>[];
+    Object? failure;
+    try {
+      final local = await widget.settings.api.search(mood);
+      tracks.addAll(_maps(local['tracks']));
+    } catch (error) {
+      failure = error;
+    }
+    if (tracks.length < 8) {
+      try {
+        final online = await widget.settings.api.onlineSearch('$mood music');
+        tracks.addAll(_maps(online['results']));
+      } catch (error) {
+        failure = error;
+      }
+    }
+    if (tracks.isEmpty && failure != null) {
+      throw StateError('No search results');
+    }
+    return _uniqueTracks(tracks).take(16).toList();
+  }
+
+  Future<void> _openMood(_Mood mood) async {
+    setState(() => _activeMood = mood.label);
+    await _showTrackSheet(
+      title: mood.label,
+      tracksFuture: _searchMood(mood.label),
     );
   }
 
-  void _finish({required bool ok}) {
-    if (_eventsSub == null) return;
-    _eventsSub!.cancel();
-    _eventsSub = null;
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _showProgress = false;
-    });
-    if (ok) _message('Importación completada');
+  Future<void> _openMix(Map<String, dynamic> mix) async {
+    await _showTrackSheet(
+      title: homeTitle(mix, fallback: 'Mix'),
+      tracksFuture: _tracksForMix(mix),
+    );
   }
 
-  void _fail() {
-    _eventsSub?.cancel();
-    _eventsSub = null;
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _showProgress = false;
-      _error = _importError;
-    });
+  Future<void> _showTrackSheet({
+    required String title,
+    required Future<List<Map<String, dynamic>>> tracksFuture,
+  }) async {
+    final scheme = Theme.of(context).colorScheme;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: scheme.surface,
+      builder: (sheetContext) {
+        final height = MediaQuery.sizeOf(sheetContext).height;
+        return SafeArea(
+          child: SizedBox(
+            height: height * 0.74,
+            child: Column(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 8, 12),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(sheetContext)
+                                .textTheme
+                                .headlineSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Cerrar',
+                        onPressed: () => Navigator.of(sheetContext).pop(),
+                        icon: const Icon(Icons.close_rounded),
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size.square(48),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: FutureBuilder<List<Map<String, dynamic>>>(
+                    future: tracksFuture,
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState != ConnectionState.done) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      if (snapshot.hasError) {
+                        return const _SheetMessage(
+                          icon: Icons.cloud_off_rounded,
+                          text:
+                              'No pudimos completar la búsqueda. '
+                              'Inténtalo de nuevo.',
+                        );
+                      }
+                      final tracks =
+                          snapshot.data ?? const <Map<String, dynamic>>[];
+                      if (tracks.isEmpty) {
+                        return const _SheetMessage(
+                          icon: Icons.music_off_rounded,
+                          text: 'No encontramos canciones para esta selección.',
+                        );
+                      }
+                      return ListView.separated(
+                        padding: const EdgeInsets.only(bottom: 20),
+                        itemCount: tracks.length,
+                        separatorBuilder: (_, _) =>
+                            const Divider(height: 1, indent: 88, endIndent: 20),
+                        itemBuilder: (context, index) {
+                          final track = tracks[index];
+                          final trackTitle = homeTitle(track);
+                          final artist = homeArtist(
+                            track,
+                            fallback: 'Artista desconocido',
+                          );
+                          final views = homeViewsLabel(track);
+                          return ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 7,
+                            ),
+                            leading: JuicyArtwork(
+                              url: homeArtworkUrl(track),
+                              size: 56,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            title: Text(
+                              trackTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              <String>[artist, ?views].join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: const ExcludeSemantics(
+                              child: Icon(Icons.play_circle_outline_rounded),
+                            ),
+                            onTap: () {
+                              Navigator.of(sheetContext).pop();
+                              _playTrack(track);
+                            },
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
-  /// Cancelar oculta el banner de progreso y detiene la importación.
-  void _cancel() {
-    _eventsSub?.cancel();
-    _eventsSub = null;
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _showProgress = false;
-      _done = 0;
-      _total = 0;
-    });
-    _message('Importación cancelada');
+  Future<void> _playFirstMix() async {
+    if (_playAllBusy || _mixes.isEmpty) return;
+    setState(() => _playAllBusy = true);
+    try {
+      final tracks = await _tracksForMix(_mixes.first);
+      if (!mounted) return;
+      if (tracks.isEmpty) {
+        _message('El primer mix todavía no tiene canciones.');
+        return;
+      }
+      _playTrack(tracks.first);
+    } catch (_) {
+      if (mounted) _message('No pudimos abrir el primer mix.');
+    } finally {
+      if (mounted) setState(() => _playAllBusy = false);
+    }
+  }
+
+  void _playTrack(Map<String, dynamic> track) {
+    final prepared = Map<String, dynamic>.from(track);
+    final id = prepared['id']?.toString().trim() ?? '';
+    final url = prepared['url']?.toString().trim() ?? '';
+    if (id.isEmpty && url.isNotEmpty) prepared['id'] = url;
+    if ((prepared['id']?.toString() ?? '').isEmpty) {
+      _message('No pudimos reproducir esta canción.');
+      return;
+    }
+
+    final currentId = selectedTrack.value?['id']?.toString() ?? '';
+    final alreadyPlaying =
+        currentId == prepared['id']?.toString() && miniPlayerPlaying.value;
+    selectTrack(prepared);
+    widget.onOpenNowPlaying?.call();
+    if (!alreadyPlaying) miniPlayerToggle.value?.call();
   }
 
   void _message(String text) {
@@ -230,260 +369,311 @@ class _HomeScreenState extends State<HomeScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  ThemeData _musicTheme(BuildContext context) {
+    final base = Theme.of(context);
+    final scheme = ColorScheme.fromSeed(
+      seedColor: const Color(0xFF8B5CF6),
+      brightness: Brightness.dark,
+    );
+    return base.copyWith(
+      colorScheme: scheme,
+      scaffoldBackgroundColor: const Color(0xFF0B0910),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final m = context.metrics;
-    return Scaffold(
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(m.margin, m.xl, m.margin, m.xl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildHeader(),
-              SizedBox(height: m.xl),
-              _buildLinkCard(),
-              SizedBox(height: m.md),
-              _buildQualityCard(),
-              SizedBox(height: m.lg),
-              _buildImportButton(),
-              if (_error != null) ...[
-                SizedBox(height: m.md),
-                _buildNotice(Icons.info_outline, _error!, isError: true),
-              ],
-              if (_summary != null && _error == null) ...[
-                SizedBox(height: m.md),
-                _buildNotice(Icons.check_circle_outline, _summary!),
-              ],
-              if (_showProgress) ...[
-                SizedBox(height: m.md),
-                _buildProgressBanner(),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHeader() {
-    final m = context.metrics;
-    final colors = context.colors;
-    return Row(
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(m.cardRadius),
-          child: Image.asset(
-            'assets/images/logo.png',
-            width: m.touchTarget + m.lg,
-            height: m.touchTarget + m.lg,
-            fit: BoxFit.cover,
-          ),
-        ),
-        SizedBox(width: m.sm),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Importa tu música',
-                style: context.type.headlineSmall
-                    ?.copyWith(fontWeight: FontWeight.bold),
-              ),
-              SizedBox(height: m.xxs),
-              Text(
-                'Pega un enlace y nosotros hacemos el resto.',
-                style: context.type.bodyMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildLinkCard() {
-    final m = context.metrics;
-    final colors = context.colors;
-    return Card(
-      child: Padding(
-        padding: EdgeInsets.all(m.sm),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.link, color: colors.primary),
-                SizedBox(width: m.xs),
-                Text('Tu enlace', style: context.type.titleMedium),
-              ],
-            ),
-            SizedBox(height: m.sm),
-            TextField(
-              controller: _urlController,
-              maxLines: 4,
-              minLines: 3,
-              textInputAction: TextInputAction.done,
-              decoration: InputDecoration(
-                hintText: 'Pega aquí un video o una playlist de YouTube '
-                    'o YouTube Music',
-                suffixIcon: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: 'Pegar',
-                      onPressed: _paste,
-                      icon: const Icon(Icons.content_paste_go),
+    return Theme(
+      data: _musicTheme(context),
+      child: Builder(
+        builder: (context) {
+          final scheme = Theme.of(context).colorScheme;
+          return Scaffold(
+            backgroundColor: const Color(0xFF0B0910),
+            body: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final cardWidth = (constraints.maxWidth * 0.58)
+                      .clamp(176.0, 228.0)
+                      .toDouble();
+                  return RefreshIndicator(
+                    onRefresh: _loadHome,
+                    color: scheme.primary,
+                    backgroundColor: scheme.surfaceContainerHigh,
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: constraints.maxHeight,
+                        ),
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 760),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                _header(context),
+                                const SizedBox(height: 18),
+                                _moodScroller(context),
+                                const SizedBox(height: 30),
+                                if (_loading && !_hasContent)
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 72),
+                                    child: Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  )
+                                else if (_error != null && !_hasContent)
+                                  _errorState(context)
+                                else ...<Widget>[
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 20,
+                                    ),
+                                    child: HomeSectionHeader(
+                                      title: 'Song mixes',
+                                      action: FilledButton.icon(
+                                        onPressed:
+                                            _playAllBusy || _mixes.isEmpty
+                                            ? null
+                                            : _playFirstMix,
+                                        icon: _playAllBusy
+                                            ? const SizedBox.square(
+                                                dimension: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                              )
+                                            : const Icon(
+                                                Icons.play_arrow_rounded,
+                                              ),
+                                        label: const Text('Play all'),
+                                        style: FilledButton.styleFrom(
+                                          minimumSize: const Size(48, 48),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  if (_mixes.isEmpty)
+                                    const _InlineEmpty(
+                                      text: 'Tus mixes aparecerán aquí.',
+                                    )
+                                  else
+                                    HomeMixCarousel(
+                                      mixes: _mixes,
+                                      cardWidth: cardWidth,
+                                      onTap: _openMix,
+                                    ),
+                                  const SizedBox(height: 32),
+                                  const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 20,
+                                    ),
+                                    child: HomeSectionHeader(
+                                      title: 'Speed dial',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      20,
+                                      0,
+                                      20,
+                                      32,
+                                    ),
+                                    child: _tracks.isEmpty
+                                        ? const _InlineEmpty(
+                                            text: 'Tus canciones aparecerán aquí.',
+                                          )
+                                        : HomeSpeedDialGrid(
+                                            items: _tracks,
+                                            onTap: _playTrack,
+                                          ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                    IconButton(
-                      tooltip: 'Limpiar',
-                      onPressed: () => setState(() => _urlController.clear()),
-                      icon: const Icon(Icons.close),
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
-            SizedBox(height: m.xs),
-            Text(
-              'Sirve para videos, playlists y música de YouTube.',
-              style: context.type.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 
-  Widget _buildQualityCard() {
-    final m = context.metrics;
-    final colors = context.colors;
-    return Card(
-      child: Padding(
-        padding: EdgeInsets.all(m.sm),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.high_quality, color: colors.primary),
-                SizedBox(width: m.xs),
-                Text('¿Cómo quieres la música?',
-                    style: context.type.titleMedium),
-              ],
-            ),
-            SizedBox(height: m.sm),
-            SegmentedButton<QualityChoice>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: QualityChoice.maximum, label: Text('Máxima')),
-                ButtonSegment(value: QualityChoice.optimized, label: Text('Ligera')),
-                ButtonSegment(value: QualityChoice.both, label: Text('Ambas')),
-              ],
-              selected: {_quality},
-              onSelectionChanged: (values) =>
-                  setState(() => _quality = values.first),
-            ),
-            SizedBox(height: m.sm),
-            Text(
-              _quality.description,
-              style: context.type.bodyMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildImportButton() {
-    final m = context.metrics;
-    return FilledButton.icon(
-      onPressed: _busy ? null : _import,
-      icon: const Icon(Icons.download_rounded),
-      label: Text(_busy ? 'Importando…' : 'Importar'),
-      style: FilledButton.styleFrom(
-        minimumSize: Size.fromHeight(m.touchTarget + m.sm),
-      ),
-    );
-  }
-
-  Widget _buildNotice(IconData icon, String text, {bool isError = false}) {
-    final m = context.metrics;
-    final colors = context.colors;
-    final background = isError
-        ? colors.errorContainer
-        : colors.primaryContainer;
-    final foreground = isError
-        ? colors.onErrorContainer
-        : colors.onPrimaryContainer;
-    return Container(
-      padding: EdgeInsets.all(m.sm),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(m.cardRadius),
-      ),
+  Widget _header(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 8, 0),
       child: Row(
-        children: [
-          Icon(icon, color: foreground),
-          SizedBox(width: m.xs),
-          Expanded(child: Text(text, style: TextStyle(color: foreground))),
+        children: <Widget>[
+          ExcludeSemantics(
+            child: Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.play_arrow_rounded,
+                color: scheme.onPrimary,
+                size: 32,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Music',
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  color: scheme.onSurface,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.6,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Actualizar música',
+            onPressed: _loadHome,
+            icon: const Icon(Icons.refresh_rounded),
+            color: scheme.onSurfaceVariant,
+            style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildProgressBanner() {
-    final m = context.metrics;
-    final colors = context.colors;
-    final foreground = colors.onSecondaryContainer;
-    final progress =
-        _total > 0 ? (_done / _total).clamp(0.0, 1.0).toDouble() : 0.0;
-    return Container(
-      padding: EdgeInsets.all(m.sm),
-      decoration: BoxDecoration(
-        color: colors.secondaryContainer,
-        borderRadius: BorderRadius.circular(m.cardRadius),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              if (_busy)
-                SizedBox(
-                  width: m.lg,
-                  height: m.lg,
-                  child: const CircularProgressIndicator(strokeWidth: 2),
-                )
-              else
-                Icon(Icons.check_circle, color: foreground),
-              SizedBox(width: m.xs),
-              Expanded(
-                child: Text(
-                  _total > 0 ? '$_done de $_total' : 'Preparando…',
-                  style: context.type.titleMedium?.copyWith(color: foreground),
+  Widget _moodScroller(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
+        children: <Widget>[
+          for (final mood in _moods)
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: SizedBox(
+                height: 48,
+                child: ChoiceChip(
+                  avatar: Icon(
+                    mood.icon,
+                    size: 19,
+                    color: _activeMood == mood.label
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurfaceVariant,
+                  ),
+                  label: Text(mood.label),
+                  selected: _activeMood == mood.label,
+                  showCheckmark: false,
+                  onSelected: (_) => _openMood(mood),
+                  selectedColor: scheme.primaryContainer,
+                  backgroundColor: scheme.surfaceContainerHigh,
+                  side: BorderSide(color: scheme.outlineVariant),
+                  labelStyle: TextStyle(
+                    color: _activeMood == mood.label
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
                 ),
               ),
-              TextButton(onPressed: _cancel, child: const Text('Cancelar')),
-            ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _errorState(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(32, 64, 32, 32),
+      child: Column(
+        children: <Widget>[
+          Icon(
+            Icons.cloud_off_rounded,
+            size: 52,
+            color: scheme.onSurfaceVariant,
           ),
-          SizedBox(height: m.sm),
-          LinearProgressIndicator(
-            value: _total > 0 ? progress : null,
-            minHeight: m.xxs * 2,
-          ),
-          SizedBox(height: m.xs),
+          const SizedBox(height: 16),
           Text(
-            'Importando canciones…',
-            style: context.type.bodySmall?.copyWith(color: foreground),
+            _error!,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            onPressed: _loadHome,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Reintentar'),
+            style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SheetMessage extends StatelessWidget {
+  const _SheetMessage({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(icon, size: 48, color: scheme.onSurfaceVariant),
+            const SizedBox(height: 16),
+            Text(text, textAlign: TextAlign.center),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineEmpty extends StatelessWidget {
+  const _InlineEmpty({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(color: scheme.onSurfaceVariant),
       ),
     );
   }

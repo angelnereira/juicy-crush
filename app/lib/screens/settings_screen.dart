@@ -36,6 +36,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'max' => 'El mejor sonido disponible.',
         'optimized' => 'Ocupa menos espacio en tu dispositivo.',
         'both' => 'Guarda las dos versiones: mejor sonido y menos espacio.',
+        'wav' => 'Sin pérdida, PCM sin comprimir para edición DJ.',
         _ => '',
       };
 
@@ -384,6 +385,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ButtonSegment(value: 'max', label: Text(s.maxQuality)),
               ButtonSegment(value: 'optimized', label: Text(s.optimizedQuality)),
               ButtonSegment(value: 'both', label: Text(s.bothQuality)),
+              const ButtonSegment(value: 'wav', label: Text('WAV')),
             ],
             selected: {_quality},
             onSelectionChanged: (values) async {

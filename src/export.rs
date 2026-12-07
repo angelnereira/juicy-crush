@@ -93,7 +93,8 @@ pub fn write_link_index(out_dir: &Path, index: &LinkIndex) -> Result<()> {
         fs::create_dir_all(parent).context("No se pudo crear el índice de vínculos")?;
     }
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(index)?).context("No se pudo guardar el índice")?;
+    fs::write(&tmp, serde_json::to_string_pretty(index)?)
+        .context("No se pudo guardar el índice")?;
     fs::rename(&tmp, &path).context("No se pudo finalizar el índice de vínculos")?;
     Ok(())
 }
@@ -104,7 +105,9 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
-        let read = file.read(&mut buffer).context("No se pudo leer el archivo")?;
+        let read = file
+            .read(&mut buffer)
+            .context("No se pudo leer el archivo")?;
         if read == 0 {
             break;
         }
@@ -193,7 +196,8 @@ pub fn read_id3(
         .arg(audio)
         .output()
         .context("No se pudo leer el archivo de audio")?;
-    let probe: Value = serde_json::from_slice(&output.stdout).context("Respuesta de audio inesperada")?;
+    let probe: Value =
+        serde_json::from_slice(&output.stdout).context("Respuesta de audio inesperada")?;
     let tags = probe.get("format").and_then(|f| f.get("tags"));
 
     let mut assertions = Vec::new();
@@ -216,7 +220,11 @@ pub fn read_id3(
         }
     }
     if let Some(key) = tag_value(tags, &["key", "TKEY", "initialkey"]) {
-        assertions.push(assertion("musical_key", Value::String(key.to_uppercase()), 0.6));
+        assertions.push(assertion(
+            "musical_key",
+            Value::String(key.to_uppercase()),
+            0.6,
+        ));
     }
 
     fs::create_dir_all(cover_dir).context("No se pudo crear la carpeta de portadas")?;
@@ -224,7 +232,16 @@ pub fn read_id3(
     let extracted = Command::new(ffmpeg)
         .args(["-y", "-v", "error", "-nostdin", "-i"])
         .arg(audio)
-        .args(["-map", "0:v:0", "-frames:v", "1", "-c:v", "copy", "-f", "image2"])
+        .args([
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "copy",
+            "-f",
+            "image2",
+        ])
         .arg(&cover)
         .output()
         .map(|o| o.status.success() && cover.is_file())
@@ -234,8 +251,18 @@ pub fn read_id3(
         // Placeholder generado localmente; no inventamos una carátula remota.
         let made = Command::new(ffmpeg)
             .args([
-                "-y", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
-                "color=c=0x303030:s=300x300", "-frames:v", "1", "-q:v", "5",
+                "-y",
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=0x303030:s=300x300",
+                "-frames:v",
+                "1",
+                "-q:v",
+                "5",
             ])
             .arg(&cover)
             .output()
@@ -287,8 +314,12 @@ pub fn write_id3(
     destination: &Path,
 ) -> Result<()> {
     let mut args: Vec<String> = vec![
-        "-y".into(), "-v".into(), "error".into(), "-nostdin".into(),
-        "-i".into(), source.to_string_lossy().into_owned(),
+        "-y".into(),
+        "-v".into(),
+        "error".into(),
+        "-nostdin".into(),
+        "-i".into(),
+        source.to_string_lossy().into_owned(),
     ];
     if let Some(cover) = cover.filter(|p| p.is_file()) {
         args.push("-i".into());
@@ -324,13 +355,19 @@ pub fn write_id3(
     ] {
         if let Some(value) = value.as_ref().filter(|v| !v.trim().is_empty()) {
             args.push("-metadata".into());
-            args.push(format!("{key}={}", value.trim().chars().take(512).collect::<String>()));
+            args.push(format!(
+                "{key}={}",
+                value.trim().chars().take(512).collect::<String>()
+            ));
         }
     }
     let parent = destination.parent().unwrap_or_else(|| Path::new("."));
     let tmp = parent.join(format!(
         ".{}.juicy-write.mp3",
-        destination.file_name().unwrap_or_default().to_string_lossy()
+        destination
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
     ));
     args.push("-f".into());
     args.push("mp3".into());
@@ -367,7 +404,8 @@ pub async fn write_playlist_files(
     let data = store.snapshot().await;
     let links = read_link_index(out_dir);
     let analyses = crate::http::analysis::read_sidecars(out_dir);
-    let mut analysis_by_id: HashMap<String, &crate::http::analysis::AnalysisResult> = HashMap::new();
+    let mut analysis_by_id: HashMap<String, &crate::http::analysis::AnalysisResult> =
+        HashMap::new();
     for analysis in &analyses {
         analysis_by_id.insert(analysis.track_id.clone(), analysis);
     }
@@ -510,14 +548,27 @@ mod tests {
         fs::create_dir_all(&dir).ok()?;
         let ok = Command::new(&ffmpeg)
             .args([
-                "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-                "-c:a", "libmp3lame", "-q:a", "9",
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "libmp3lame",
+                "-q:a",
+                "9",
             ])
             .arg(&file)
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);
-        if ok { Some(file) } else { None }
+        if ok {
+            Some(file)
+        } else {
+            None
+        }
     }
 
     #[test]
@@ -580,7 +631,10 @@ mod tests {
                 && a.value.as_str() == Some("Título de prueba")
                 && a.origin == ID3_ORIGIN
         }));
-        assert!(imported.assertions.iter().any(|a| a.field == "bpm" && a.value.as_f64() == Some(126.0)));
+        assert!(imported
+            .assertions
+            .iter()
+            .any(|a| a.field == "bpm" && a.value.as_f64() == Some(126.0)));
         assert!(imported.assertions.iter().any(|a| a.field == "musical_key"));
         fs::remove_dir_all(dir).ok();
     }
@@ -609,12 +663,16 @@ mod tests {
                 published_at: None,
             }],
         };
-        let files = write_playlist_files(&store, &playlist, &dir, false).await.unwrap();
+        let files = write_playlist_files(&store, &playlist, &dir, false)
+            .await
+            .unwrap();
         assert_eq!(files.len(), 3);
         let m3u = fs::read_to_string(dir.join("playlist.m3u8")).unwrap();
         assert!(m3u.contains("max/01 - Canción.mp3"));
         assert!(!m3u.contains(dir.to_string_lossy().as_ref()));
-        let info: Value = serde_json::from_str(&fs::read_to_string(dir.join("01 - Canción.info.json")).unwrap()).unwrap();
+        let info: Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("01 - Canción.info.json")).unwrap())
+                .unwrap();
         assert_eq!(info["file"], "max/01 - Canción.mp3");
         assert!(info.get("analysis_version").is_some());
         assert!(info.get("cue_points").is_some());

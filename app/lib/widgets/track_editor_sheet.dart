@@ -45,11 +45,8 @@ class TrackEditorSheet extends StatefulWidget {
 }
 
 class _CueSlot {
-  _CueSlot(
-    this.slot, {
-    required String position,
-    required this.label,
-  }) : position = TextEditingController(text: position);
+  _CueSlot(this.slot, {required String position, required this.label})
+    : position = TextEditingController(text: position);
 
   final int slot;
   final TextEditingController position;
@@ -87,9 +84,7 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
     super.initState();
     final track = widget.track;
     _bpm = (track['bpm'] is num ? (track['bpm'] as num).round() : null) ?? 120;
-    _key = TextEditingController(
-      text: track['musical_key']?.toString() ?? '',
-    );
+    _key = TextEditingController(text: track['musical_key']?.toString() ?? '');
     _title = TextEditingController(text: track['title']?.toString() ?? '');
     _genre = TextEditingController(text: track['genre']?.toString() ?? '');
     _notes = TextEditingController(text: track['notes']?.toString() ?? '');
@@ -127,7 +122,9 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
     if (text.isEmpty) return null;
     final parts = text.split(':');
     if (parts.length == 2 || parts.length == 3) {
-      final numbers = parts.map((part) => double.tryParse(part.trim())).toList();
+      final numbers = parts
+          .map((part) => double.tryParse(part.trim()))
+          .toList();
       if (numbers.every((number) => number != null)) {
         var result = 0.0;
         for (final number in numbers) {
@@ -185,11 +182,7 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
     try {
       final response = await widget.api.updateTrack(id, patch);
       if (!mounted) return;
-      final saved = <String, dynamic>{
-        ...widget.track,
-        ...patch,
-        ...response,
-      };
+      final saved = <String, dynamic>{...widget.track, ...patch, ...response};
       widget.onSaved?.call(saved);
       Navigator.of(context).pop(saved);
     } catch (_) {
@@ -232,7 +225,8 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
       if (_linkCancelled || !mounted) return;
       setState(() {
         _linkProgress = 1;
-        _linkNotice = 'El archivo quedó vinculado a esta canción. '
+        _linkNotice =
+            'El archivo quedó vinculado a esta canción. '
             'Tus BPM, key y cues se han conservado.';
       });
     } catch (_) {
@@ -279,50 +273,63 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
                     onPressed: cue.positionSecs <= 0 && cue.label.text.isEmpty
                         ? null
                         : () => setState(() {
-                              cue.positionSecs = 0;
-                              cue.position.clear();
-                              cue.label.clear();
-                            }),
+                            cue.positionSecs = 0;
+                            cue.position.clear();
+                            cue.label.clear();
+                          }),
                     child: const Text('Quitar'),
                   ),
                 ],
               ),
               SizedBox(height: m.xs),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      controller: cue.position,
-                      onChanged: (value) => setState(() {
-                        cue.positionSecs = _parsePosition(value) ?? 0;
-                      }),
-                      decoration: InputDecoration(
-                        labelText: 'Posición (mm:ss)',
-                        border: OutlineInputBorder(
-                          borderRadius:
-                              BorderRadius.circular(m.cardRadius),
-                        ),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final positionField = TextField(
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    controller: cue.position,
+                    onChanged: (value) => setState(() {
+                      cue.positionSecs = _parsePosition(value) ?? 0;
+                    }),
+                    decoration: InputDecoration(
+                      labelText: 'Posición (mm:ss)',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(m.cardRadius),
                       ),
                     ),
-                  ),
-                  SizedBox(width: m.xs),
-                  Expanded(
-                    flex: 2,
-                    child: TextField(
-                      controller: cue.label,
-                      decoration: InputDecoration(
-                        labelText: 'Etiqueta',
-                        border: OutlineInputBorder(
-                          borderRadius:
-                              BorderRadius.circular(m.cardRadius),
-                        ),
+                  );
+                  final labelField = TextField(
+                    controller: cue.label,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Etiqueta',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(m.cardRadius),
                       ),
                     ),
-                  ),
-                ],
+                  );
+                  final stacked =
+                      constraints.maxWidth < 360 ||
+                      MediaQuery.textScalerOf(context).scale(1) > 1.3;
+                  if (stacked) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        positionField,
+                        SizedBox(height: m.xs),
+                        labelField,
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: positionField),
+                      SizedBox(width: m.xs),
+                      Expanded(flex: 2, child: labelField),
+                    ],
+                  );
+                },
               ),
             ],
           ),
@@ -344,20 +351,26 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
           m.md + MediaQuery.viewInsetsOf(context).bottom,
         ),
         child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Editar pista', style: context.type.titleLarge),
-              if (_title.text.isNotEmpty) ...[
-                SizedBox(height: m.xxs),
-                Text(
-                  _title.text,
-                  style: context.type.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
+              Semantics(
+                header: true,
+                child: Text('Editar pista', style: context.type.titleLarge),
+              ),
+              SizedBox(height: m.sm),
+              TextField(
+                controller: _title,
+                textCapitalization: TextCapitalization.words,
+                decoration: InputDecoration(
+                  labelText: 'Título',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(m.cardRadius),
                   ),
                 ),
-              ],
+              ),
               SizedBox(height: m.sm),
               BpmDial(
                 value: _bpm,
@@ -420,8 +433,7 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: () =>
-                          setState(() => _linkCancelled = true),
+                      onPressed: () => setState(() => _linkCancelled = true),
                       child: const Text('Cancelar'),
                     ),
                   ),
@@ -432,8 +444,9 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
                   liveRegion: true,
                   child: Text(
                     _linkError!,
-                    style:
-                        context.type.bodySmall?.copyWith(color: colors.error),
+                    style: context.type.bodySmall?.copyWith(
+                      color: colors.error,
+                    ),
                   ),
                 ),
               ],
@@ -455,8 +468,9 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
                   liveRegion: true,
                   child: Text(
                     _error!,
-                    style: context.type.bodySmall
-                        ?.copyWith(color: colors.error),
+                    style: context.type.bodySmall?.copyWith(
+                      color: colors.error,
+                    ),
                   ),
                 ),
               ],
@@ -469,8 +483,9 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed:
-                          _saving ? null : () => Navigator.of(context).pop(),
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.of(context).pop(),
                       child: const Text('Cancelar'),
                     ),
                   ),

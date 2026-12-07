@@ -14,12 +14,13 @@ void main() {
         track: sampleTrack(),
         playing: false,
         progress: 0.25,
+        onNext: () {},
       ),
     ));
     final size = tester.getSize(find.byType(JuicyMiniPlayer));
     expect(size.height, lessThanOrEqualTo(72));
     expect(find.byType(IconButton), findsNWidgets(2));
-    expect(find.text('0:50 / 3:20'), findsOneWidget);
+    expect(find.text('Pista de prueba'), findsOneWidget);
   });
 
   testWidgets('mini-player oculto sin pista; toggle y expandir responden', (tester) async {
@@ -32,10 +33,12 @@ void main() {
         progress: 0,
         onToggle: () => toggles++,
         onExpand: () => expands++,
+        onNext: () {},
       ),
     ));
-    await tester.tap(find.byTooltip('Pausar Pista de prueba'));
-    await tester.tap(find.byTooltip('Expandir reproductor'));
+    await tester.tap(find.byKey(const ValueKey('miniplayer-toggle')));
+    await tester.tap(find.byKey(const ValueKey('miniplayer-next')));
+    await tester.tap(find.text('Pista de prueba'));
     expect(toggles, 1);
     expect(expands, 1);
 
@@ -54,9 +57,9 @@ void main() {
     for (final label in JuicyNav.labels) {
       expect(find.text(label), findsOneWidget);
     }
-    expect(JuicyNav.labels, <String>['Biblioteca', 'Sets', 'Añadir', 'Ajustes']);
+    expect(JuicyNav.labels, <String>['Home', 'Search', 'Library', 'Ajustes']);
     expect(find.text('Ahora suena'), findsNothing);
-    await tester.tap(find.text('Añadir'));
+    await tester.tap(find.text('Library'));
     expect(selected, 2);
   });
 

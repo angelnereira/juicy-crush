@@ -3,16 +3,20 @@ import 'package:flutter/material.dart';
 
 import 'app_state.dart';
 import 'audio_handler.dart';
+import 'design/design.dart';
 import 'local_engine.dart';
+import 'screens/home_screen.dart';
 import 'screens/library_screen.dart';
+import 'screens/now_playing_screen.dart';
 import 'screens/onboarding.dart';
 import 'screens/search_screen.dart';
-import 'screens/now_playing_screen.dart';
 import 'screens/settings_screen.dart';
 import 'widgets/ambient_background.dart';
 import 'widgets/appearance.dart';
+import 'widgets/dj_mini_player.dart';
+import 'widgets/dj_nav.dart';
+import 'widgets/home_cards.dart';
 import 'widgets/mini_player.dart';
-import 'widgets/now_playing_overlay.dart';
 import 'widgets/selected_track.dart';
 
 Future<void> main() async {
@@ -30,8 +34,7 @@ Future<void> main() async {
     await AudioService.init(
       builder: () => juicyAudioHandler,
       config: AudioServiceConfig(
-        androidNotificationChannelId:
-            'com.juicycrush.juicy_crush_app.audio',
+        androidNotificationChannelId: 'com.juicycrush.juicy_crush_app.audio',
         androidNotificationChannelName: 'Reproducción',
         androidNotificationChannelDescription:
             'Controles de la pista que está sonando',
@@ -92,9 +95,7 @@ class _JuicyAppState extends State<JuicyApp> {
   Widget build(BuildContext context) {
     final done = _onboardingDone;
     final Widget home = switch (done) {
-      null => const Scaffold(
-          body: Center(child: CircularProgressIndicator()),
-        ),
+      null => const Scaffold(body: Center(child: CircularProgressIndicator())),
       true => HomePage(settings: _settings),
       false => OnboardingScreen(onFinished: _finishOnboarding),
     };
@@ -118,7 +119,7 @@ class _JuicyAppState extends State<JuicyApp> {
   }
 }
 
-/// Navegación principal con cuatro pestañas.
+/// Navegación principal con cuatro pestañas y un reproductor persistente.
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.settings});
 
@@ -130,10 +131,17 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   int _index = 0;
+  bool _showNowPlaying = false;
 
-  /// Pista que el DJ cerró explícitamente: vuelve a aparecer al seleccionar
-  /// otra canción (se compara por id).
-  String? _hiddenTrackId;
+  void _openNowPlaying() {
+    if (!mounted || _showNowPlaying) return;
+    setState(() => _showNowPlaying = true);
+  }
+
+  void _closeNowPlaying() {
+    if (!mounted || !_showNowPlaying) return;
+    setState(() => _showNowPlaying = false);
+  }
 
   Duration _durationOf(Map<String, dynamic>? track) {
     final raw = track?['duration_secs'] ?? track?['duration'];
@@ -143,41 +151,37 @@ class _HomePageState extends State<HomePage> {
     return Duration(seconds: seconds < 0 ? 0 : seconds);
   }
 
-  /// Superficie de reproducción global.
-  ///
-  /// Decisión de integración: sustituye al `MiniPlayer` anterior para no tener
-  /// «un reproductor dentro del reproductor» (hallazgo 6 del rediseño). Los
-  /// notificadores compartidos (`miniPlayerPlaying`, `miniPlayerToggle`,
-  /// `miniPlayerNext`, `miniPlayerProgress`) se conservan intactos: el overlay
-  /// los lee y «Ahora suena» sigue siendo el único dueño del audio.
-  Widget _globalOverlay() {
+  String _artistOf(Map<String, dynamic> track) {
+    for (final key in <String>[
+      'artist',
+      'channel',
+      'channel_title',
+      'playlist_title',
+      'author',
+      'uploader',
+    ]) {
+      final value = track[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
+    }
+    return 'Artista desconocido';
+  }
+
+  /// El estado real lo publica «Ahora suena» mediante los notificadores
+  /// compartidos; esta superficie sólo los presenta y emite acciones.
+  Widget _globalMiniPlayer() {
     return ValueListenableBuilder<Map<String, dynamic>?>(
       valueListenable: selectedTrack,
       builder: (context, track, _) {
         final id = track?['id']?.toString() ?? '';
-        if (id.isEmpty || id == _hiddenTrackId) {
-          return const SizedBox.shrink();
-        }
-        final rawTitle = track?['title']?.toString().trim() ?? '';
-        String artist = 'Elige una canción en Buscar o Biblioteca';
-        for (final key in [
-          'artist',
-          'channel',
-          'channel_title',
-          'playlist_title',
-          'author',
-        ]) {
-          final value = track?[key]?.toString().trim() ?? '';
-          if (value.isNotEmpty) {
-            artist = value;
-            break;
-          }
-        }
-        final duration = _durationOf(track);
-        final rawCues = track?['cue_points'];
-        final cues = rawCues is List
-            ? rawCues.whereType<Map<String, dynamic>>().toList()
-            : <Map<String, dynamic>>[];
+        if (track == null || id.isEmpty) return const SizedBox.shrink();
+        final title = homeTitle(track, fallback: 'Nada sonando ahora');
+        final view = TrackView(
+          id: id,
+          title: title,
+          artist: _artistOf(track),
+          duration: _durationOf(track),
+          artworkPath: homeArtworkUrl(track),
+        );
 
         return ValueListenableBuilder<bool>(
           valueListenable: miniPlayerPlaying,
@@ -185,29 +189,18 @@ class _HomePageState extends State<HomePage> {
             return ValueListenableBuilder<double>(
               valueListenable: miniPlayerProgress,
               builder: (context, progress, _) {
-                return JuicyNowPlayingOverlay(
-                  title:
-                      rawTitle.isEmpty ? 'Nada sonando ahora' : rawTitle,
-                  artist: artist,
+                return JuicyMiniPlayer(
+                  track: view,
                   playing: playing,
                   progress: progress,
-                  position: Duration(
-                    milliseconds:
-                        (progress.clamp(0.0, 1.0) * duration.inMilliseconds)
-                            .round(),
-                  ),
-                  duration: duration,
-                  seed: id,
-                  cues: cues,
-                  onTogglePlay: () {
+                  onToggle: () {
                     final toggle = miniPlayerToggle.value;
                     if (toggle != null) {
                       toggle();
                     } else {
-                      setState(() => _index = 2);
+                      _openNowPlaying();
                     }
                   },
-                  onPrevious: () => juicyAudioHandler.skipToPrevious(),
                   onNext: () {
                     final next = miniPlayerNext.value;
                     if (next != null) {
@@ -216,9 +209,7 @@ class _HomePageState extends State<HomePage> {
                       juicyAudioHandler.skipToNext();
                     }
                   },
-                  onSeek: (value) => juicyAudioHandler.seek(value),
-                  onOpen: () => setState(() => _index = 2),
-                  onClose: () => setState(() => _hiddenTrackId = id),
+                  onExpand: _openNowPlaying,
                 );
               },
             );
@@ -230,47 +221,66 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: IndexedStack(
-        index: _index,
-        children: [
-          LibraryScreen(settings: widget.settings),
-          SearchScreen(settings: widget.settings),
-          NowPlayingScreen(settings: widget.settings),
-          SettingsScreen(settings: widget.settings),
-        ],
-      ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (_index != 2) _globalOverlay(),
-          NavigationBar(
-            selectedIndex: _index,
-            onDestinationSelected: (index) => setState(() => _index = index),
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.library_music_outlined),
-                selectedIcon: Icon(Icons.library_music),
-                label: 'Biblioteca',
+    return PopScope(
+      canPop: !_showNowPlaying,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _showNowPlaying) _closeNowPlaying();
+      },
+      child: Scaffold(
+        body: Stack(
+          children: <Widget>[
+            IndexedStack(
+              index: _showNowPlaying ? 4 : _index,
+              children: <Widget>[
+                HomeScreen(
+                  settings: widget.settings,
+                  onOpenNowPlaying: _openNowPlaying,
+                ),
+                SearchScreen(settings: widget.settings),
+                LibraryScreen(settings: widget.settings),
+                SettingsScreen(settings: widget.settings),
+                NowPlayingScreen(settings: widget.settings),
+              ],
+            ),
+            if (_showNowPlaying)
+              Positioned(
+                top: 0,
+                right: 4,
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Semantics(
+                      button: true,
+                      label: 'Cerrar ahora suena',
+                      child: IconButton.filledTonal(
+                        tooltip: 'Cerrar ahora suena',
+                        onPressed: _closeNowPlaying,
+                        icon: const Icon(Icons.expand_more_rounded),
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size.square(48),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
-              NavigationDestination(
-                icon: Icon(Icons.search_outlined),
-                selectedIcon: Icon(Icons.search),
-                label: 'Buscar',
+          ],
+        ),
+        bottomNavigationBar: _showNowPlaying
+            ? null
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  _globalMiniPlayer(),
+                  JuicyNav(
+                    selectedIndex: _index,
+                    onDestinationSelected: (index) {
+                      setState(() => _index = index);
+                    },
+                  ),
+                ],
               ),
-              NavigationDestination(
-                icon: Icon(Icons.play_circle_outline),
-                selectedIcon: Icon(Icons.play_circle),
-                label: 'Ahora suena',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings),
-                label: 'Ajustes',
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }

@@ -15,9 +15,8 @@ pub use db::{
     sanitize_raw_json, schema_version, sources_for_track, upsert_local_cover,
     validate_library_relative_path, verify_counts, write_mirror_state, AssertionInput,
     AssertionView, BpmCanonical, ConflictEvent, CoverSource, EffectiveValue, ExportMetadata,
-    FtsHit, Id3ImportReport, Id3Metadata, LinkResult, LocalCover, MIGRATIONS,
-    MigrationCounts, MigrationReport, MirrorState, MusicalKey, Origin, SourceLinkView,
-    CURRENT_SCHEMA_VERSION,
+    FtsHit, Id3ImportReport, Id3Metadata, LinkResult, LocalCover, MigrationCounts, MigrationReport,
+    MirrorState, MusicalKey, Origin, SourceLinkView, CURRENT_SCHEMA_VERSION, MIGRATIONS,
 };
 
 use anyhow::{Context, Result};

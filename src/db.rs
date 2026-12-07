@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-use super::{now, CuePoint, Metrics, StoredTrack, StoreData};
+use super::{now, CuePoint, Metrics, StoreData, StoredTrack};
 
 /// Umbral a partir del cual el análisis local compete en la precedencia (§3).
 pub const ANALYSIS_CONFIDENCE_THRESHOLD: f64 = 0.8;
@@ -128,17 +128,16 @@ pub async fn migrate_up(pool: &SqlitePool) -> Result<Vec<i64>> {
         if applied.contains(&m.version) {
             continue;
         }
-        raw_sql(m.up).execute(&mut *tx).await.with_context(|| {
-            format!("Fallo migration {} ({}) — up", m.version, m.name)
-        })?;
-        query(
-            "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)",
-        )
-        .bind(m.version)
-        .bind(m.name)
-        .bind(now() as i64)
-        .execute(&mut *tx)
-        .await?;
+        raw_sql(m.up)
+            .execute(&mut *tx)
+            .await
+            .with_context(|| format!("Fallo migration {} ({}) — up", m.version, m.name))?;
+        query("INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)")
+            .bind(m.version)
+            .bind(m.name)
+            .bind(now() as i64)
+            .execute(&mut *tx)
+            .await?;
         out.push(m.version);
     }
     tx.commit().await?;
@@ -163,7 +162,12 @@ pub async fn migrate_down(pool: &SqlitePool, target_version: i64) -> Result<Vec<
             .fetch_all(&mut *tx)
             .await?;
         rows.iter()
-            .map(|r| Ok((r.try_get::<i64, _>("version")?, r.try_get::<String, _>("name")?)))
+            .map(|r| {
+                Ok((
+                    r.try_get::<i64, _>("version")?,
+                    r.try_get::<String, _>("name")?,
+                ))
+            })
             .collect::<Result<Vec<_>>>()?
     };
     let mut out = Vec::new();
@@ -174,10 +178,17 @@ pub async fn migrate_down(pool: &SqlitePool, target_version: i64) -> Result<Vec<
         let m = MIGRATIONS
             .iter()
             .find(|m| m.version == version && m.name == name)
-            .ok_or_else(|| anyhow!("No existe la migración {} ({}) para revertir", version, name))?;
-        raw_sql(m.down).execute(&mut *tx).await.with_context(|| {
-            format!("Fallo migration {} ({}) — down", m.version, m.name)
-        })?;
+            .ok_or_else(|| {
+                anyhow!(
+                    "No existe la migración {} ({}) para revertir",
+                    version,
+                    name
+                )
+            })?;
+        raw_sql(m.down)
+            .execute(&mut *tx)
+            .await
+            .with_context(|| format!("Fallo migration {} ({}) — down", m.version, m.name))?;
         query("DELETE FROM schema_migrations WHERE version = ?")
             .bind(version)
             .execute(&mut *tx)
@@ -352,10 +363,21 @@ pub fn normalize_title(s: &str) -> String {
 
 fn is_secret_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
-    ["secret", "password", "token", "api_key", "apikey", "authorization",
-     "credential", "cookie", "private_key", "access_key", "bearer"]
-        .iter()
-        .any(|needle| k.contains(needle))
+    [
+        "secret",
+        "password",
+        "token",
+        "api_key",
+        "apikey",
+        "authorization",
+        "credential",
+        "cookie",
+        "private_key",
+        "access_key",
+        "bearer",
+    ]
+    .iter()
+    .any(|needle| k.contains(needle))
 }
 
 /// Sanea `raw_json` antes de persistir: nunca guarda secretos (S-1/S-2).
@@ -375,15 +397,21 @@ pub fn sanitize_raw_json(value: &Value) -> Value {
         Value::Array(items) => Value::Array(items.iter().map(sanitize_raw_json).collect()),
         Value::String(s) => {
             let lower = s.to_ascii_lowercase();
-            let redacted = ["password=", "token=", "api_key=", "authorization:", "bearer "]
-                .iter()
-                .fold(s.clone(), |acc, needle| {
-                    if lower.contains(needle) {
-                        "[REDACTED]".to_string()
-                    } else {
-                        acc
-                    }
-                });
+            let redacted = [
+                "password=",
+                "token=",
+                "api_key=",
+                "authorization:",
+                "bearer ",
+            ]
+            .iter()
+            .fold(s.clone(), |acc, needle| {
+                if lower.contains(needle) {
+                    "[REDACTED]".to_string()
+                } else {
+                    acc
+                }
+            });
             Value::String(redacted)
         }
         other => other.clone(),
@@ -596,7 +624,9 @@ pub async fn record_assertion(
     .fetch_all(&mut *tx)
     .await?;
     if rows.is_empty() {
-        return Err(anyhow!("Aserción insertada pero no encontrada al recalcular"));
+        return Err(anyhow!(
+            "Aserción insertada pero no encontrada al recalcular"
+        ));
     }
 
     let mut effective = EffectiveValue {
@@ -644,9 +674,7 @@ pub async fn record_assertion(
     }
 
     let mut conflict = None;
-    let has_different_value = loser_values
-        .iter()
-        .any(|v| v.value != effective.value);
+    let has_different_value = loser_values.iter().any(|v| v.value != effective.value);
     if effective.contested && has_different_value {
         let conflict_id = Uuid::new_v4().to_string();
         let reason = format!(
@@ -686,7 +714,10 @@ pub async fn record_assertion(
         });
     }
     tx.commit().await?;
-    Ok(AssertionOutcome { effective, conflict })
+    Ok(AssertionOutcome {
+        effective,
+        conflict,
+    })
 }
 
 /// Lee todos los conflictos de un track (incluye los valores perdedores).
@@ -706,7 +737,9 @@ pub async fn conflicts_for(pool: &SqlitePool, track_id: &str) -> Result<Vec<Conf
                 track_id: r.try_get("track_id")?,
                 field: r.try_get("field")?,
                 winner_assertion_id: r.try_get("winner_assertion_id")?,
-                loser_assertion_ids: serde_json::from_str(&r.try_get::<String, _>("loser_assertion_ids")?)?,
+                loser_assertion_ids: serde_json::from_str(
+                    &r.try_get::<String, _>("loser_assertion_ids")?,
+                )?,
                 loser_values: serde_json::from_str(&r.try_get::<String, _>("loser_values")?)?,
                 reason: r.try_get("reason")?,
                 resolved: r.try_get::<i64, _>("resolved")? != 0,
@@ -796,7 +829,10 @@ async fn actual_counts(tx: &mut sqlx::SqliteConnection) -> Result<MigrationCount
 }
 
 /// Verifica los conteos del espejo contra los esperados. No modifica datos.
-pub async fn verify_counts(pool: &SqlitePool, expected: &MigrationCounts) -> Result<MigrationReport> {
+pub async fn verify_counts(
+    pool: &SqlitePool,
+    expected: &MigrationCounts,
+) -> Result<MigrationReport> {
     let mut tx = pool.begin().await?;
     let actual = actual_counts(&mut *tx).await?;
     tx.commit().await?;
@@ -934,8 +970,14 @@ pub async fn migrate_snapshot(
         }
 
         for (index, track) in playlist.tracks.iter().enumerate() {
-            insert_track_from_snapshot(&mut *tx, track, playlist_id, index, playlist.updated_at as i64)
-                .await?;
+            insert_track_from_snapshot(
+                &mut *tx,
+                track,
+                playlist_id,
+                index,
+                playlist.updated_at as i64,
+            )
+            .await?;
         }
     }
 
@@ -1067,32 +1109,100 @@ async fn insert_track_from_snapshot(
 
     // Aserciones de procedencia: los campos editables del snapshot son edición
     // de usuario; la metadata de la fuente es YouTube.
-    insert_assertion(tx, &track.id, "title", Value::String(title), Origin::Youtube, observed_at, 0.6).await?;
-    insert_assertion(tx, &track.id, "channel", serde_json::to_value(&track.channel)?, Origin::Youtube, observed_at, 0.6).await?;
-    insert_assertion(tx, &track.id, "duration_ms", serde_json::to_value(duration_ms)?, Origin::Youtube, observed_at, 0.6).await?;
+    insert_assertion(
+        tx,
+        &track.id,
+        "title",
+        Value::String(title),
+        Origin::Youtube,
+        observed_at,
+        0.6,
+    )
+    .await?;
+    insert_assertion(
+        tx,
+        &track.id,
+        "channel",
+        serde_json::to_value(&track.channel)?,
+        Origin::Youtube,
+        observed_at,
+        0.6,
+    )
+    .await?;
+    insert_assertion(
+        tx,
+        &track.id,
+        "duration_ms",
+        serde_json::to_value(duration_ms)?,
+        Origin::Youtube,
+        observed_at,
+        0.6,
+    )
+    .await?;
     if let Some(bpm) = track.bpm {
-        insert_assertion(tx, &track.id, "bpm", serde_json::to_value(bpm)?, Origin::User, observed_at, 1.0).await?;
+        insert_assertion(
+            tx,
+            &track.id,
+            "bpm",
+            serde_json::to_value(bpm)?,
+            Origin::User,
+            observed_at,
+            1.0,
+        )
+        .await?;
     }
     if let Some(key) = &track.musical_key {
-        insert_assertion(tx, &track.id, "musical_key", serde_json::to_value(key)?, Origin::User, observed_at, 1.0).await?;
+        insert_assertion(
+            tx,
+            &track.id,
+            "musical_key",
+            serde_json::to_value(key)?,
+            Origin::User,
+            observed_at,
+            1.0,
+        )
+        .await?;
     }
     if let Some(genre) = &track.genre {
-        insert_assertion(tx, &track.id, "genre", serde_json::to_value(genre)?, Origin::User, observed_at, 1.0).await?;
+        insert_assertion(
+            tx,
+            &track.id,
+            "genre",
+            serde_json::to_value(genre)?,
+            Origin::User,
+            observed_at,
+            1.0,
+        )
+        .await?;
     }
     if let Some(notes) = &track.notes {
-        insert_assertion(tx, &track.id, "notes", serde_json::to_value(notes)?, Origin::User, observed_at, 1.0).await?;
+        insert_assertion(
+            tx,
+            &track.id,
+            "notes",
+            serde_json::to_value(notes)?,
+            Origin::User,
+            observed_at,
+            1.0,
+        )
+        .await?;
     }
     if let Some(lyrics) = &track.lyrics {
-        insert_assertion(tx, &track.id, "lyrics", serde_json::to_value(lyrics)?, Origin::User, observed_at, 1.0).await?;
+        insert_assertion(
+            tx,
+            &track.id,
+            "lyrics",
+            serde_json::to_value(lyrics)?,
+            Origin::User,
+            observed_at,
+            1.0,
+        )
+        .await?;
     }
     Ok(())
 }
 
-async fn insert_cue(
-    tx: &mut sqlx::SqliteConnection,
-    track_id: &str,
-    cue: &CuePoint,
-) -> Result<()> {
+async fn insert_cue(tx: &mut sqlx::SqliteConnection, track_id: &str, cue: &CuePoint) -> Result<()> {
     query(
         "INSERT OR REPLACE INTO cue_point
          (track_id, slot, position_ms, label, hot_cue, color, origin)
@@ -1150,7 +1260,10 @@ pub fn mp3_native_id_from_hash(sha256: &str) -> String {
 
 /// native_id para un MP3 identificado por su ruta relativa a la biblioteca.
 pub fn mp3_native_id_from_path(path_rel: &str) -> Result<String> {
-    Ok(format!("path:{}", validate_library_relative_path(path_rel)?))
+    Ok(format!(
+        "path:{}",
+        validate_library_relative_path(path_rel)?
+    ))
 }
 
 fn is_sha256_hex(sha256: &str) -> bool {
@@ -1164,7 +1277,9 @@ pub fn validate_library_relative_path(path: &str) -> Result<String> {
         return Err(anyhow!("La ruta de biblioteca está vacía"));
     }
     if path.starts_with('/') || path.contains('\\') {
-        return Err(anyhow!("La ruta debe ser relativa al root de la biblioteca"));
+        return Err(anyhow!(
+            "La ruta debe ser relativa al root de la biblioteca"
+        ));
     }
     let mut parts = Vec::new();
     for component in Path::new(path).components() {
@@ -1174,7 +1289,11 @@ pub fn validate_library_relative_path(path: &str) -> Result<String> {
             std::path::Component::ParentDir => {
                 return Err(anyhow!("La ruta sale del root de la biblioteca (..)"));
             }
-            _ => return Err(anyhow!("La ruta debe ser relativa al root de la biblioteca")),
+            _ => {
+                return Err(anyhow!(
+                    "La ruta debe ser relativa al root de la biblioteca"
+                ))
+            }
         }
     }
     if parts.is_empty() {
@@ -1214,7 +1333,9 @@ pub async fn link_mp3_to_track(
 ) -> Result<LinkResult> {
     let path_rel = validate_library_relative_path(path_rel)?;
     if !is_sha256_hex(sha256) {
-        return Err(anyhow!("El SHA-256 del MP3 debe tener 64 caracteres hexadecimales"));
+        return Err(anyhow!(
+            "El SHA-256 del MP3 debe tener 64 caracteres hexadecimales"
+        ));
     }
     if native_id.trim().is_empty() {
         return Err(anyhow!("El native_id del MP3 está vacío"));
@@ -1249,13 +1370,12 @@ pub async fn link_mp3_to_track(
         > 0;
 
     // Permanencia: si el native_id ya pertenecía a otra pista, NO se mueve.
-    let owner: String = query_scalar(
-        "SELECT track_id FROM source_ref WHERE kind = 'mp3_file' AND native_id = ?",
-    )
-    .bind(native_id)
-    .fetch_one(&mut *tx)
-    .await
-    .with_context(|| format!("No se pudo verificar el vínculo de '{}'", native_id))?;
+    let owner: String =
+        query_scalar("SELECT track_id FROM source_ref WHERE kind = 'mp3_file' AND native_id = ?")
+            .bind(native_id)
+            .fetch_one(&mut *tx)
+            .await
+            .with_context(|| format!("No se pudo verificar el vínculo de '{}'", native_id))?;
     if owner != track_id {
         return Err(anyhow!(
             "El MP3 ya está vinculado permanentemente a otra pista; no se moverá"
@@ -1320,10 +1440,7 @@ pub struct SourceLinkView {
 
 /// Todas las fuentes de una pista: YouTube + MP3 + import, sin colapsarlas
 /// (identidad ≠ procedencia).
-pub async fn sources_for_track(
-    pool: &SqlitePool,
-    track_id: &str,
-) -> Result<Vec<SourceLinkView>> {
+pub async fn sources_for_track(pool: &SqlitePool, track_id: &str) -> Result<Vec<SourceLinkView>> {
     let rows = query(
         "SELECT source_id, kind, native_id, url, path_rel, observed_at, is_canonical
          FROM source_ref WHERE track_id = ? ORDER BY priority ASC, observed_at DESC",
@@ -1450,7 +1567,10 @@ pub async fn upsert_local_cover(
         .fetch_optional(&mut *tx)
         .await?;
     if exists.is_none() {
-        return Err(anyhow!("No existe la pista '{}' para guardar su carátula", track_id));
+        return Err(anyhow!(
+            "No existe la pista '{}' para guardar su carátula",
+            track_id
+        ));
     }
     query(
         "INSERT INTO cover_art
@@ -1489,7 +1609,11 @@ pub async fn cover_for_track(pool: &SqlitePool, track_id: &str) -> Result<Option
     Ok(row.map(|r| LocalCover {
         path_rel: r.try_get("path_rel").unwrap_or_default(),
         sha256: r.try_get("sha256").unwrap_or_default(),
-        source: match r.try_get::<String, _>("source").unwrap_or_default().as_str() {
+        source: match r
+            .try_get::<String, _>("source")
+            .unwrap_or_default()
+            .as_str()
+        {
             "placeholder" => CoverSource::Placeholder,
             _ => CoverSource::Mp3Embedded,
         },
@@ -1516,7 +1640,10 @@ pub async fn import_id3_metadata(
         .fetch_optional(&mut *tx)
         .await?;
     if exists.is_none() {
-        return Err(anyhow!("No existe la pista '{}' para importar ID3", track_id));
+        return Err(anyhow!(
+            "No existe la pista '{}' para importar ID3",
+            track_id
+        ));
     }
 
     let mut report = Id3ImportReport::default();
@@ -1542,7 +1669,16 @@ pub async fn import_id3_metadata(
         }
     }
     if let Some(year) = id3.year {
-        insert_assertion(&mut *tx, track_id, "year", json!(year), Origin::Id3, observed_at, 0.6).await?;
+        insert_assertion(
+            &mut *tx,
+            track_id,
+            "year",
+            json!(year),
+            Origin::Id3,
+            observed_at,
+            0.6,
+        )
+        .await?;
         report.asserted_fields.push("year".into());
     }
 
@@ -1562,7 +1698,9 @@ pub async fn import_id3_metadata(
                 .await?;
                 report.asserted_fields.push("bpm".into());
             }
-            None => report.skipped_fields.push("bpm (fuera de rango 70-180)".into()),
+            None => report
+                .skipped_fields
+                .push("bpm (fuera de rango 70-180)".into()),
         }
     }
     let parsed_key = id3.key.as_deref().and_then(parse_key);
@@ -1579,7 +1717,9 @@ pub async fn import_id3_metadata(
         .await?;
         report.asserted_fields.push("musical_key".into());
     } else if id3.key.is_some() {
-        report.skipped_fields.push("musical_key (indeterminada)".into());
+        report
+            .skipped_fields
+            .push("musical_key (indeterminada)".into());
     }
     if canonical_bpm.is_some() || parsed_key.is_some() {
         upsert_id3_analysis(
@@ -1605,13 +1745,12 @@ pub async fn import_id3_metadata(
         if user_wins.is_some() {
             report.protected_fields.push(field.to_string());
         }
-        let total: i64 = query_scalar(
-            "SELECT COUNT(*) FROM field_assertion WHERE track_id = ? AND field = ?",
-        )
-        .bind(track_id)
-        .bind(field)
-        .fetch_one(&mut *tx)
-        .await?;
+        let total: i64 =
+            query_scalar("SELECT COUNT(*) FROM field_assertion WHERE track_id = ? AND field = ?")
+                .bind(track_id)
+                .bind(field)
+                .fetch_one(&mut *tx)
+                .await?;
         if total > 1 {
             report.conflicts += 1;
         }
@@ -1686,12 +1825,17 @@ fn as_i64(value: Option<Value>) -> Option<i64> {
     }
 }
 
-pub async fn export_metadata_for(
-    pool: &SqlitePool,
-    track_id: &str,
-) -> Result<ExportMetadata> {
+pub async fn export_metadata_for(pool: &SqlitePool, track_id: &str) -> Result<ExportMetadata> {
     let mut out = ExportMetadata::default();
-    for field in ["title", "artist", "album", "year", "genre", "bpm", "musical_key"] {
+    for field in [
+        "title",
+        "artist",
+        "album",
+        "year",
+        "genre",
+        "bpm",
+        "musical_key",
+    ] {
         let value = effective_value(pool, track_id, field)
             .await?
             .map(|e| e.value);
@@ -1726,7 +1870,9 @@ pub async fn fts_reindex(pool: &SqlitePool) -> Result<usize> {
     }
     let mut tx = pool.begin().await?;
     query("DELETE FROM fts_track").execute(&mut *tx).await?;
-    query("DELETE FROM fts_track_trigram").execute(&mut *tx).await?;
+    query("DELETE FROM fts_track_trigram")
+        .execute(&mut *tx)
+        .await?;
     let rows = query(
         "SELECT t.rowid AS rid, t.title AS title, t.channel AS channel,
                 COALESCE((SELECT group_concat(g.label, ' ') FROM track_tag tt
@@ -1758,7 +1904,9 @@ pub async fn fts_reindex(pool: &SqlitePool) -> Result<usize> {
                 .await?;
         }
     }
-    query("UPDATE track SET fts_dirty = 0").execute(&mut *tx).await?;
+    query("UPDATE track SET fts_dirty = 0")
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(rows.len())
 }
@@ -1823,7 +1971,8 @@ pub async fn fts_search(pool: &SqlitePool, text: &str, limit: i64) -> Result<Vec
         }
     }
     if let Some(trigram_expr) = fts_expr(text, 3) {
-        let trigram_sql = "SELECT f.rowid AS rid, bm25(fts_track_trigram, 8.0, 4.0, 2.0, 1.0) AS score
+        let trigram_sql =
+            "SELECT f.rowid AS rid, bm25(fts_track_trigram, 8.0, 4.0, 2.0, 1.0) AS score
                            FROM fts_track_trigram f WHERE fts_track_trigram MATCH ?
                            ORDER BY score LIMIT ?";
         let rows = query(trigram_sql)
@@ -1873,7 +2022,11 @@ pub async fn fts_search(pool: &SqlitePool, text: &str, limit: i64) -> Result<Vec
             hit
         })
         .collect();
-    out.sort_by(|a, b| a.score.partial_cmp(&b.score).unwrap_or(std::cmp::Ordering::Equal));
+    out.sort_by(|a, b| {
+        a.score
+            .partial_cmp(&b.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     out.truncate(limit.max(0) as usize);
     Ok(out)
 }
@@ -2047,20 +2200,11 @@ mod tests {
             } else {
                 std::env::temp_dir()
             };
-            let dir = base.join(format!(
-                "juicy-db-{}-{}-{}",
-                tag,
-                std::process::id(),
-                n
-            ));
+            let dir = base.join(format!("juicy-db-{}-{}-{}", tag, std::process::id(), n));
             std::fs::create_dir_all(&dir).unwrap();
             let db_path = dir.join("index.sqlite3");
             let pool = open_db(&db_path).await.unwrap();
-            Self {
-                dir,
-                db_path,
-                pool,
-            }
+            Self { dir, db_path, pool }
         }
 
         fn cleanup(self) {
@@ -2119,7 +2263,11 @@ mod tests {
                 url: "https://example.com/pl?list=pl1".into(),
                 title: "Set A".into(),
                 tracks: vec![
-                    track("t1", "Café Vertigo", vec![cue(1, 12.5, "intro"), cue(3, 95.0, "drop")]),
+                    track(
+                        "t1",
+                        "Café Vertigo",
+                        vec![cue(1, 12.5, "intro"), cue(3, 95.0, "drop")],
+                    ),
                     track("t2", "Otra", vec![cue(2, 30.0, "b")]),
                 ],
                 updated_at: 1000,
@@ -2163,7 +2311,10 @@ mod tests {
     #[tokio::test]
     async fn schema_has_wal_foreign_keys_and_expected_version() {
         let db = TempDb::new("schema").await;
-        assert_eq!(schema_version(&db.pool).await.unwrap(), CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            schema_version(&db.pool).await.unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
         let journal: String = query_scalar("PRAGMA journal_mode")
             .fetch_one(&db.pool)
             .await
@@ -2213,29 +2364,46 @@ mod tests {
         let db = TempDb::new("precedence").await;
         insert_dummy_track(&db.pool, "t1").await;
         // Llega primero YouTube, luego análisis de alta confianza, gana usuario.
-        record_assertion(&db.pool, &AssertionInput::new(
-            "t1", "bpm", json!(120.0), Origin::Youtube, 100, 0.6,
-        )).await.unwrap();
-        record_assertion(&db.pool, &AssertionInput::new(
-            "t1", "bpm", json!(128.0), Origin::Analysis, 200, 0.9,
-        )).await.unwrap();
-        let outcome = record_assertion(&db.pool, &AssertionInput::new(
-            "t1", "bpm", json!(126.0), Origin::User, 50, 1.0,
-        )).await.unwrap();
+        record_assertion(
+            &db.pool,
+            &AssertionInput::new("t1", "bpm", json!(120.0), Origin::Youtube, 100, 0.6),
+        )
+        .await
+        .unwrap();
+        record_assertion(
+            &db.pool,
+            &AssertionInput::new("t1", "bpm", json!(128.0), Origin::Analysis, 200, 0.9),
+        )
+        .await
+        .unwrap();
+        let outcome = record_assertion(
+            &db.pool,
+            &AssertionInput::new("t1", "bpm", json!(126.0), Origin::User, 50, 1.0),
+        )
+        .await
+        .unwrap();
         assert_eq!(outcome.effective.value, json!(126.0));
         assert_eq!(outcome.effective.origin, Origin::User);
         assert!(outcome.effective.contested);
 
         // ID3 gana al análisis con confidence < 0.8 aunque sea más reciente.
-        record_assertion(&db.pool, &AssertionInput::new(
-            "t1", "musical_key", json!("Am"), Origin::Analysis, 900, 0.5,
-        )).await.unwrap();
-        let id3 = record_assertion(&db.pool, &AssertionInput::new(
-            "t1", "musical_key", json!("8A"), Origin::Id3, 100, 0.7,
-        )).await.unwrap();
+        record_assertion(
+            &db.pool,
+            &AssertionInput::new("t1", "musical_key", json!("Am"), Origin::Analysis, 900, 0.5),
+        )
+        .await
+        .unwrap();
+        let id3 = record_assertion(
+            &db.pool,
+            &AssertionInput::new("t1", "musical_key", json!("8A"), Origin::Id3, 100, 0.7),
+        )
+        .await
+        .unwrap();
         assert_eq!(id3.effective.origin, Origin::Id3);
         assert_eq!(id3.effective.value, json!("8A"));
-        assert!(effective_priority(Origin::Analysis, 0.5) > effective_priority(Origin::Heuristic, 0.0));
+        assert!(
+            effective_priority(Origin::Analysis, 0.5) > effective_priority(Origin::Heuristic, 0.0)
+        );
         db.cleanup();
     }
 
@@ -2243,15 +2411,34 @@ mod tests {
     async fn conflict_preserves_all_losing_assertions_and_values() {
         let db = TempDb::new("conflict").await;
         insert_dummy_track(&db.pool, "t1").await;
-        let first = record_assertion(&db.pool, &AssertionInput::new(
-            "t1", "title", json!("Valor fuente"), Origin::Youtube, 100, 0.6,
-        )).await.unwrap();
-        let second = record_assertion(&db.pool, &AssertionInput::new(
-            "t1", "title", json!("Valor usuario"), Origin::User, 50, 1.0,
-        )).await.unwrap();
+        let first = record_assertion(
+            &db.pool,
+            &AssertionInput::new(
+                "t1",
+                "title",
+                json!("Valor fuente"),
+                Origin::Youtube,
+                100,
+                0.6,
+            ),
+        )
+        .await
+        .unwrap();
+        let second = record_assertion(
+            &db.pool,
+            &AssertionInput::new("t1", "title", json!("Valor usuario"), Origin::User, 50, 1.0),
+        )
+        .await
+        .unwrap();
         let conflict = second.conflict.expect("debe emitirse conflict_event");
-        assert_eq!(conflict.winner_assertion_id, Some(second.effective.assertion_id.clone()));
-        assert_eq!(conflict.loser_assertion_ids, vec![first.effective.assertion_id.clone()]);
+        assert_eq!(
+            conflict.winner_assertion_id,
+            Some(second.effective.assertion_id.clone())
+        );
+        assert_eq!(
+            conflict.loser_assertion_ids,
+            vec![first.effective.assertion_id.clone()]
+        );
         assert_eq!(conflict.loser_values[0].value, json!("Valor fuente"));
         assert_eq!(conflict.loser_values[0].origin, Origin::Youtube);
         // Ninguna aserción se descarta.
@@ -2275,12 +2462,24 @@ mod tests {
         assert_eq!(indexed, 2);
         // unicode61 remove_diacritics=2: "cafe" encuentra "Café".
         let by_accent = fts_search(&db.pool, "cafe", 10).await.unwrap();
-        assert!(by_accent.iter().any(|h| h.track_id == "a"), "{:?}", by_accent);
+        assert!(
+            by_accent.iter().any(|h| h.track_id == "a"),
+            "{:?}",
+            by_accent
+        );
         // trigram: substring "vert" dentro de "Vertigo".
         let by_substring = fts_search(&db.pool, "vert", 10).await.unwrap();
-        assert!(by_substring.iter().any(|h| h.track_id == "a"), "{:?}", by_substring);
+        assert!(
+            by_substring.iter().any(|h| h.track_id == "a"),
+            "{:?}",
+            by_substring
+        );
         assert_eq!(
-            by_substring.iter().find(|h| h.track_id == "a").unwrap().matched_via,
+            by_substring
+                .iter()
+                .find(|h| h.track_id == "a")
+                .unwrap()
+                .matched_via,
             "both"
         );
         // "bec" también debe encontrar "Bécause" por acento + trigram.
@@ -2298,30 +2497,49 @@ mod tests {
             &snapshot,
             Path::new("/tmp/opencode/state.json"),
             &"0".repeat(64),
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         assert!(report.ok);
 
         // DOWN de la migración 2 elimina sólo índices derivados.
         let reverted = migrate_down(&db.pool, 1).await.unwrap();
         assert_eq!(reverted, vec![2]);
         assert_eq!(schema_version(&db.pool).await.unwrap(), 1);
-        let tracks: i64 = query_scalar("SELECT COUNT(*) FROM track").fetch_one(&db.pool).await.unwrap();
-        let cues: i64 = query_scalar("SELECT COUNT(*) FROM cue_point").fetch_one(&db.pool).await.unwrap();
+        let tracks: i64 = query_scalar("SELECT COUNT(*) FROM track")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        let cues: i64 = query_scalar("SELECT COUNT(*) FROM cue_point")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
         assert_eq!(tracks, 2);
         assert_eq!(cues, 3, "rollback no pierde cues");
-        let fts_exists: Option<i64> = query_scalar(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fts_track'",
-        ).fetch_optional(&db.pool).await.unwrap();
+        let fts_exists: Option<i64> =
+            query_scalar("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fts_track'")
+                .fetch_optional(&db.pool)
+                .await
+                .unwrap();
         assert!(fts_exists.is_none());
 
         // UP restaura el índice sin tocar los datos canónicos.
         let applied = migrate_up(&db.pool).await.unwrap();
         assert_eq!(applied, vec![2]);
-        assert_eq!(schema_version(&db.pool).await.unwrap(), CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            schema_version(&db.pool).await.unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
         assert_eq!(fts_reindex(&db.pool).await.unwrap(), 2);
         let hits = fts_search(&db.pool, "vert", 10).await.unwrap();
         assert!(hits.iter().any(|h| h.track_id == "t1"));
-        assert_eq!(verify_counts(&db.pool, &report.expected).await.unwrap().actual, report.actual);
+        assert_eq!(
+            verify_counts(&db.pool, &report.expected)
+                .await
+                .unwrap()
+                .actual,
+            report.actual
+        );
         db.cleanup();
     }
 
@@ -2351,7 +2569,9 @@ mod tests {
         let bad = query(
             "INSERT INTO downloaded_file(file_id, track_id, kind, path_rel, sha256, present)
              VALUES ('f1','t1','max','max/a.mp3', NULL, 1)",
-        ).execute(&db.pool).await;
+        )
+        .execute(&db.pool)
+        .await;
         assert!(bad.is_err(), "present=1 sin sha256 debe fallar");
         for kind in ["max", "optimized"] {
             query(
@@ -2362,11 +2582,15 @@ mod tests {
             .bind(kind)
             .bind(format!("{}/a.mp3", kind))
             .bind("a".repeat(64))
-            .execute(&db.pool).await.unwrap();
+            .execute(&db.pool)
+            .await
+            .unwrap();
         }
         // max y optimized NO son duplicados lógicos: conviven.
         let files: i64 = query_scalar("SELECT COUNT(*) FROM downloaded_file WHERE track_id='t1'")
-            .fetch_one(&db.pool).await.unwrap();
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
         assert_eq!(files, 2);
         db.cleanup();
     }
@@ -2386,14 +2610,22 @@ mod tests {
         assert_eq!(clean["nested"]["token"], "[REDACTED]");
         assert_eq!(clean["nested"]["channel"], "Canal");
         assert_eq!(clean["note"], "[REDACTED]");
-        query("INSERT INTO source_ref(source_id, track_id, kind, native_id, observed_at, priority)
-               VALUES ('youtube:t1', 't1', 'youtube', 't1', 1, 5)")
-            .execute(&db.pool).await.unwrap();
+        query(
+            "INSERT INTO source_ref(source_id, track_id, kind, native_id, observed_at, priority)
+               VALUES ('youtube:t1', 't1', 'youtube', 't1', 1, 5)",
+        )
+        .execute(&db.pool)
+        .await
+        .unwrap();
         query("UPDATE source_ref SET raw_json=? WHERE track_id='t1'")
             .bind(serde_json::to_string(&clean).unwrap())
-            .execute(&db.pool).await.unwrap();
+            .execute(&db.pool)
+            .await
+            .unwrap();
         let stored: String = query_scalar("SELECT raw_json FROM source_ref WHERE track_id='t1'")
-            .fetch_one(&db.pool).await.unwrap();
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
         assert!(!stored.contains("super-secreto"));
         assert!(!stored.contains("Bearer"));
         db.cleanup();
@@ -2506,18 +2738,16 @@ mod tests {
         .await
         .unwrap();
         assert!(!again.created, "la reimportación debe ser idempotente");
-        let n_sources: i64 = query_scalar(
-            "SELECT COUNT(*) FROM source_ref WHERE track_id='t1' AND kind='mp3_file'",
-        )
-        .fetch_one(&reopened)
-        .await
-        .unwrap();
-        assert_eq!(n_sources, 1);
-        let n_files: i64 =
-            query_scalar("SELECT COUNT(*) FROM downloaded_file WHERE track_id='t1'")
+        let n_sources: i64 =
+            query_scalar("SELECT COUNT(*) FROM source_ref WHERE track_id='t1' AND kind='mp3_file'")
                 .fetch_one(&reopened)
                 .await
                 .unwrap();
+        assert_eq!(n_sources, 1);
+        let n_files: i64 = query_scalar("SELECT COUNT(*) FROM downloaded_file WHERE track_id='t1'")
+            .fetch_one(&reopened)
+            .await
+            .unwrap();
         assert_eq!(n_files, 1);
         // El vínculo permanente impide adscribir el MP3 a otra pista.
         assert!(link_mp3_to_track(
@@ -2571,12 +2801,18 @@ mod tests {
     async fn id3_import_never_overwrites_user_bpm_key_or_cues() {
         let db = TempDb::new("id3").await;
         insert_dummy_track(&db.pool, "t1").await;
-        record_assertion(&db.pool, &AssertionInput::new(
-            "t1", "bpm", json!(126.0), Origin::User, 50, 1.0,
-        )).await.unwrap();
-        record_assertion(&db.pool, &AssertionInput::new(
-            "t1", "musical_key", json!("Am"), Origin::User, 50, 1.0,
-        )).await.unwrap();
+        record_assertion(
+            &db.pool,
+            &AssertionInput::new("t1", "bpm", json!(126.0), Origin::User, 50, 1.0),
+        )
+        .await
+        .unwrap();
+        record_assertion(
+            &db.pool,
+            &AssertionInput::new("t1", "musical_key", json!("Am"), Origin::User, 50, 1.0),
+        )
+        .await
+        .unwrap();
         query(
             "INSERT INTO cue_point(track_id, slot, position_ms, label, hot_cue, origin)
              VALUES ('t1', 1, 1000, 'DROP', 1, 'user')",
@@ -2598,7 +2834,11 @@ mod tests {
         assert!(report.protected_fields.contains(&"bpm".to_string()));
         assert!(report.protected_fields.contains(&"musical_key".to_string()));
         assert_eq!(
-            effective_value(&db.pool, "t1", "bpm").await.unwrap().unwrap().value,
+            effective_value(&db.pool, "t1", "bpm")
+                .await
+                .unwrap()
+                .unwrap()
+                .value,
             json!(126.0)
         );
         let key = effective_value(&db.pool, "t1", "musical_key")
@@ -2617,11 +2857,10 @@ mod tests {
             json!("Título ID3")
         );
         // Cues intactos: jamás se escriben desde ID3.
-        let cues: Vec<String> =
-            query_scalar("SELECT label FROM cue_point WHERE track_id='t1'")
-                .fetch_all(&db.pool)
-                .await
-                .unwrap();
+        let cues: Vec<String> = query_scalar("SELECT label FROM cue_point WHERE track_id='t1'")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
         assert_eq!(cues, vec!["DROP".to_string()]);
         // bpm_raw y multiplicador conservados en analysis_result.
         let raw: Option<f64> = query_scalar(
@@ -2701,21 +2940,28 @@ mod tests {
             ("title", "Título usuario", Origin::User, 1.0),
             ("bpm", "126", Origin::User, 1.0),
         ] {
-            record_assertion(&db.pool, &AssertionInput::new(
-                "t1",
-                field,
-                serde_json::to_value(value).unwrap(),
-                origin,
-                50,
-                conf,
-            ))
+            record_assertion(
+                &db.pool,
+                &AssertionInput::new(
+                    "t1",
+                    field,
+                    serde_json::to_value(value).unwrap(),
+                    origin,
+                    50,
+                    conf,
+                ),
+            )
             .await
             .unwrap();
         }
         let meta = export_metadata_for(&db.pool, "t1").await.unwrap();
         assert_eq!(meta.title.as_deref(), Some("Título usuario"));
         assert_eq!(meta.bpm, Some(126.0));
-        assert_eq!(meta.key.as_deref(), Some("8A"), "ID3 gana sin edición de usuario");
+        assert_eq!(
+            meta.key.as_deref(),
+            Some("8A"),
+            "ID3 gana sin edición de usuario"
+        );
         assert_eq!(meta.genre.as_deref(), Some("pop"));
         db.cleanup();
     }

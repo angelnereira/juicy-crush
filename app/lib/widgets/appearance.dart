@@ -159,6 +159,7 @@ class AppStrings {
   String get maxQuality => isEnglish ? 'Best' : 'Máxima';
   String get optimizedQuality => isEnglish ? 'Light' : 'Ligera';
   String get bothQuality => isEnglish ? 'Both' : 'Ambas';
+  String get wavQuality => 'WAV (sin pérdida)';
   String get autoDownload =>
       isEnglish ? 'Auto-download' : 'Descarga automática';
   String get languageLabel => isEnglish ? 'Language' : 'Idioma';

@@ -16,24 +16,28 @@ import '../widgets/filter_sheet.dart';
 import '../widgets/selected_track.dart';
 import '../widgets/track_editor_sheet.dart';
 
-enum LibraryTab { mixes, songs, tags }
+enum LibraryTab { downloads, mixes, songs, albums, artists }
 
 enum _TrackAction { details, lyrics, tags, metrics }
 
+enum _LibraryEntryKind { download, playlist, song, album, artist }
+
+enum _PlaylistAction { import, open, edit, export }
+
 extension _TrackActionX on _TrackAction {
   String get label => switch (this) {
-        _TrackAction.details => 'Editar detalles',
-        _TrackAction.lyrics => 'Letra',
-        _TrackAction.tags => 'Etiquetas',
-        _TrackAction.metrics => 'Métricas',
-      };
+    _TrackAction.details => 'Editar detalles',
+    _TrackAction.lyrics => 'Letra',
+    _TrackAction.tags => 'Etiquetas',
+    _TrackAction.metrics => 'Métricas',
+  };
 
   IconData get icon => switch (this) {
-        _TrackAction.details => Icons.tune,
-        _TrackAction.lyrics => Icons.lyrics_outlined,
-        _TrackAction.tags => Icons.label_outline,
-        _TrackAction.metrics => Icons.query_stats,
-      };
+    _TrackAction.details => Icons.tune,
+    _TrackAction.lyrics => Icons.lyrics_outlined,
+    _TrackAction.tags => Icons.label_outline,
+    _TrackAction.metrics => Icons.query_stats,
+  };
 }
 
 /// Datos derivados de una playlist para sus tarjetas.
@@ -80,6 +84,36 @@ class _TrackMeta {
 
   final bool hasCues;
   final bool downloaded;
+}
+
+/// Elemento homogéneo de la portada de biblioteca. La fuente original se
+/// conserva para abrir detalles, editar pistas o exportar sin duplicar lógica.
+class _LibraryEntry {
+  const _LibraryEntry({
+    required this.kind,
+    required this.id,
+    required this.title,
+    required this.type,
+    required this.meta,
+    this.artworkUrl,
+    this.playlist,
+    this.track,
+    this.file,
+    this.tracks = const <Map<String, dynamic>>[],
+  });
+
+  final _LibraryEntryKind kind;
+  final String id;
+  final String title;
+  final String type;
+  final String meta;
+  final String? artworkUrl;
+  final Map<String, dynamic>? playlist;
+  final Map<String, dynamic>? track;
+  final RemoteFile? file;
+  final List<Map<String, dynamic>> tracks;
+
+  String get subtitle => meta.isEmpty ? type : '$type · $meta';
 }
 
 class _ProgressState {
@@ -160,10 +194,8 @@ String _friendlyError(Object error) {
 }
 
 /// Normaliza títulos para compararlos con nombres de archivo.
-String _normalizeName(String value) => value
-    .toLowerCase()
-    .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
-    .trim();
+String _normalizeName(String value) =>
+    value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
 
 Widget _trendLabel(BuildContext context, dynamic score) {
   final scheme = Theme.of(context).colorScheme;
@@ -329,19 +361,17 @@ List<TagEntry> tagEntries(
 /// Manuales primero, automáticas después: nunca se mezclan en un mismo grupo.
 ({List<TagEntry> manual, List<TagEntry> auto}) splitTagEntries(
   List<TagEntry> entries,
-) =>
-    (
-      manual: entries.where((e) => !e.auto).toList(),
-      auto: entries.where((e) => e.auto).toList(),
-    );
+) => (
+  manual: entries.where((e) => !e.auto).toList(),
+  auto: entries.where((e) => e.auto).toList(),
+);
 
 /// Agrupa por categoría cuando las etiquetas la aportan.
 Map<String?, List<TagEntry>> groupByCategory(List<TagEntry> entries) {
   final groups = <String?, List<TagEntry>>{};
   for (final entry in entries) {
     final category = entry.category;
-    final key =
-        category == null || category.trim().isEmpty ? null : category;
+    final key = category == null || category.trim().isEmpty ? null : category;
     (groups[key] ??= <TagEntry>[]).add(entry);
   }
   return groups;
@@ -359,16 +389,20 @@ class TagChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colors;
-    final background =
-        tag.auto ? scheme.tertiaryContainer : scheme.surfaceContainerHighest;
+    final background = tag.auto
+        ? scheme.tertiaryContainer
+        : scheme.surfaceContainerHighest;
     final labelStyle = TextStyle(
       fontSize: 11,
       color: tag.auto ? scheme.onTertiaryContainer : scheme.onSurfaceVariant,
     );
-    final border =
-        BorderSide(color: tag.auto ? scheme.tertiary : scheme.outlineVariant);
-    final avatar =
-        Icon(tag.auto ? Icons.auto_awesome : Icons.label_outline, size: 14);
+    final border = BorderSide(
+      color: tag.auto ? scheme.tertiary : scheme.outlineVariant,
+    );
+    final avatar = Icon(
+      tag.auto ? Icons.auto_awesome : Icons.label_outline,
+      size: 14,
+    );
     final label = Text.rich(
       TextSpan(
         children: [
@@ -434,24 +468,24 @@ class TagChipList extends StatelessWidget {
     final byCategory = groupByCategory(groups.manual);
 
     Widget heading(String text, {IconData? icon, Color? color}) => Padding(
-          padding: EdgeInsets.only(bottom: m.xxs),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 14, color: color),
-                SizedBox(width: m.xxs),
-              ],
-              Text(
-                text,
-                style: type.labelSmall?.copyWith(
-                  color: color ?? scheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
+      padding: EdgeInsets.only(bottom: m.xxs),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 14, color: color),
+            SizedBox(width: m.xxs),
+          ],
+          Text(
+            text,
+            style: type.labelSmall?.copyWith(
+              color: color ?? scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        );
+        ],
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -471,7 +505,11 @@ class TagChipList extends StatelessWidget {
           ),
         ],
         if (groups.auto.isNotEmpty) ...[
-          heading('Automáticas', icon: Icons.auto_awesome, color: scheme.primary),
+          heading(
+            'Automáticas',
+            icon: Icons.auto_awesome,
+            color: scheme.primary,
+          ),
           Wrap(
             spacing: m.xs,
             runSpacing: m.xxs,
@@ -517,9 +555,13 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   final _searchController = TextEditingController();
+  final _searchFocusNode = FocusNode();
   Timer? _searchDebounce;
 
-  LibraryTab _tab = LibraryTab.mixes;
+  /// `null` es la vista mixta «Recent activity»; los chips filtran por tipo.
+  LibraryTab? _tab;
+  bool _isGrid = false;
+  bool _searchOpen = false;
   bool _loading = false;
   String? _error;
   _ProgressState? _progress;
@@ -527,11 +569,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<dynamic> _playlists = [];
   List<RemoteFile> _files = [];
   List<dynamic> _tags = [];
+  List<Map<String, dynamic>> _catalogTracks = [];
+  final Map<String, List<Map<String, dynamic>>> _tracksByPlaylist = {};
   List<dynamic> _searchPlaylists = [];
   List<dynamic> _searchTracks = [];
   List<dynamic> _searchTags = [];
 
   Map<String, dynamic>? _playlistDetail;
+  _LibraryEntry? _collectionDetail;
   List<dynamic>? _tagTracks;
   String? _lastTag;
 
@@ -557,6 +602,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     widget.settings.removeListener(_onSettingsChanged);
     _searchDebounce?.cancel();
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -613,35 +659,44 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
         return;
       }
-      switch (_tab) {
-        case LibraryTab.mixes:
-          final data = await widget.settings.api.playlists();
-          if (!mounted) return;
-          setState(() {
-            _playlists = data['playlists'] as List? ?? [];
-          });
-          await _loadPlaylistExtras();
-        case LibraryTab.songs:
-          final data = await widget.settings.api.files(dir: widget.settings.outDir);
-          if (!mounted) return;
-          setState(() {
-            _files = (data['files'] as List? ?? [])
-                .whereType<Map<String, dynamic>>()
-                .map(
-                  (f) => RemoteFile(
-                    path: f['path']?.toString() ?? '',
-                    size: f['size'] is int ? f['size'] : 0,
-                  ),
-                )
-                .toList();
-          });
-        case LibraryTab.tags:
-          final data = await widget.settings.api.tags();
-          if (!mounted) return;
-          setState(() {
-            _tags = data['tags'] as List? ?? [];
-          });
+
+      // La portada mezcla tipos, por lo que carga una sola vez las tres fuentes
+      // existentes. Los chips sólo cambian la presentación, no repiten red.
+      final responses = await Future.wait(<Future<Map<String, dynamic>>>[
+        widget.settings.api.playlists(),
+        widget.settings.api.files(dir: widget.settings.outDir),
+        widget.settings.api.tags(),
+      ]);
+      if (!mounted) return;
+      Map<String, dynamic> catalog = const <String, dynamic>{};
+      try {
+        catalog = await widget.settings.api.search('');
+      } catch (_) {
+        // Algunos motores no indexan una consulta vacía; las playlists cargadas
+        // a continuación siguen aportando canciones, álbumes y artistas.
       }
+      if (!mounted) return;
+      final filesData = responses[1];
+      setState(() {
+        _playlists = responses[0]['playlists'] as List? ?? [];
+        _files = (filesData['files'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(
+              (f) => RemoteFile(
+                path: f['path']?.toString() ?? '',
+                size: _asNum(f['size'])?.toInt() ?? 0,
+              ),
+            )
+            .toList();
+        _tags = responses[2]['tags'] as List? ?? [];
+        _catalogTracks = (catalog['tracks'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+        _tracksByPlaylist.clear();
+      });
+      // La portada ya es útil con los datos declarados; BPM, duración y
+      // conteos detallados se completan sin mantenerla bloqueada.
+      unawaited(_loadPlaylistExtras());
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = _friendlyError(e));
@@ -650,44 +705,47 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  /// Duración, rango de BPM y estado de descarga de las tarjetas.
+  /// Duración, rango de BPM y estado de descarga de las tarjetas. El detalle
+  /// ya necesario para estas métricas también alimenta Songs/Albums/Artists.
   Future<void> _loadPlaylistExtras() async {
     final playlists = _playlists.whereType<Map<String, dynamic>>().toList();
     if (playlists.isEmpty) return;
     final downloadedNames = <String>[];
-    try {
-      final data = await widget.settings.api.files(dir: widget.settings.outDir);
-      for (final f in data['files'] as List? ?? []) {
-        final name = _asMap(f)['path']?.toString() ?? '';
-        final base = name.split('/').last.replaceAll(RegExp(r'\.mp3$', caseSensitive: false), '');
-        final normalized = _normalizeName(base);
-        if (normalized.isNotEmpty) downloadedNames.add(normalized);
-      }
-    } catch (_) {
-      // El estado de descarga es opcional en la tarjeta.
+    for (final file in _files) {
+      final base = file.path
+          .split('/')
+          .last
+          .replaceAll(
+            RegExp(r'\.(mp3|webm|m4a|wav|flac|ogg)$', caseSensitive: false),
+            '',
+          );
+      final normalized = _normalizeName(base);
+      if (normalized.isNotEmpty) downloadedNames.add(normalized);
     }
-    final computed = <String, _PlaylistExtras>{};
+
+    _PlaylistExtras declaredFor(Map<String, dynamic> p) => _PlaylistExtras(
+      total: _asNum(p['track_count'])?.toInt() ?? 0,
+      downloaded: _asNum(p['downloaded_count'])?.toInt() ?? 0,
+      bpmMin: _asNum(p['bpm_min']),
+      bpmMax: _asNum(p['bpm_max']),
+      duration: _formatLongDuration(p['duration_secs']),
+    );
+
+    final computed = <String, _PlaylistExtras>{
+      for (final p in playlists)
+        if ((p['id']?.toString() ?? '').isNotEmpty)
+          p['id'].toString(): declaredFor(p),
+    };
     for (final p in playlists.take(24)) {
       final id = p['id']?.toString() ?? '';
       if (id.isEmpty) continue;
-      final declared = _PlaylistExtras(
-        total: _asNum(p['track_count'])?.toInt() ?? 0,
-        downloaded: _asNum(p['downloaded_count'])?.toInt() ?? 0,
-        bpmMin: _asNum(p['bpm_min']),
-        bpmMax: _asNum(p['bpm_max']),
-        duration: _formatLongDuration(p['duration_secs']),
-      );
-      if (declared.downloaded > 0 ||
-          declared.bpmMin != null ||
-          declared.duration != null) {
-        computed[id] = declared;
-        continue;
-      }
+      final declared = declaredFor(p);
       try {
         final detail = await widget.settings.api.playlist(id);
         final tracks = (detail['tracks'] as List? ?? [])
             .whereType<Map<String, dynamic>>()
             .toList();
+        _tracksByPlaylist[id] = tracks;
         final bpms = tracks
             .map((t) => _asNum(t['bpm']))
             .where((b) => b != null && b > 0)
@@ -708,15 +766,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
           }
         }
         computed[id] = _PlaylistExtras(
-          total: tracks.length,
-          downloaded: downloaded,
-          bpmMin: bpms.isEmpty ? null : bpms.reduce((a, b) => a < b ? a : b),
-          bpmMax: bpms.isEmpty ? null : bpms.reduce((a, b) => a > b ? a : b),
-          duration: _formatLongDuration(seconds),
+          total: tracks.isEmpty ? declared.total : tracks.length,
+          downloaded: tracks.isEmpty ? declared.downloaded : downloaded,
+          bpmMin: bpms.isEmpty
+              ? declared.bpmMin
+              : bpms.reduce((a, b) => a < b ? a : b),
+          bpmMax: bpms.isEmpty
+              ? declared.bpmMax
+              : bpms.reduce((a, b) => a > b ? a : b),
+          duration: tracks.isEmpty
+              ? declared.duration
+              : _formatLongDuration(seconds),
         );
       } catch (_) {
         computed[id] = declared;
       }
+      if (!mounted) return;
     }
     if (!mounted) return;
     setState(() {
@@ -724,6 +789,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ..clear()
         ..addAll(computed);
     });
+  }
+
+  /// Índice en memoria, deduplicado por ID y enriquecido con los detalles de
+  /// playlist. No introduce almacenamiento ni una fuente de verdad paralela.
+  List<Map<String, dynamic>> get _allLibraryTracks {
+    final result = <Map<String, dynamic>>[];
+    final positions = <String, int>{};
+    for (final track in <Map<String, dynamic>>[
+      ..._catalogTracks,
+      for (final tracks in _tracksByPlaylist.values) ...tracks,
+    ]) {
+      final id = track['id']?.toString() ?? '';
+      final fallbackKey = [
+        track['title']?.toString() ?? '',
+        track['artist']?.toString() ?? track['channel']?.toString() ?? '',
+        track['duration_secs']?.toString() ?? '',
+      ].join('|').toLowerCase();
+      final key = id.isEmpty ? fallbackKey : id;
+      if (key.isEmpty) continue;
+      final existing = positions[key];
+      if (existing != null) {
+        result[existing] = <String, dynamic>{...result[existing], ...track};
+      } else {
+        positions[key] = result.length;
+        result.add(track);
+      }
+    }
+    return result;
   }
 
   /// Carga cues y archivos sólo cuando un filtro o token lo necesita.
@@ -739,28 +832,31 @@ class _LibraryScreenState extends State<LibraryScreen> {
         .take(60)
         .toList();
     if (needed.isEmpty) return;
-    final pairs = await Future.wait(needed.map((t) async {
-      final id = t['id']?.toString() ?? '';
-      try {
-        final info = await widget.settings.api.trackInfo(id);
-        return MapEntry<String, _TrackMeta>(
-          id,
-          _TrackMeta(
-            hasCues: (info['cue_points'] as List? ?? []).isNotEmpty,
-            downloaded: (info['files'] as List? ?? []).isNotEmpty ||
-                t['downloaded'] == true,
-          ),
-        );
-      } catch (_) {
-        return MapEntry<String, _TrackMeta>(
-          id,
-          _TrackMeta(
-            hasCues: (t['cue_points'] as List? ?? []).isNotEmpty,
-            downloaded: t['downloaded'] == true,
-          ),
-        );
-      }
-    }));
+    final pairs = await Future.wait(
+      needed.map((t) async {
+        final id = t['id']?.toString() ?? '';
+        try {
+          final info = await widget.settings.api.trackInfo(id);
+          return MapEntry<String, _TrackMeta>(
+            id,
+            _TrackMeta(
+              hasCues: (info['cue_points'] as List? ?? []).isNotEmpty,
+              downloaded:
+                  (info['files'] as List? ?? []).isNotEmpty ||
+                  t['downloaded'] == true,
+            ),
+          );
+        } catch (_) {
+          return MapEntry<String, _TrackMeta>(
+            id,
+            _TrackMeta(
+              hasCues: (t['cue_points'] as List? ?? []).isNotEmpty,
+              downloaded: t['downloaded'] == true,
+            ),
+          );
+        }
+      }),
+    );
     if (!mounted) return;
     setState(() {
       for (final pair in pairs) {
@@ -817,10 +913,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
           .whereType<Map<String, dynamic>>()
           .toList();
     }
+    if (_collectionDetail != null) {
+      return _tracksForCollection(_collectionDetail!);
+    }
     if (_query.isNotEmpty) {
       return _searchTracks.whereType<Map<String, dynamic>>().toList();
     }
-    return const <Map<String, dynamic>>[];
+    return _allLibraryTracks;
   }
 
   /// Abre el panel unificado de filtros (colapsado hasta este toque).
@@ -867,9 +966,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final message = _friendlyError(error);
     if (!mounted) return;
     setState(() => _error = message);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _openPlaylist(String id) async {
@@ -878,7 +976,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (!mounted) return;
       setState(() => _playlistDetail = data);
       await _preloadMeta(
-        (data['tracks'] as List? ?? []).whereType<Map<String, dynamic>>().toList(),
+        (data['tracks'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .toList(),
       );
     } catch (e) {
       _fail(e);
@@ -893,7 +993,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _lastTag = tag;
         _tagTracks = data['tracks'] as List? ?? [];
       });
-      await _preloadMeta(_tagTracks!.whereType<Map<String, dynamic>>().toList());
+      await _preloadMeta(
+        _tagTracks!.whereType<Map<String, dynamic>>().toList(),
+      );
     } catch (e) {
       _fail(e);
     }
@@ -1031,12 +1133,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
         .where((id) => id.isNotEmpty)
         .toList();
     if (ids.isEmpty) return;
-    setState(() => _progress = _ProgressState('Actualizando métricas', 0, ids.length));
+    setState(
+      () => _progress = _ProgressState('Actualizando métricas', 0, ids.length),
+    );
     try {
       final result = await widget.settings.api.refreshMetrics(ids: ids);
       if (!mounted) return;
       setState(() {
-        _progress = _ProgressState('Actualizando métricas', ids.length, ids.length);
+        _progress = _ProgressState(
+          'Actualizando métricas',
+          ids.length,
+          ids.length,
+        );
       });
       await _openPlaylist(detail['id']?.toString() ?? '');
       _message('Métricas actualizadas: ${result['updated'] ?? ids.length}');
@@ -1096,15 +1204,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   /// Descarga el texto exportado, lo guarda en Documentos y lo comparte.
-  Future<void> _exportPlaylistText(String format) async {
-    final detail = _playlistDetail;
+  Future<void> _exportPlaylistText(
+    String format, {
+    Map<String, dynamic>? playlist,
+  }) async {
+    final detail = playlist ?? _playlistDetail;
     final id = detail?['id']?.toString() ?? '';
     if (id.isEmpty) return;
     try {
       final text = await widget.settings.api.exportPlaylistText(id, format);
       final directory = await getApplicationDocumentsDirectory();
-      final name = (detail?['title']?.toString() ?? 'playlist')
-          .replaceAll(RegExp(r'[^\w\-]+'), '_');
+      final name = (detail?['title']?.toString() ?? 'playlist').replaceAll(
+        RegExp(r'[^\w\-]+'),
+        '_',
+      );
       final extension = format == 'json' ? 'json' : 'm3u';
       final file = File('${directory.path}/juicy_${name}_$id.$extension');
       await file.writeAsString(text);
@@ -1122,8 +1235,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   /// Pide al servidor que escriba los archivos de exportación.
-  Future<void> _exportPlaylistFiles() async {
-    final id = _playlistDetail?['id']?.toString() ?? '';
+  Future<void> _exportPlaylistFiles({Map<String, dynamic>? playlist}) async {
+    final id = (playlist ?? _playlistDetail)?['id']?.toString() ?? '';
     if (id.isEmpty) return;
     try {
       await widget.settings.api.exportPlaylistFiles(id);
@@ -1147,27 +1260,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Importar', style: context.type.titleLarge),
+              Text('Nuevo', style: context.type.titleLarge),
               SizedBox(height: m.xs),
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                minTileHeight: context.metrics.touchTarget,
                 leading: const Icon(Icons.playlist_play),
-                title: const Text('Importar enlace de YouTube'),
+                title: const Text('Enlace de YouTube'),
                 subtitle: const Text('Pega un enlace a una playlist o un mix'),
                 onTap: () => Navigator.pop(context, 'playlist'),
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                minTileHeight: context.metrics.touchTarget,
                 leading: const Icon(Icons.link),
-                title: const Text('Importar canción desde enlace'),
+                title: const Text('Canción por enlace'),
                 subtitle: const Text('Un vídeo suelto de YouTube'),
                 onTap: () => Navigator.pop(context, 'track'),
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                minTileHeight: context.metrics.touchTarget,
                 leading: const Icon(Icons.audio_file),
-                title: const Text('Importar archivo local'),
-                subtitle: const Text('Añade MP3 desde tu dispositivo'),
+                title: const Text('Archivo local'),
+                subtitle: const Text('Añade audio desde tu dispositivo'),
                 onTap: () => Navigator.pop(context, 'files'),
               ),
             ],
@@ -1235,11 +1351,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await _load();
     if (!mounted) return;
     setState(() => _progress = null);
-    _message(cancelled
-        ? 'Importación cancelada. Se añadieron $imported archivos.'
-        : failed == 0
-            ? 'Importados $imported de ${paths.length}'
-            : 'Importados $imported de ${paths.length}. Algunos archivos no se pudieron añadir.');
+    _message(
+      cancelled
+          ? 'Importación cancelada. Se añadieron $imported archivos.'
+          : failed == 0
+          ? 'Importados $imported de ${paths.length}'
+          : 'Importados $imported de ${paths.length}. Algunos archivos no se pudieron añadir.',
+    );
   }
 
   /// Diálogo para importar una playlist desde un enlace de YouTube.
@@ -1298,12 +1416,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _cancelRequested = false;
     var importedOk = false;
     setState(() {
-      _progress = _ProgressState(
-        'Importando playlist',
-        0,
-        1,
-        cancelable: true,
-      );
+      _progress = _ProgressState('Importando playlist', 0, 1, cancelable: true);
     });
     try {
       final data = await widget.settings.api.importPlaylist(
@@ -1312,8 +1425,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _progress =
-            _ProgressState('Importando playlist', 1, 1, cancelable: true);
+        _progress = _ProgressState(
+          'Importando playlist',
+          1,
+          1,
+          cancelable: true,
+        );
       });
       await _load();
       final id = data['id']?.toString() ?? '';
@@ -1387,12 +1504,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _cancelRequested = false;
     var importedOk = false;
     setState(() {
-      _progress = _ProgressState(
-        'Importando canción',
-        0,
-        1,
-        cancelable: true,
-      );
+      _progress = _ProgressState('Importando canción', 0, 1, cancelable: true);
     });
     try {
       await widget.settings.api.importFoundTrack(
@@ -1401,7 +1513,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _progress = _ProgressState('Importando canción', 1, 1, cancelable: true);
+        _progress = _ProgressState(
+          'Importando canción',
+          1,
+          1,
+          cancelable: true,
+        );
       });
       await _load();
       importedOk = true;
@@ -1421,12 +1538,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (!JuicyAppearance.instance.autoDownload || _cancelRequested) return;
     if (!mounted) return;
     setState(() {
-      _progress = _ProgressState(
-        'Descarga automática',
-        0,
-        1,
-        cancelable: true,
-      );
+      _progress = _ProgressState('Descarga automática', 0, 1, cancelable: true);
     });
     try {
       await widget.settings.api.startDownload(<String, dynamic>{
@@ -1438,8 +1550,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       });
       if (!mounted) return;
       setState(() {
-        _progress =
-            _ProgressState('Descarga automática', 1, 1, cancelable: true);
+        _progress = _ProgressState(
+          'Descarga automática',
+          1,
+          1,
+          cancelable: true,
+        );
       });
       _message('Descarga automática iniciada');
     } catch (_) {
@@ -1452,7 +1568,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _openTrackSheet(_TrackAction action, Map<String, dynamic> track) async {
+  Future<void> _openTrackSheet(
+    _TrackAction action,
+    Map<String, dynamic> track,
+  ) async {
     switch (action) {
       case _TrackAction.details:
         await _showDetailsSheet(track);
@@ -1566,24 +1685,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final split = splitTagEntries(tagEntries(tags, autoTags));
 
     Widget heading(String text, {IconData? icon, Color? color}) => Padding(
-          padding: EdgeInsets.only(bottom: m.xxs),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(icon, size: 14, color: color),
-                SizedBox(width: m.xxs),
-              ],
-              Text(
-                text,
-                style: type.labelSmall?.copyWith(
-                  color: color ?? scheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
+      padding: EdgeInsets.only(bottom: m.xxs),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 14, color: color),
+            SizedBox(width: m.xxs),
+          ],
+          Text(
+            text,
+            style: type.labelSmall?.copyWith(
+              color: color ?? scheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        );
+        ],
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1606,8 +1725,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
         ],
         if (split.auto.isNotEmpty) ...[
-          heading('Automáticas',
-              icon: Icons.auto_awesome, color: scheme.primary),
+          heading(
+            'Automáticas',
+            icon: Icons.auto_awesome,
+            color: scheme.primary,
+          ),
           Wrap(
             spacing: m.xs,
             runSpacing: m.xxs,
@@ -1657,9 +1779,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Etiquetas · $title',
-                    style: Theme.of(context).textTheme.titleLarge,
-                    maxLines: 2),
+                Text(
+                  'Etiquetas · $title',
+                  style: Theme.of(context).textTheme.titleLarge,
+                  maxLines: 2,
+                ),
                 const SizedBox(height: 12),
                 _tagEditorChips(tags, autoTags, setSheetState),
                 const SizedBox(height: 12),
@@ -1672,7 +1796,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           labelText: 'Nueva etiqueta',
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(
-                                context.metrics.cardRadius),
+                              context.metrics.cardRadius,
+                            ),
                           ),
                         ),
                         onSubmitted: (value) {
@@ -1751,8 +1876,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Métricas',
-                      style: Theme.of(context).textTheme.titleLarge),
+                  Text(
+                    'Métricas',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
                   const SizedBox(height: 12),
                   Card(
                     color: Theme.of(context).colorScheme.surfaceContainerLow,
@@ -1812,8 +1939,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                   if (history.isNotEmpty) ...[
                     const SizedBox(height: 12),
-                    Text('Historial',
-                        style: Theme.of(context).textTheme.titleSmall),
+                    Text(
+                      'Historial',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
                     for (final item in history.take(5))
                       _metricRow(
                         context,
@@ -1826,12 +1955,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     onPressed: () async {
                       try {
                         await widget.settings.api.refreshMetrics(ids: [id]);
-                        final refreshed =
-                            await widget.settings.api.trackMetrics(id);
+                        final refreshed = await widget.settings.api
+                            .trackMetrics(id);
                         if (!mounted) return;
                         setSheetState(() {
                           current = _asMap(refreshed['current']);
-                          history = (refreshed['history'] as List? ?? []).toList();
+                          history = (refreshed['history'] as List? ?? [])
+                              .toList();
                         });
                         _message('Métricas actualizadas');
                       } catch (e) {
@@ -1882,25 +2012,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final scheme = theme.colorScheme;
     final id = track['id']?.toString() ?? '';
     final title = track['title']?.toString() ?? 'Sin título';
-    final version = (track['version'] ??
-            track['title_version'] ??
-            track['subtitle'])
-        ?.toString() ?? '';
-    final artist = (track['artist'] ??
-            track['channel'] ??
-            track['playlist_title'])
-        ?.toString() ?? '';
+    final version =
+        (track['version'] ?? track['title_version'] ?? track['subtitle'])
+            ?.toString() ??
+        '';
+    final artist = _artistOf(track).isNotEmpty
+        ? _artistOf(track)
+        : track['playlist_title']?.toString() ?? '';
 
     final chips = <Widget>[];
     final bpm = _asNum(track['bpm']);
     if (bpm != null && bpm > 0) {
-      chips.add(_metaChip(
-        '${bpm.toStringAsFixed(bpm % 1 == 0 ? 0 : 1)} BPM',
-      ));
+      chips.add(_metaChip('${bpm.toStringAsFixed(bpm % 1 == 0 ? 0 : 1)} BPM'));
     }
     final musicalKey = track['musical_key']?.toString() ?? '';
     if (musicalKey.isNotEmpty) chips.add(_metaChip(musicalKey));
-    final duration = _formatDuration(track['duration_secs'] ?? track['duration']);
+    final duration = _formatDuration(
+      track['duration_secs'] ?? track['duration'],
+    );
     if (duration.isNotEmpty) chips.add(_metaChip(duration));
     final cueCount = (track['cue_points'] as List? ?? []).length;
     if (cueCount > 0) {
@@ -1929,36 +2058,54 @@ class _LibraryScreenState extends State<LibraryScreen> {
             Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.drag_indicator,
-                    size: 18, color: scheme.onSurfaceVariant),
-                SizedBox(
-                  width: 30,
-                  height: 26,
+                Semantics(
+                  label: 'Arrastrar para reordenar $title',
+                  child: Icon(
+                    Icons.drag_indicator,
+                    size: 18,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                SizedBox.square(
+                  dimension: m.touchTarget,
                   child: IconButton(
                     padding: EdgeInsets.zero,
-                    tooltip: 'Subir',
-                    icon: Icon(Icons.arrow_upward,
-                        size: 18, color: scheme.onSurfaceVariant),
+                    tooltip: 'Subir $title',
+                    icon: Icon(
+                      Icons.arrow_upward,
+                      size: 18,
+                      color: scheme.onSurfaceVariant,
+                    ),
                     onPressed: onMoveUp,
                   ),
                 ),
-                SizedBox(
-                  width: 30,
-                  height: 26,
+                SizedBox.square(
+                  dimension: m.touchTarget,
                   child: IconButton(
                     padding: EdgeInsets.zero,
-                    tooltip: 'Bajar',
-                    icon: Icon(Icons.arrow_downward,
-                        size: 18, color: scheme.onSurfaceVariant),
+                    tooltip: 'Bajar $title',
+                    icon: Icon(
+                      Icons.arrow_downward,
+                      size: 18,
+                      color: scheme.onSurfaceVariant,
+                    ),
                     onPressed: onMoveDown,
                   ),
                 ),
               ],
             ),
           ],
+          Padding(
+            padding: EdgeInsets.only(left: reorderable ? 4 : 8, right: 8),
+            child: JuicyArtwork(
+              url: _artworkUrl(track),
+              size: 56,
+              borderRadius: BorderRadius.circular(m.xs),
+            ),
+          ),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(reorderable ? 4 : 12, 8, 4, 8),
+              padding: const EdgeInsets.fromLTRB(0, 8, 4, 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1969,8 +2116,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       if (version.isNotEmpty) ...[
@@ -2080,7 +2228,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Semantics(
-                label: '${progress.label}: ${progress.done} de ${progress.total}',
+                label:
+                    '${progress.label}: ${progress.done} de ${progress.total}',
                 child: Text(
                   '${progress.label} · ${progress.done} de ${progress.total}',
                   style: theme.textTheme.bodyMedium,
@@ -2118,14 +2267,424 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  String? _artworkUrl(Map<String, dynamic> value) {
+    String? read(dynamic candidate) {
+      if (candidate is String && candidate.trim().isNotEmpty) {
+        return candidate.trim();
+      }
+      if (candidate is List) {
+        for (final item in candidate) {
+          final url = read(item);
+          if (url != null) return url;
+        }
+      }
+      if (candidate is Map) {
+        final map = _asMap(candidate);
+        for (final key in ['url', 'src', 'thumbnail', 'image']) {
+          final url = read(map[key]);
+          if (url != null) return url;
+        }
+      }
+      return null;
+    }
+
+    for (final key in [
+      'thumbnail',
+      'thumbnail_url',
+      'artwork_url',
+      'artwork',
+      'cover_url',
+      'cover',
+      'image',
+      'thumbnails',
+    ]) {
+      final url = read(value[key]);
+      if (url != null) return url;
+    }
+    return null;
+  }
+
+  String _artistOf(Map<String, dynamic> track) {
+    final artist = track['artist'];
+    if (artist is Map) {
+      return (_asMap(artist)['name'] ?? _asMap(artist)['title'] ?? '')
+          .toString();
+    }
+    if (artist is List) return artist.map((value) => '$value').join(', ');
+    return (artist ?? track['channel'] ?? track['uploader'] ?? '').toString();
+  }
+
+  String _albumOf(Map<String, dynamic> track) {
+    final album = track['album'] ?? track['album_title'];
+    if (album is Map) {
+      return (_asMap(album)['title'] ?? _asMap(album)['name'] ?? '').toString();
+    }
+    return album?.toString() ?? '';
+  }
+
+  String _fileTitle(RemoteFile file) => file.path
+      .split(RegExp(r'[/\\]'))
+      .last
+      .replaceAll(
+        RegExp(r'\.(mp3|webm|m4a|wav|flac|ogg)$', caseSensitive: false),
+        '',
+      );
+
+  Map<String, dynamic>? _trackFromFile(RemoteFile file) {
+    final filename = _normalizeName(_fileTitle(file));
+    if (filename.isEmpty) return null;
+    for (final track in _allLibraryTracks) {
+      final title = _normalizeName(track['title']?.toString() ?? '');
+      if (title.isNotEmpty &&
+          (filename.contains(title) || title.contains(filename))) {
+        return track;
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic> _trackForFile(RemoteFile file) =>
+      _trackFromFile(file) ??
+      <String, dynamic>{
+        'id': '',
+        'title': _fileTitle(file),
+        'path': file.path,
+        'url': file.path,
+        'downloaded': true,
+      };
+
+  _LibraryEntry _downloadEntry(RemoteFile file) {
+    final track = _trackFromFile(file);
+    return _LibraryEntry(
+      kind: _LibraryEntryKind.download,
+      id: file.path,
+      title: track?['title']?.toString() ?? _fileTitle(file),
+      type: 'Download',
+      meta: file.sizeLabel,
+      artworkUrl: track == null ? null : _artworkUrl(track),
+      track: _trackForFile(file),
+      file: file,
+    );
+  }
+
+  _LibraryEntry _playlistEntry(Map<String, dynamic> playlist) {
+    final id = playlist['id']?.toString() ?? '';
+    final extra = _extras[id];
+    final tracks = _tracksByPlaylist[id] ?? const <Map<String, dynamic>>[];
+    final total =
+        extra?.total ??
+        _asNum(playlist['track_count'])?.toInt() ??
+        tracks.length;
+    final kind = (playlist['kind'] ?? playlist['type'] ?? '')
+        .toString()
+        .toLowerCase();
+    final isAuto =
+        playlist['is_auto'] == true ||
+        playlist['auto'] == true ||
+        playlist['is_mix'] == true ||
+        kind.contains('auto');
+    return _LibraryEntry(
+      kind: _LibraryEntryKind.playlist,
+      id: id,
+      title: playlist['title']?.toString() ?? 'Playlist',
+      type: isAuto ? 'Auto playlist' : 'Playlist',
+      meta: '$total ${total == 1 ? 'track' : 'tracks'}',
+      artworkUrl: _artworkUrl(playlist),
+      playlist: playlist,
+      tracks: tracks,
+    );
+  }
+
+  _LibraryEntry _songEntry(Map<String, dynamic> track) {
+    final artist = _artistOf(track);
+    final duration = _formatDuration(
+      track['duration_secs'] ?? track['duration'],
+    );
+    return _LibraryEntry(
+      kind: _LibraryEntryKind.song,
+      id: track['id']?.toString() ?? track['url']?.toString() ?? '',
+      title: track['title']?.toString() ?? 'Sin título',
+      type: 'Song',
+      meta: <String>[
+        if (artist.isNotEmpty) artist,
+        if (duration.isNotEmpty) duration,
+      ].join(' · '),
+      artworkUrl: _artworkUrl(track),
+      track: track,
+    );
+  }
+
+  List<_LibraryEntry> _albumEntries(List<Map<String, dynamic>> source) {
+    final groups = <String, List<Map<String, dynamic>>>{};
+    for (final track in source) {
+      final album = _albumOf(track).trim();
+      if (album.isNotEmpty) (groups[album] ??= []).add(track);
+    }
+    return groups.entries.map((group) {
+      final artwork = group.value
+          .map(_artworkUrl)
+          .whereType<String>()
+          .firstOrNull;
+      return _LibraryEntry(
+        kind: _LibraryEntryKind.album,
+        id: 'album:${group.key.toLowerCase()}',
+        title: group.key,
+        type: 'Album',
+        meta:
+            '${group.value.length} '
+            '${group.value.length == 1 ? 'song' : 'songs'}',
+        artworkUrl: artwork,
+        tracks: group.value,
+      );
+    }).toList();
+  }
+
+  List<_LibraryEntry> _artistEntries(List<Map<String, dynamic>> source) {
+    final groups = <String, List<Map<String, dynamic>>>{};
+    for (final track in source) {
+      final artist = _artistOf(track).trim();
+      if (artist.isNotEmpty) (groups[artist] ??= []).add(track);
+    }
+    return groups.entries.map((group) {
+      final artwork = group.value
+          .map(_artworkUrl)
+          .whereType<String>()
+          .firstOrNull;
+      return _LibraryEntry(
+        kind: _LibraryEntryKind.artist,
+        id: 'artist:${group.key.toLowerCase()}',
+        title: group.key,
+        type: 'Artist',
+        meta:
+            '${group.value.length} '
+            '${group.value.length == 1 ? 'song' : 'songs'}',
+        artworkUrl: artwork,
+        tracks: group.value,
+      );
+    }).toList();
+  }
+
+  List<Map<String, dynamic>> _tracksForCollection(_LibraryEntry entry) {
+    final tracks = _allLibraryTracks;
+    final filtered = switch (entry.kind) {
+      _LibraryEntryKind.album =>
+        tracks.where((track) => _albumOf(track) == entry.title).toList(),
+      _LibraryEntryKind.artist =>
+        tracks.where((track) => _artistOf(track) == entry.title).toList(),
+      _ => entry.tracks,
+    };
+    return filtered.isEmpty ? entry.tracks : filtered;
+  }
+
+  List<_LibraryEntry> _activityEntries() {
+    final allTracks = _allLibraryTracks;
+    final visibleTracks = _visibleTracks(allTracks);
+    final songTracks = allTracks.isEmpty
+        ? _visibleTracks(_files.map(_trackForFile).toList())
+        : visibleTracks;
+    final songs = songTracks.map(_songEntry).toList();
+    final playlists = _visiblePlaylists().map(_playlistEntry).toList();
+    return switch (_tab) {
+      LibraryTab.downloads => _files.map(_downloadEntry).toList(),
+      LibraryTab.mixes => playlists,
+      LibraryTab.songs => songs,
+      LibraryTab.albums => _albumEntries(visibleTracks),
+      LibraryTab.artists => _artistEntries(visibleTracks),
+      null => <_LibraryEntry>[
+        ...playlists,
+        ..._albumEntries(visibleTracks),
+        ..._artistEntries(visibleTracks),
+        ...songs,
+      ].take(60).toList(),
+    };
+  }
+
+  void _openEntry(_LibraryEntry entry) {
+    switch (entry.kind) {
+      case _LibraryEntryKind.playlist:
+        if (entry.id.isNotEmpty) {
+          _openPlaylist(entry.id);
+        } else {
+          _message('Esta playlist todavía no tiene un detalle disponible.');
+        }
+      case _LibraryEntryKind.album || _LibraryEntryKind.artist:
+        setState(() => _collectionDetail = entry);
+      case _LibraryEntryKind.song:
+        final track = entry.track;
+        if (track != null) selectTrack(track);
+      case _LibraryEntryKind.download:
+        final track = entry.track;
+        if ((track?['id']?.toString() ?? '').isNotEmpty) {
+          selectTrack(track!);
+        } else {
+          _message('${entry.title} está disponible en Descargas.');
+        }
+    }
+  }
+
+  Future<void> _showPlaylistExportSheet(Map<String, dynamic> playlist) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              minTileHeight: context.metrics.touchTarget,
+              leading: const Icon(Icons.code),
+              title: const Text('Exportar JSON'),
+              onTap: () => Navigator.pop(sheetContext, 'json'),
+            ),
+            ListTile(
+              minTileHeight: context.metrics.touchTarget,
+              leading: const Icon(Icons.playlist_play),
+              title: const Text('Exportar M3U'),
+              onTap: () => Navigator.pop(sheetContext, 'm3u'),
+            ),
+            ListTile(
+              minTileHeight: context.metrics.touchTarget,
+              leading: const Icon(Icons.save_alt),
+              title: const Text('Guardar en la biblioteca'),
+              onTap: () => Navigator.pop(sheetContext, 'files'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'files') {
+      await _exportPlaylistFiles(playlist: playlist);
+    } else {
+      await _exportPlaylistText(choice, playlist: playlist);
+    }
+  }
+
+  Future<void> _onPlaylistAction(
+    _PlaylistAction action,
+    _LibraryEntry entry,
+  ) async {
+    switch (action) {
+      case _PlaylistAction.import:
+        await _showImportSheet();
+      case _PlaylistAction.open || _PlaylistAction.edit:
+        if (entry.id.isNotEmpty) await _openPlaylist(entry.id);
+      case _PlaylistAction.export:
+        final playlist = entry.playlist;
+        if (playlist != null) await _showPlaylistExportSheet(playlist);
+    }
+  }
+
+  Widget _entryMenu(_LibraryEntry entry) {
+    if (entry.kind == _LibraryEntryKind.playlist) {
+      return PopupMenuButton<_PlaylistAction>(
+        tooltip: 'Acciones de ${entry.title}',
+        onSelected: (action) => _onPlaylistAction(action, entry),
+        itemBuilder: (context) => const [
+          PopupMenuItem(
+            value: _PlaylistAction.import,
+            child: ListTile(
+              leading: Icon(Icons.add),
+              title: Text('Importar'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+          PopupMenuItem(
+            value: _PlaylistAction.open,
+            child: ListTile(
+              leading: Icon(Icons.open_in_new),
+              title: Text('Abrir'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+          PopupMenuItem(
+            value: _PlaylistAction.edit,
+            child: ListTile(
+              leading: Icon(Icons.edit_outlined),
+              title: Text('Editar'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+          PopupMenuItem(
+            value: _PlaylistAction.export,
+            child: ListTile(
+              leading: Icon(Icons.ios_share),
+              title: Text('Exportar'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+        ],
+      );
+    }
+    if (entry.kind == _LibraryEntryKind.song && entry.track != null) {
+      final track = entry.track!;
+      return PopupMenuButton<_TrackAction>(
+        tooltip: 'Acciones de ${entry.title}',
+        onSelected: (action) => _openTrackSheet(action, track),
+        itemBuilder: (context) => [
+          for (final action in _TrackAction.values)
+            PopupMenuItem<_TrackAction>(
+              value: action,
+              child: Row(
+                children: [
+                  Icon(action.icon, size: 18),
+                  const SizedBox(width: 8),
+                  Text(action.label),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
+    return PopupMenuButton<String>(
+      tooltip: 'Acciones de ${entry.title}',
+      onSelected: (action) {
+        if (action == 'import') {
+          _showImportSheet();
+        } else {
+          _openEntry(entry);
+        }
+      },
+      itemBuilder: (context) => const [
+        PopupMenuItem(value: 'open', child: Text('Abrir')),
+        PopupMenuItem(value: 'import', child: Text('Importar')),
+      ],
+    );
+  }
+
+  void _showRecentActivity() {
+    _searchDebounce?.cancel();
+    _searchController.clear();
+    setState(() {
+      _tab = null;
+      _searchOpen = false;
+      _collectionDetail = null;
+    });
+    _load();
+  }
+
+  void _toggleSearch() {
+    if (_searchOpen) {
+      _searchDebounce?.cancel();
+      _searchController.clear();
+      setState(() => _searchOpen = false);
+      _load();
+      return;
+    }
+    setState(() => _searchOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocusNode.requestFocus();
+    });
+  }
+
   @override
   Widget build(BuildContext context) =>
       JuicyAppearanceScope(child: _buildContent(context));
 
   Widget _buildContent(BuildContext context) {
     final theme = Theme.of(context);
-    final m = context.metrics;
     if (_playlistDetail != null) return _buildPlaylistDetail(theme);
+    if (_collectionDetail != null) return _buildCollectionDetail(theme);
     if (_tagTracks != null) return _buildTagTracks(theme);
 
     int? visibleCount;
@@ -2134,10 +2693,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final playlists = _visiblePlaylistsFromSearch();
       final tracks = _visibleTracks(_searchTracks);
       visibleCount = playlists.length + tracks.length + _searchTags.length;
-      totalCount = _searchPlaylists.length +
-          _searchTracks.length +
-          _searchTags.length;
+      totalCount =
+          _searchPlaylists.length + _searchTracks.length + _searchTags.length;
     }
+    final entries = _activityEntries();
 
     return Scaffold(
       body: SafeArea(
@@ -2145,124 +2704,219 @@ class _LibraryScreenState extends State<LibraryScreen> {
           children: [
             _buildHeader(theme),
             if (_progress != null) _progressCard(theme),
-            JuicySearchField(
-              controller: _searchController,
-              hintText: 'Buscar en tu biblioteca…',
-              onChanged: (_) => _onSearchChanged(),
-              onClear: () {
-                _searchDebounce?.cancel();
-                _searchController.clear();
-                _load();
-              },
+            AnimatedSize(
+              duration: context.motionDuration(context.motion.fast),
+              curve: context.motion.easeOut,
+              child: _searchOpen
+                  ? Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: JuicySearchField(
+                        controller: _searchController,
+                        focusNode: _searchFocusNode,
+                        hintText: 'Buscar en tu biblioteca…',
+                        onChanged: (_) => _onSearchChanged(),
+                        onClear: () {
+                          _searchDebounce?.cancel();
+                          _searchController.clear();
+                          _load();
+                        },
+                      ),
+                    )
+                  : const SizedBox(width: double.infinity),
             ),
-            Divider(
-              height: m.md,
-              thickness: 1,
-              indent: m.md,
-              endIndent: m.md,
-              color: theme.colorScheme.outlineVariant,
-            ),
-            if (_query.isEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                child: SegmentedButton<LibraryTab>(
-                  segments: const [
-                    ButtonSegment(
-                      value: LibraryTab.mixes,
-                      label: Text('Playlists'),
-                      icon: Icon(Icons.queue_music),
-                    ),
-                    ButtonSegment(
-                      value: LibraryTab.songs,
-                      label: Text('Canciones'),
-                      icon: Icon(Icons.audiotrack),
-                    ),
-                    ButtonSegment(
-                      value: LibraryTab.tags,
-                      label: Text('Etiquetas'),
-                      icon: Icon(Icons.label),
-                    ),
-                  ],
-                  selected: {_tab},
-                  onSelectionChanged: (values) {
-                    setState(() => _tab = values.first);
-                    _load();
-                  },
-                ),
-              ),
-            _filterRow(visible: visibleCount, total: totalCount),
+            if (_query.isEmpty) _buildTypeChips(theme),
+            if (_filters.isActive)
+              _filterRow(visible: visibleCount, total: totalCount),
+            _buildActivityHeading(theme),
             Expanded(
               child: RefreshIndicator(
                 onRefresh: _load,
-                child: _buildBody(theme),
+                child: _buildBody(theme, entries),
               ),
             ),
           ],
         ),
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _showImportSheet,
+        tooltip: 'Nuevo: importar música',
+        icon: const Icon(Icons.add),
+        label: const Text('New'),
+      ),
     );
   }
 
+  Widget _headerIcon({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) => IconButton(
+    tooltip: tooltip,
+    onPressed: onPressed,
+    icon: Icon(icon),
+    style: IconButton.styleFrom(
+      minimumSize: Size.square(context.metrics.touchTarget),
+      maximumSize: Size.square(context.metrics.touchTarget),
+    ),
+  );
+
   Widget _buildHeader(ThemeData theme) {
-    final scheme = theme.colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
       child: Row(
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(context.metrics.cardRadius),
-            child: Image.asset(
-              'assets/images/logo.png',
-              width: 44,
-              height: 44,
-              fit: BoxFit.cover,
-            ),
-          ),
-          const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Biblioteca',
-                  style: theme.textTheme.headlineSmall
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                Text(
-                  'Ordena, enriquece y ten lista tu música',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: scheme.onSurfaceVariant),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+            child: Text(
+              'Library',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.5,
+              ),
             ),
           ),
-          const SizedBox(width: 8),
-          FilledButton.icon(
-            onPressed: _showImportSheet,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Importar'),
+          _headerIcon(
+            tooltip: 'Actividad reciente',
+            icon: Icons.history_rounded,
+            onPressed: _showRecentActivity,
+          ),
+          _headerIcon(
+            tooltip: _searchOpen ? 'Cerrar búsqueda' : 'Buscar en Library',
+            icon: _searchOpen ? Icons.close_rounded : Icons.search_rounded,
+            onPressed: _toggleSearch,
+          ),
+          Semantics(
+            image: true,
+            label: 'Juicy Crush',
+            child: Container(
+              width: context.metrics.touchTarget,
+              height: context.metrics.touchTarget,
+              alignment: Alignment.center,
+              child: ClipOval(
+                child: Image.asset(
+                  'assets/images/logo.png',
+                  width: 36,
+                  height: 36,
+                  fit: BoxFit.cover,
+                ),
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildBody(ThemeData theme) {
+  Widget _buildTypeChips(ThemeData theme) {
+    const tabs = <(LibraryTab, String)>[
+      (LibraryTab.downloads, 'Downloads'),
+      (LibraryTab.mixes, 'Playlists'),
+      (LibraryTab.songs, 'Songs'),
+      (LibraryTab.albums, 'Albums'),
+      (LibraryTab.artists, 'Artists'),
+    ];
+    final scheme = theme.colorScheme;
+    return SizedBox(
+      height: 56,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        itemCount: tabs.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final tab = tabs[index].$1;
+          final selected = _tab == tab;
+          return SizedBox(
+            height: context.metrics.touchTarget,
+            child: ChoiceChip(
+              label: Text(tabs[index].$2),
+              selected: selected,
+              showCheckmark: false,
+              onSelected: (value) => setState(() => _tab = value ? tab : null),
+              backgroundColor: Colors.transparent,
+              selectedColor: scheme.inverseSurface,
+              side: BorderSide(
+                color: selected ? Colors.transparent : scheme.outlineVariant,
+              ),
+              labelStyle: theme.textTheme.labelLarge?.copyWith(
+                color: selected ? scheme.onInverseSurface : scheme.onSurface,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              materialTapTargetSize: MaterialTapTargetSize.padded,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildActivityHeading(ThemeData theme) {
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _query.isEmpty ? 'Recent activity' : 'Search results',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: _filters.isActive
+                ? 'Filtros activos (${_filters.active.length})'
+                : 'Filtrar biblioteca',
+            onPressed: _openFilters,
+            icon: Badge(
+              isLabelVisible: _filters.isActive,
+              label: Text('${_filters.active.length}'),
+              child: const Icon(Icons.tune_rounded),
+            ),
+            style: IconButton.styleFrom(
+              minimumSize: Size.square(context.metrics.touchTarget),
+              foregroundColor: _filters.isActive
+                  ? scheme.primary
+                  : scheme.onSurfaceVariant,
+            ),
+          ),
+          if (_query.isEmpty)
+            IconButton(
+              tooltip: _isGrid ? 'Ver como lista' : 'Ver como cuadrícula',
+              onPressed: () => setState(() => _isGrid = !_isGrid),
+              icon: Icon(
+                _isGrid ? Icons.view_list_rounded : Icons.grid_view_rounded,
+              ),
+              style: IconButton.styleFrom(
+                minimumSize: Size.square(context.metrics.touchTarget),
+                foregroundColor: scheme.onSurfaceVariant,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody(ThemeData theme, List<_LibraryEntry> entries) {
     final m = context.metrics;
     if (_error != null) {
-      return _empty(
-        theme,
-        Icons.cloud_off,
-        _error!,
-        ctaLabel: 'Reintentar',
-        cta: _load,
+      return _scrollableEmpty(
+        _empty(
+          theme,
+          Icons.cloud_off,
+          _error!,
+          ctaLabel: 'Reintentar',
+          cta: _load,
+        ),
       );
     }
     if (_loading &&
         _playlists.isEmpty &&
         _files.isEmpty &&
+        _catalogTracks.isEmpty &&
         _searchTracks.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -2272,19 +2926,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final tracks = _visibleTracks(_searchTracks);
       final tags = _searchTags.whereType<Map<String, dynamic>>().toList();
       if (playlists.isEmpty && tracks.isEmpty && tags.isEmpty) {
-        return _empty(
-          theme,
-          Icons.search_off,
-          'No encontramos nada para "$_query"',
-          ctaLabel: 'Limpiar búsqueda',
-          cta: () {
-            _searchController.clear();
-            _load();
-          },
+        return _scrollableEmpty(
+          _empty(
+            theme,
+            Icons.search_off,
+            'No encontramos nada para "$_query"',
+            ctaLabel: 'Limpiar búsqueda',
+            cta: () {
+              _searchController.clear();
+              _load();
+            },
+          ),
         );
       }
       return ListView(
-        padding: EdgeInsets.fromLTRB(m.md, m.xs, m.md, m.xl),
+        padding: EdgeInsets.fromLTRB(m.md, m.xs, m.md, 96),
         children: [
           if (playlists.isNotEmpty) ...[
             _sectionTitle(theme, 'Playlists'),
@@ -2310,73 +2966,206 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
 
-    switch (_tab) {
-      case LibraryTab.mixes:
-        final playlists = _visiblePlaylists();
-        if (playlists.isEmpty) {
-          return _empty(
-            theme,
-            Icons.queue_music,
-            _playlists.isEmpty
-                ? 'Aún no tienes playlists. Importa la primera.'
-                : 'Ninguna playlist cumple estos filtros.',
-            ctaLabel: _playlists.isEmpty ? 'Importar playlist' : 'Limpiar filtros',
-            cta: _playlists.isEmpty ? _importPlaylist : _clearFilters,
-          );
-        }
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: playlists.map((p) => _playlistCard(p, theme)).toList(),
-        );
-      case LibraryTab.songs:
-        if (_files.isEmpty) {
-          return _empty(
-            theme,
-            Icons.audiotrack,
-            'Aún no hay archivos en tu biblioteca.',
-            ctaLabel: 'Importar archivos',
-            cta: _importLocalFiles,
-          );
-        }
-        return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          itemCount: _files.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 4),
-          itemBuilder: (context, index) {
-            final file = _files[index];
-            final name = file.path.split('/').last;
-            return Card(
-              color: theme.colorScheme.surfaceContainer,
-              elevation: 0,
-              child: ListTile(
-                dense: true,
-                leading: Icon(Icons.audiotrack,
-                    color: theme.colorScheme.onSurfaceVariant),
-                title: Text(name,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text(file.sizeLabel),
-              ),
-            );
-          },
-        );
-      case LibraryTab.tags:
-        if (_tags.isEmpty) {
-          return _empty(
-            theme,
-            Icons.label_outline,
-            'Todavía no hay etiquetas.',
-            ctaLabel: 'Ver playlists',
-            cta: () => setState(() => _tab = LibraryTab.mixes),
-          );
-        }
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(m.md, m.xs, m.md, m.xl),
-          child: TagChipList(
-            entries: tagEntries(_tags),
-            onTap: (tag) => _openTag(tag.raw),
-          ),
-        );
+    if (entries.isEmpty) {
+      final hasFilters = _filters.isActive;
+      final emptyText = switch (_tab) {
+        LibraryTab.downloads => 'Aún no hay descargas en tu biblioteca.',
+        LibraryTab.mixes => 'Aún no tienes playlists. Importa la primera.',
+        LibraryTab.songs => 'Aún no hay canciones en tu biblioteca.',
+        LibraryTab.albums => 'No encontramos álbumes con estos datos.',
+        LibraryTab.artists => 'No encontramos artistas con estos datos.',
+        null => 'Tu actividad reciente aparecerá aquí.',
+      };
+      return _scrollableEmpty(
+        _empty(
+          theme,
+          hasFilters
+              ? Icons.filter_alt_off_outlined
+              : Icons.library_music_outlined,
+          hasFilters ? 'Nada cumple estos filtros.' : emptyText,
+          ctaLabel: hasFilters ? 'Limpiar filtros' : '+ New',
+          cta: hasFilters ? _clearFilters : _showImportSheet,
+        ),
+      );
     }
+
+    return AnimatedSwitcher(
+      duration: context.motionDuration(context.motion.fast),
+      switchInCurve: context.motion.easeOut,
+      switchOutCurve: context.motion.easeInOut,
+      child: _isGrid ? _activityGrid(entries) : _activityList(entries),
+    );
+  }
+
+  Widget _scrollableEmpty(Widget child) => LayoutBuilder(
+    builder: (context, constraints) => SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: constraints.maxHeight),
+        child: child,
+      ),
+    ),
+  );
+
+  Widget _activityList(List<_LibraryEntry> entries) => ListView.separated(
+    key: ValueKey('activity-list-${_tab?.name ?? 'recent'}'),
+    physics: const AlwaysScrollableScrollPhysics(),
+    padding: const EdgeInsets.fromLTRB(16, 4, 8, 96),
+    itemCount: entries.length,
+    separatorBuilder: (_, _) => const SizedBox(height: 4),
+    itemBuilder: (context, index) => _activityRow(entries[index]),
+  );
+
+  Widget _activityRow(_LibraryEntry entry) {
+    final theme = Theme.of(context);
+    return Semantics(
+      container: true,
+      button: true,
+      label: 'Abrir ${entry.title}, ${entry.subtitle}',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => _openEntry(entry),
+          borderRadius: BorderRadius.circular(context.metrics.cardRadius),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 80),
+            child: Row(
+              children: [
+                JuicyArtwork(
+                  url: entry.artworkUrl,
+                  size: 64,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        entry.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _entryMenu(entry),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _activityGrid(List<_LibraryEntry> entries) => LayoutBuilder(
+    builder: (context, constraints) {
+      final columns = constraints.maxWidth >= 1100
+          ? 6
+          : constraints.maxWidth >= 850
+          ? 5
+          : constraints.maxWidth >= 650
+          ? 4
+          : constraints.maxWidth >= 440
+          ? 3
+          : 2;
+      final itemWidth =
+          (constraints.maxWidth - 32 - (columns - 1) * 16) / columns;
+      final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+      final footerHeight = 88 * textScale;
+      return GridView.builder(
+        key: ValueKey('activity-grid-${_tab?.name ?? 'recent'}'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          crossAxisSpacing: 16,
+          mainAxisSpacing: 20,
+          childAspectRatio: itemWidth / (itemWidth + footerHeight),
+        ),
+        itemCount: entries.length,
+        itemBuilder: (context, index) => _activityGridCard(entries[index]),
+      );
+    },
+  );
+
+  Widget _activityGridCard(_LibraryEntry entry) {
+    final theme = Theme.of(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    return Semantics(
+      container: true,
+      button: true,
+      label: 'Abrir ${entry.title}, ${entry.subtitle}',
+      child: InkWell(
+        onTap: () => _openEntry(entry),
+        borderRadius: BorderRadius.circular(context.metrics.cardRadius),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(
+              aspectRatio: 1,
+              child: LayoutBuilder(
+                builder: (context, constraints) => JuicyArtwork(
+                  url: entry.artworkUrl,
+                  size: constraints.maxWidth,
+                  borderRadius: BorderRadius.circular(
+                    context.metrics.cardRadius,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: context.metrics.touchTarget * textScale,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        entry.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: context.metrics.touchTarget,
+                    height: context.metrics.touchTarget,
+                    child: _entryMenu(entry),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              entry.subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   List<Map<String, dynamic>> _visiblePlaylistsFromSearch() {
@@ -2397,83 +3186,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _sectionTitle(ThemeData theme, String text) => Padding(
-        padding: EdgeInsets.only(bottom: context.metrics.xs),
-        child: Text(
-          text,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
+    padding: EdgeInsets.only(bottom: context.metrics.xs),
+    child: Text(
+      text,
+      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+    ),
+  );
 
-  Widget _playlistCard(dynamic value, ThemeData theme) {
-    final map = _asMap(value);
-    final scheme = theme.colorScheme;
-    final id = map['id']?.toString() ?? '';
-    final extra = _extras[id];
-    final isMix = map['is_mix'] == true ||
-        (map['title']?.toString().toLowerCase().contains('mix') ?? false);
-    final downloaded = extra?.downloadLabel ?? 'Descargas';
-    final fully = extra?.fullyDownloaded ?? false;
-    return Card(
-      color: scheme.surfaceContainer,
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 8),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(context.metrics.cardRadius),
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(context.metrics.xs),
-          child: Stack(
-            alignment: Alignment.bottomRight,
-            children: [
-              JuicyArtwork(
-                url: map['thumbnail']?.toString(),
-                size: 48,
-                borderRadius: BorderRadius.circular(context.metrics.xs),
-              ),
-              if (isMix)
-                Container(
-                  padding: const EdgeInsets.all(2),
-                  color: scheme.primaryContainer,
-                  child: Icon(Icons.graphic_eq,
-                      size: 12, color: scheme.onPrimaryContainer),
-                ),
-            ],
-          ),
-        ),
-        title: Text(
-          map['title']?.toString() ?? '',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        subtitle: Text(
-          extra?.rangeLabel ?? '${map['track_count'] ?? 0} pistas',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        trailing: Chip(
-          avatar: Icon(
-            fully ? Icons.download_done : Icons.download_outlined,
-            size: 14,
-          ),
-          label: Text(downloaded),
-          backgroundColor:
-              fully ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-          labelStyle: TextStyle(
-            color: fully ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
-            fontSize: 11,
-          ),
-        ),
-        onTap: () => _openPlaylist(id),
-      ),
-    );
-  }
+  Widget _playlistCard(dynamic value, ThemeData theme) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: _activityRow(_playlistEntry(_asMap(value))),
+  );
 
   Widget _empty(
     ThemeData theme,
@@ -2515,6 +3238,59 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  Widget _buildCollectionDetail(ThemeData theme) {
+    final entry = _collectionDetail!;
+    final allTracks = _tracksForCollection(entry);
+    final tracks = _visibleTracks(allTracks);
+    return Scaffold(
+      appBar: AppBar(
+        leading: BackButton(
+          onPressed: () => setState(() => _collectionDetail = null),
+        ),
+        title: Row(
+          children: [
+            JuicyArtwork(
+              url: entry.artworkUrl,
+              size: 40,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                entry.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            _filterRow(visible: tracks.length, total: allTracks.length),
+            Expanded(
+              child: tracks.isEmpty
+                  ? _empty(
+                      theme,
+                      Icons.music_off,
+                      'Ninguna canción cumple estos filtros.',
+                      ctaLabel: 'Limpiar filtros',
+                      cta: _clearFilters,
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                      children: tracks
+                          .map((track) => _trackTile(track, theme))
+                          .toList(),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildPlaylistDetail(ThemeData theme) {
     final detail = _playlistDetail!;
     final id = detail['id']?.toString() ?? '';
@@ -2526,7 +3302,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(detail['title']?.toString() ?? 'Playlist', maxLines: 1),
-        leading: BackButton(onPressed: () => setState(() => _playlistDetail = null)),
+        leading: BackButton(
+          onPressed: () => setState(() => _playlistDetail = null),
+        ),
         actions: [
           IconButton(
             tooltip: 'Sincronizar',
@@ -2606,12 +3384,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
               child: Row(
                 children: [
-                  Icon(Icons.swap_vert, size: 14, color: scheme.onSurfaceVariant),
+                  Icon(
+                    Icons.swap_vert,
+                    size: 14,
+                    color: scheme.onSurfaceVariant,
+                  ),
                   const SizedBox(width: 4),
                   Text(
                     'Arrastra o usa las flechas · el orden se guarda solo',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ],
               ),
@@ -2632,8 +3415,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   : ReorderableListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                       itemCount: tracks.length,
-                      onReorderItem: (oldIndex, newIndex) =>
-                          _reorderVisible(id, allTracks, tracks, oldIndex, newIndex),
+                      onReorderItem: (oldIndex, newIndex) => _reorderVisible(
+                        id,
+                        allTracks,
+                        tracks,
+                        oldIndex,
+                        newIndex,
+                      ),
                       itemBuilder: (context, index) {
                         final track = tracks[index];
                         final fullIndex = allTracks.indexWhere(
@@ -2644,9 +3432,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           theme,
                           key: ValueKey('${track['id']}-$index'),
                           reorderable: true,
-                          onMoveUp:
-                              fullIndex > 0 ? () => _moveTrack(id, fullIndex, -1) : null,
-                          onMoveDown: fullIndex >= 0 && fullIndex < allTracks.length - 1
+                          onMoveUp: fullIndex > 0
+                              ? () => _moveTrack(id, fullIndex, -1)
+                              : null,
+                          onMoveDown:
+                              fullIndex >= 0 && fullIndex < allTracks.length - 1
                               ? () => _moveTrack(id, fullIndex, 1)
                               : null,
                         );
@@ -2682,7 +3472,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     )
                   : ListView(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                      children: tracks.map((t) => _trackTile(t, theme)).toList(),
+                      children: tracks
+                          .map((t) => _trackTile(t, theme))
+                          .toList(),
                     ),
             ),
           ],

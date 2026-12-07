@@ -30,6 +30,8 @@ pub enum QualityProfile {
     Max,
     Optimized,
     Both,
+    /// WAV PCM sin pérdida (fase local).
+    Wav,
     Custom(String),
 }
 
@@ -40,13 +42,14 @@ impl QualityProfile {
             "max" | "best" | "0" => QualityProfile::Max,
             "optimized" | "opt" => QualityProfile::Optimized,
             "both" => QualityProfile::Both,
+            "wav" | "lossless" | "pcm" => QualityProfile::Wav,
             _ => QualityProfile::Custom(trimmed.to_string()),
         }
     }
 
     fn ytdlp_quality(&self) -> &str {
         match self {
-            QualityProfile::Max | QualityProfile::Both => "0",
+            QualityProfile::Max | QualityProfile::Both | QualityProfile::Wav => "0",
             QualityProfile::Optimized => "192K",
             QualityProfile::Custom(q) => q,
         }
@@ -69,6 +72,7 @@ impl QualityProfile {
         match self {
             QualityProfile::Max => "max",
             QualityProfile::Optimized => "optimized",
+            QualityProfile::Wav => "wav",
             QualityProfile::Both => "max + optimized",
             QualityProfile::Custom(q) => q,
         }
@@ -499,8 +503,13 @@ async fn download_one(
         cancelled: stopped(),
     };
     let stem = track.file_stem();
+    let ext = if matches!(opts.quality, QualityProfile::Wav) {
+        "wav"
+    } else {
+        "mp3"
+    };
     let primary_dir = opts.quality.primary_dir(&opts.out_dir);
-    let mp3 = primary_dir.join(format!("{}.mp3", stem));
+    let mp3 = primary_dir.join(format!("{}.{}", stem, ext));
 
     let optimized = opts.out_dir.join("optimized").join(format!("{}.mp3", stem));
     let optimized_ready = optimized.exists() && !opts.overwrite;
@@ -534,7 +543,7 @@ async fn download_one(
     args.push("bestaudio/best".into());
     args.push("-x".into());
     args.push("--audio-format".into());
-    args.push("mp3".into());
+    args.push(ext.to_string());
     args.push("--audio-quality".into());
     args.push(opts.quality.ytdlp_quality().to_string());
     args.push("--add-metadata".into());
@@ -647,7 +656,7 @@ async fn download_one(
                 rd.filter_map(Result::ok)
                     .find(|e| {
                         let name = e.file_name().to_string_lossy().into_owned();
-                        name.starts_with(&stem) && name.ends_with(".mp3")
+                        name.starts_with(&stem) && name.ends_with(&format!(".{}", ext))
                     })
                     .map(|e| e.path())
             });
@@ -715,6 +724,8 @@ mod tests {
             QualityProfile::Optimized
         );
         assert_eq!(QualityProfile::parse("both"), QualityProfile::Both);
+        assert_eq!(QualityProfile::parse("wav"), QualityProfile::Wav);
+        assert_eq!(QualityProfile::Wav.label(), "wav");
         assert_eq!(
             QualityProfile::parse("320K"),
             QualityProfile::Custom("320K".into())

@@ -48,7 +48,9 @@ fn noise(secs: f64) -> Vec<f32> {
     let mut state = 0x1234_5678u64; // semilla fija: reproducible
     (0..n)
         .map(|_| {
-            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
             (((state >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0) as f32
         })
         .collect()
@@ -78,8 +80,21 @@ fn dsp_from(samples: &[f32], track_id: &str, truncated: bool) -> analysis::Analy
     }
 }
 
-fn envelope(dsp: &analysis::AnalysisResult, lufs: Option<f64>, peak: Option<f64>, tier: u8) -> contract::AnalysisResult {
-    analysis::analysis_result_to_contract(dsp, "sha256-de-prueba", "uuid-de-prueba", 1_796_128_608, lufs, peak, tier)
+fn envelope(
+    dsp: &analysis::AnalysisResult,
+    lufs: Option<f64>,
+    peak: Option<f64>,
+    tier: u8,
+) -> contract::AnalysisResult {
+    analysis::analysis_result_to_contract(
+        dsp,
+        "sha256-de-prueba",
+        "uuid-de-prueba",
+        1_796_128_608,
+        lufs,
+        peak,
+        tier,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -93,7 +108,10 @@ fn exp1_bpm_pulses_90_120_128_174() {
             analysis::detect_onsets_and_bpm(&samples, analysis::DEFAULT_SAMPLE_RATE);
         let bpm = bpm.unwrap_or_else(|| panic!("BPM indeterminado para {expected}"));
         let rel_error = (bpm - expected).abs() / expected;
-        assert!(rel_error <= 0.03, "BPM={bpm} esperado={expected} error={rel_error:.3}");
+        assert!(
+            rel_error <= 0.03,
+            "BPM={bpm} esperado={expected} error={rel_error:.3}"
+        );
         assert!(confidence >= 0.6, "confianza={confidence} para {expected}");
         let peaks = analysis::compute_peaks(&samples, 200);
         assert_eq!(peaks.len(), 200);
@@ -113,15 +131,33 @@ fn exp2_silence_publishes_null_with_reason_codes() {
     let out = envelope(&dsp, None, None, 0);
     assert!(out.fields.bpm.value.is_none());
     assert!(out.fields.key.value.is_none());
-    assert!(out.fields.bpm.reason_codes.iter().any(|c| c == contract::reason::SILENCE));
-    assert!(out.fields.key.reason_codes.iter().any(|c| c == contract::reason::KEY_UNDETERMINED));
+    assert!(out
+        .fields
+        .bpm
+        .reason_codes
+        .iter()
+        .any(|c| c == contract::reason::SILENCE));
+    assert!(out
+        .fields
+        .key
+        .reason_codes
+        .iter()
+        .any(|c| c == contract::reason::KEY_UNDETERMINED));
     assert!(out.fields.energy.value.is_none());
-    assert!(out.fields.energy.reason_codes.iter().any(|c| c == contract::reason::LUFS_UNAVAILABLE));
+    assert!(out
+        .fields
+        .energy
+        .reason_codes
+        .iter()
+        .any(|c| c == contract::reason::LUFS_UNAVAILABLE));
     assert_eq!(out.status, contract::AnalysisStatus::Partial);
     // §6 pide energy=1 con ENERGY_FLOOR: eso exige LUFS medido y en el suelo.
     let floor = contract::energy_from_lufs(Some(-40.0));
     assert_eq!(floor.value, Some(1.0));
-    assert!(floor.reason_codes.iter().any(|c| c == contract::reason::ENERGY_FLOOR));
+    assert!(floor
+        .reason_codes
+        .iter()
+        .any(|c| c == contract::reason::ENERGY_FLOOR));
 }
 
 // ---------------------------------------------------------------------------
@@ -135,12 +171,21 @@ fn exp3_pure_tone_does_not_invent_key_or_bpm() {
     // espera bpm=null, pero el novelty+autocorr actual reporta ~184.6 BPM con
     // confianza 0.98 para un tono estable. No se cambia el DSP en esta wave;
     // se fija el valor observado como guarda de regresión y se reporta.
-    let bpm = out.fields.bpm.value.expect("BPM Observado en tono puro (H-2)");
+    let bpm = out
+        .fields
+        .bpm
+        .value
+        .expect("BPM Observado en tono puro (H-2)");
     assert!((bpm - 184.6).abs() < 1.0, "BPM observado={bpm}");
     assert!(out.fields.bpm.confidence > 0.9);
     // El DSP no inventa tónica para el tono puro (kc≈0.0002): key=null.
     assert!(out.fields.key.value.is_none());
-    assert!(out.fields.key.reason_codes.iter().any(|c| c == contract::reason::KEY_UNDETERMINED));
+    assert!(out
+        .fields
+        .key
+        .reason_codes
+        .iter()
+        .any(|c| c == contract::reason::KEY_UNDETERMINED));
     assert!(out.fields.energy.value.is_none());
     assert!(out.fields.waveform.value.is_some());
     assert_eq!(out.fields.waveform.confidence, 1.0);
@@ -155,9 +200,18 @@ fn exp4_am_and_c_use_the_single_canonical_wheel() {
     let am = dsp_from(&chord(&[220.0, 261.63, 329.63], 2.0), "am", false);
     let c = dsp_from(&chord(&[261.63, 329.63, 392.0], 2.0), "c", false);
     // Rueda canónica: la que fija D-F1-13, con independencia del DSP.
-    assert_eq!(contract::camelot_of("Am", Some("minor")).camelot.as_deref(), Some("1A"));
-    assert_eq!(contract::camelot_of("C", Some("major")).camelot.as_deref(), Some("1B"));
-    assert_eq!(contract::camelot_of("8A", None).camelot.as_deref(), Some("8A"));
+    assert_eq!(
+        contract::camelot_of("Am", Some("minor")).camelot.as_deref(),
+        Some("1A")
+    );
+    assert_eq!(
+        contract::camelot_of("C", Some("major")).camelot.as_deref(),
+        Some("1B")
+    );
+    assert_eq!(
+        contract::camelot_of("8A", None).camelot.as_deref(),
+        Some("8A")
+    );
     assert_eq!(contract::CAMELOT_POLICY, "camelot-v1");
     // El DSP real se ejecuta y su salida se normaliza sin panic. DESVIACIÓN
     // CONOCIDA (H-3): estimate_key reporta D#/minor para Am y C/major con
@@ -170,7 +224,12 @@ fn exp4_am_and_c_use_the_single_canonical_wheel() {
             assert_eq!(value.camelot.len(), 2);
             assert!(value.camelot.ends_with('A') || value.camelot.ends_with('B'));
         } else {
-            assert!(out.fields.key.reason_codes.iter().any(|c| c == contract::reason::KEY_UNDETERMINED));
+            assert!(out
+                .fields
+                .key
+                .reason_codes
+                .iter()
+                .any(|c| c == contract::reason::KEY_UNDETERMINED));
         }
     }
 }
@@ -184,10 +243,16 @@ fn exp5_noise_degrades_without_inventing_values() {
     let out = envelope(&dsp, None, None, 2);
     assert_eq!(out.degraded_tier, 2);
     assert_eq!(out.status, contract::AnalysisStatus::Partial);
-    assert!(out.reason_codes_global.iter().any(|c| c == contract::reason::DEGRADED_KEY));
+    assert!(out
+        .reason_codes_global
+        .iter()
+        .any(|c| c == contract::reason::DEGRADED_KEY));
     assert!(out.overall_confidence <= 1.0);
     assert!((0.0..=1.0).contains(&out.overall_confidence));
-    assert!(out.fields.waveform.value.is_some(), "la onda real siempre se publica");
+    assert!(
+        out.fields.waveform.value.is_some(),
+        "la onda real siempre se publica"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +271,10 @@ fn exp6_over_90_minutes_marks_truncation() {
     ] {
         assert!(codes.iter().any(|c| c == contract::reason::TRUNCATED_90MIN));
     }
-    assert!(out.reason_codes_global.iter().any(|c| c == contract::reason::TRUNCATED_90MIN));
+    assert!(out
+        .reason_codes_global
+        .iter()
+        .any(|c| c == contract::reason::TRUNCATED_90MIN));
     // El tope real es 22_050 Hz * 90 * 60 muestras; la decodificación larga
     // se deja para QA en dispositivo (no se asignan 119 MB en el test).
     assert_eq!(SR * 90 * 60, 119_070_000);
@@ -243,11 +311,21 @@ fn exp7_manual_bpm_and_key_survive_reanalysis_and_force() {
     contract::merge_analysis_fields(&mut out.fields, fresh.fields);
     contract::finalize(&mut out);
     contract::apply_manual_overrides(&mut out, &overrides);
-    assert_eq!(out.fields.bpm.value, Some(999.0), "force no puede pisar al DJ");
+    assert_eq!(
+        out.fields.bpm.value,
+        Some(999.0),
+        "force no puede pisar al DJ"
+    );
     assert_eq!(out.fields.key.value.as_ref().unwrap().camelot, "8A");
     assert!(out.provenance.manual_wins);
-    assert_eq!(out.provenance.superseded_by.get("bpm").map(String::as_str), Some("user"));
-    assert!(out.reason_codes_global.iter().any(|c| c == contract::reason::MANUAL_OVERRIDE_PRESENT));
+    assert_eq!(
+        out.provenance.superseded_by.get("bpm").map(String::as_str),
+        Some("user")
+    );
+    assert!(out
+        .reason_codes_global
+        .iter()
+        .any(|c| c == contract::reason::MANUAL_OVERRIDE_PRESENT));
 }
 
 // ---------------------------------------------------------------------------
@@ -262,15 +340,30 @@ fn exp8_contract_shape_roundtrip_energy_anchors_and_idempotency() {
     assert_eq!(json["analyzer_version"], "juicy-analysis-rust-v2");
     assert_eq!(json["input_sha256"], "sha256-de-prueba");
     assert!(json["fields"]["energy"]["value"].is_null());
-    assert!(json["fields"]["energy"]["reason_codes"].as_array().unwrap().iter()
+    assert!(json["fields"]["energy"]["reason_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
         .any(|c| c == contract::reason::LUFS_UNAVAILABLE));
     let back: contract::AnalysisResult = serde_json::from_value(json).unwrap();
     assert_eq!(back, out);
 
     // Anclas -30→1, -14→6, -6→10. El coeficiente 9 de docs/f1/05:109 daría
     // 10.0 en -14; aquí prevalecen las anclas (H-1).
-    for (lufs, expected) in [(-40.0, 1.0), (-30.0, 1.0), (-22.0, 3.5), (-14.0, 6.0), (-10.0, 8.0), (-6.0, 10.0), (0.0, 10.0)] {
-        assert_eq!(contract::energy_from_lufs(Some(lufs)).value, Some(expected), "LUFS={lufs}");
+    for (lufs, expected) in [
+        (-40.0, 1.0),
+        (-30.0, 1.0),
+        (-22.0, 3.5),
+        (-14.0, 6.0),
+        (-10.0, 8.0),
+        (-6.0, 10.0),
+        (0.0, 10.0),
+    ] {
+        assert_eq!(
+            contract::energy_from_lufs(Some(lufs)).value,
+            Some(expected),
+            "LUFS={lufs}"
+        );
     }
     let (gain, codes) = contract::suggested_gain_db(Some(-14.0), None);
     assert_eq!(gain, Some(0.0));
@@ -283,9 +376,18 @@ fn exp8_contract_shape_roundtrip_energy_anchors_and_idempotency() {
     assert!(codes.iter().any(|c| c == contract::reason::TRUE_PEAK_HIGH));
 
     let key = contract::idempotency_key("abc", contract::ANALYZER_VERSION);
-    assert_eq!(key, contract::idempotency_key("abc", contract::ANALYZER_VERSION));
-    assert_ne!(key, contract::idempotency_key("abd", contract::ANALYZER_VERSION));
-    assert_eq!(contract::sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert_eq!(
+        key,
+        contract::idempotency_key("abc", contract::ANALYZER_VERSION)
+    );
+    assert_ne!(
+        key,
+        contract::idempotency_key("abd", contract::ANALYZER_VERSION)
+    );
+    assert_eq!(
+        contract::sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
     assert_eq!(contract::AnalysisRequest::default().buckets, 200);
     assert!(!contract::AnalysisRequest::default().wait);
     assert_eq!(contract::AnalysisRequest::default().fields.len(), 6);

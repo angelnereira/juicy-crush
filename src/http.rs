@@ -2868,8 +2868,8 @@ async fn delete_watch(State(st): State<Arc<AppState>>, Path(id): Path<String>) -
 }
 
 async fn check_watch(State(st): State<Arc<AppState>>) -> Json<Value> {
-    let new_tracks = run_watch_check(&st).await;
-    Json(json!({ "new_tracks": new_tracks }))
+    let (new_tracks, removed, reordered) = run_watch_check(&st).await;
+    Json(json!({ "new_tracks": new_tracks, "removed": removed, "reordered": reordered }))
 }
 
 fn download_body_from_request(request: Value) -> std::result::Result<DownloadBody, ApiError> {
@@ -3377,9 +3377,11 @@ async fn export_track_metadata(
     })))
 }
 
-async fn run_watch_check(st: &Arc<AppState>) -> usize {
+async fn run_watch_check(st: &Arc<AppState>) -> (usize, usize, bool) {
     let entries: Vec<WatchEntry> = st.store.snapshot().await.watch.values().cloned().collect();
     let mut total_new = 0usize;
+    let mut total_removed = 0usize;
+    let mut order_changed = false;
 
     for entry in entries {
         if !entry.enabled {
@@ -3423,11 +3425,21 @@ async fn run_watch_check(st: &Arc<AppState>) -> usize {
             let _ = download_all(&st.yt_dlp, &st.ffmpeg, &playlist, &dl_opts).await;
             total_new += new_tracks.len();
         }
+        let removed: Vec<String> = entry
+            .known_ids
+            .iter()
+            .filter(|id| !fresh.tracks.iter().any(|t| &t.id == *id))
+            .cloned()
+            .collect();
+        total_removed += removed.len();
         let ids: Vec<String> = fresh.tracks.iter().map(|t| t.id.clone()).collect();
+        if entry.known_ids != ids {
+            order_changed = true;
+        }
         let _ = st.store.update_watch(&entry.id, ids).await;
         let _ = st.store.upsert_playlist(&fresh).await;
     }
-    total_new
+    (total_new, total_removed, order_changed)
 }
 
 async fn watch_loop(st: Arc<AppState>, interval_secs: u64) {
@@ -3437,9 +3449,12 @@ async fn watch_loop(st: Arc<AppState>, interval_secs: u64) {
         ticker.tick().await;
         let count = st.store.snapshot().await.watch.len();
         if count > 0 {
-            let new_tracks = run_watch_check(&st).await;
-            if new_tracks > 0 {
-                eprintln!("# watch: {} pista(s) nueva(s) descargadas", new_tracks);
+            let (new_tracks, removed, reordered) = run_watch_check(&st).await;
+            if new_tracks > 0 || removed > 0 || reordered {
+                eprintln!(
+                    "# watch: +{} nuevas, -{} removidas, reordenado={}",
+                    new_tracks, removed, reordered
+                );
             }
         }
         if !st.charts.is_empty() || count > 0 {

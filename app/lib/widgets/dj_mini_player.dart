@@ -1,11 +1,9 @@
-// Mini-player de altura total ≤72 dp (inset incluido), sobre la NavigationBar y
-// visible en los 4 destinos. 2 acciones: play/pausa y expandir.
-// Estados: oculto (sin pista) | compacto | reproduciendo | pausado |
-// cargando | sin conexión (la hoja expandida es modal, no una barra alta).
 import 'package:flutter/material.dart';
 
 import '../design/design.dart';
+import 'juicy_artwork.dart';
 
+/// Mini-player global compacto: carátula, metadata, play/pausa y siguiente.
 class JuicyMiniPlayer extends StatelessWidget {
   const JuicyMiniPlayer({
     super.key,
@@ -14,6 +12,7 @@ class JuicyMiniPlayer extends StatelessWidget {
     required this.progress,
     this.onToggle,
     this.onExpand,
+    this.onNext,
     this.loading = false,
     this.offline = false,
   });
@@ -23,102 +22,164 @@ class JuicyMiniPlayer extends StatelessWidget {
   final double progress;
   final VoidCallback? onToggle;
   final VoidCallback? onExpand;
+  final VoidCallback? onNext;
   final bool loading;
   final bool offline;
 
   @override
   Widget build(BuildContext context) {
-    if (track == null) return const SizedBox.shrink();
-    final t = context.juicy;
-    final fraction = progress.clamp(0.0, 1.0);
-    final title = track!.title;
-    return Semantics(
-      container: true,
-      label: 'Mini-player: $title. '
-          '${playing ? 'reproduciendo' : 'pausado'}${offline ? ', sin conexión' : ''}',
-      child: SizedBox(
-        height: t.metrics.miniPlayerH,
-        child: Column(
-          children: <Widget>[
-            SizedBox(
-              height: t.metrics.progressH,
-              child: LinearProgressIndicator(
-                value: loading ? null : fraction,
-                color: t.colors.accentPlay,
-                backgroundColor: t.colors.surfaceContainerHigh,
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: t.metrics.s2),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.type.title.copyWith(
-                              color: t.colors.onSurface,
-                            ),
-                          ),
-                          Text(
-                            offline
-                                ? 'Sin conexión · disponible localmente'
-                                : loading
-                                    ? 'Preparando audio'
-                                    : _timeLabel(t, fraction),
-                            maxLines: 1,
-                            style: t.type.numeric(t.type.label).copyWith(
-                                  color: t.colors.onSurfaceVariant,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      key: const ValueKey('miniplayer-toggle'),
-                      tooltip: playing ? 'Pausar $title' : 'Reproducir $title',
-                      icon: Icon(
-                        playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                        size: t.metrics.icon,
-                      ),
-                      onPressed: onToggle,
-                    ),
-                    IconButton(
-                      key: const ValueKey('miniplayer-expand'),
-                      tooltip: 'Expandir reproductor',
-                      icon: Icon(
-                        Icons.expand_less_rounded,
-                        size: t.metrics.icon,
-                      ),
-                      onPressed: onExpand,
-                    ),
-                  ],
+    final current = track;
+    if (current == null) return const SizedBox.shrink();
+
+    final base = Theme.of(context);
+    final scheme = ColorScheme.fromSeed(
+      seedColor: Theme.of(context).colorScheme.primary,
+      brightness: Brightness.dark,
+    );
+    final fraction = progress.clamp(0.0, 1.0).toDouble();
+    final title = current.title;
+    final artist = current.artist?.trim().isNotEmpty == true
+        ? current.artist!.trim()
+        : 'Artista desconocido';
+    final playLabel = playing ? 'Pausar $title' : 'Reproducir $title';
+
+    return Theme(
+      data: base.copyWith(colorScheme: scheme),
+      child: Semantics(
+        container: true,
+        label:
+            'Mini-player: $title, $artist. '
+            '${playing ? 'Reproduciendo' : 'Pausado'}'
+            '${loading ? ', preparando audio' : ''}'
+            '${offline ? ', sin conexión' : ''}',
+        child: SizedBox(
+          height: context.juicy.metrics.miniPlayerH,
+          child: Column(
+            children: <Widget>[
+              SizedBox(
+                height: context.juicy.metrics.progressH,
+                child: Semantics(
+                  label: 'Progreso de la pista',
+                  value: '${(fraction * 100).round()} %',
+                  child: LinearProgressIndicator(
+                    value: loading ? null : fraction,
+                    minHeight: 2,
+                    color: scheme.primary,
+                    backgroundColor: scheme.surfaceContainerHighest,
+                  ),
                 ),
               ),
-            ),
-          ],
+              Expanded(
+                child: Material(
+                  color: scheme.surfaceContainerHighest,
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Semantics(
+                          button: true,
+                          label: 'Abrir ahora suena: $title',
+                          hint: 'Toca para abrir la pantalla de reproducción',
+                          child: InkWell(
+                            onTap: onExpand,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  Semantics(
+                                    image: true,
+                                    label: 'Carátula de $title',
+                                    child: JuicyArtwork(
+                                      url: current.artworkPath,
+                                      size: context.juicy.metrics.touchMin,
+                                      borderRadius: BorderRadius.circular(context.juicy.metrics.s1),
+                                    ),
+                                  ),
+                                  SizedBox(width: context.juicy.metrics.s3),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleSmall
+                                              ?.copyWith(
+                                                color: scheme.onSurface,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                        Text(
+                                          artist,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                color: scheme.onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Semantics(
+                        button: true,
+                        label: playLabel,
+                        child: IconButton(
+                          key: const ValueKey('miniplayer-toggle'),
+                          tooltip: playLabel,
+                          onPressed: onToggle,
+                          icon: Icon(
+                            playing
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            size: context.juicy.metrics.icon,
+                          ),
+                          color: scheme.onPrimary,
+                          style: IconButton.styleFrom(
+                            backgroundColor: scheme.primary,
+                            minimumSize: context.juicy.metrics.touchSize,
+                          ),
+                        ),
+                      ),
+                      if (onNext != null)
+                        Semantics(
+                          button: true,
+                          label: 'Siguiente pista',
+                          child: IconButton(
+                            key: const ValueKey('miniplayer-next'),
+                            tooltip: 'Siguiente pista',
+                            onPressed: onNext,
+                            icon: Icon(Icons.skip_next_rounded, size: context.juicy.metrics.icon),
+                            color: scheme.onSurface,
+                            style: IconButton.styleFrom(
+                              minimumSize: context.juicy.metrics.touchSize,
+                            ),
+                          ),
+                        ),
+                      SizedBox(width: context.juicy.metrics.s1),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
-  }
-
-  String _timeLabel(JuicyTokens t, double fraction) {
-    final total = track!.duration ?? Duration.zero;
-    final current = Duration(
-      milliseconds: (fraction * total.inMilliseconds).round(),
-    );
-    return '${_clock(current)} / ${_clock(total)}';
-  }
-
-  String _clock(Duration d) {
-    final minutes = d.inMinutes.toString();
-    final seconds = (d.inSeconds % 60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
   }
 }

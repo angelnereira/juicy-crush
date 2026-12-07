@@ -19,7 +19,8 @@ const MAX_BACKOFF_MS: u64 = 30_000;
 /// User-Agent único, explícitamente declarado como cliente no navegador.
 /// Se identifica como lo que es; no contiene `Mozilla`, `Chrome`, `Firefox`
 /// ni `Safari`.
-pub const DEFAULT_USER_AGENT: &str = "juicy-crush/0.1.0 (local-first music library; non-browser client)";
+pub const DEFAULT_USER_AGENT: &str =
+    "juicy-crush/0.1.0 (local-first music library; non-browser client)";
 
 /// Configuración de ritmo. Todos los campos son públicos y configurables.
 pub struct Pacing {
@@ -177,7 +178,10 @@ mod tests {
         assert_eq!(pacing.user_agent(), DEFAULT_USER_AGENT);
         let lower = pacing.user_agent().to_ascii_lowercase();
         for impersonation in ["mozilla", "chrome", "firefox", "safari", "applewebkit"] {
-            assert!(!lower.contains(impersonation), "UA suplanta {impersonation}");
+            assert!(
+                !lower.contains(impersonation),
+                "UA suplanta {impersonation}"
+            );
         }
     }
 

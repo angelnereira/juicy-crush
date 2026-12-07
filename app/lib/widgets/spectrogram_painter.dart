@@ -18,6 +18,15 @@ class SpectrogramData {
   final int height;
   final Uint8List pixels; // RGBA
 
+  /// Distingue un espectro calculado de un archivo que no pudo decodificarse.
+  /// Así la interfaz nunca presenta una cuadrícula vacía como análisis real.
+  bool get hasPixels {
+    for (var i = 3; i < pixels.length; i += 4) {
+      if (pixels[i] > 0) return true;
+    }
+    return false;
+  }
+
   Color colorAt(int x, int y) {
     final i = (y * width + x) * 4;
     if (i + 3 >= pixels.length) return Colors.transparent;
@@ -61,7 +70,9 @@ SpectrogramData _buildSpectrogram(Map<String, dynamic> args) {
   final width = args['width'] as int;
   final height = args['height'] as int;
   final pixels = Uint8List(width * height * 4);
-  if (samples.isEmpty) return SpectrogramData(width: width, height: height, pixels: pixels);
+  if (samples.isEmpty) {
+    return SpectrogramData(width: width, height: height, pixels: pixels);
+  }
 
   const fftSize = 1024;
   final fft = FFT(fftSize);
@@ -116,37 +127,50 @@ Future<SpectrogramData> computeSpectrogram(
   String path, {
   int width = 160,
   int height = 64,
-}) =>
-    compute(_buildSpectrogram, {
-      'path': path,
-      'width': width,
-      'height': height,
-    });
+}) => compute(_buildSpectrogram, {
+  'path': path,
+  'width': width,
+  'height': height,
+});
 
 /// Pinta el espectrograma real y el cursor de posición.
 class SpectrogramPainter extends CustomPainter {
   const SpectrogramPainter({
     required this.data,
     required this.progress,
+    this.backgroundColor,
+    this.foregroundColor = Colors.white70,
+    this.cursorColor = Colors.white,
+    this.textScaler = TextScaler.noScaling,
   });
 
   final SpectrogramData? data;
   final double progress;
+  final Color? backgroundColor;
+  final Color foregroundColor;
+  final Color cursorColor;
+  final TextScaler textScaler;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    canvas.drawRect(rect, Paint()..color = const Color(0xFF101014));
+    canvas.drawRect(rect, Paint()..color = backgroundColor ?? Colors.black);
     final value = data;
-    if (value == null) {
+    if (value == null || !value.hasPixels) {
       final text = TextPainter(
-        text: const TextSpan(
-          text: 'Sin audio local: no hay espectro real',
-          style: TextStyle(color: Colors.white70, fontSize: 12),
+        text: TextSpan(
+          text: value == null
+              ? 'Sin audio local: no hay espectro real'
+              : 'Este formato no tiene espectro disponible',
+          style: TextStyle(color: foregroundColor, fontSize: 12),
         ),
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: size.width);
-      text.paint(canvas, Offset(8, (size.height - text.height) / 2));
+        textScaler: textScaler,
+      )..layout(maxWidth: size.width - 16);
+      text.paint(
+        canvas,
+        Offset(8, math.max(0, (size.height - text.height) / 2)),
+      );
       return;
     }
     final cellW = size.width / value.width;
@@ -156,7 +180,12 @@ class SpectrogramPainter extends CustomPainter {
         final color = value.colorAt(x, y);
         if (color.a == 0) continue;
         canvas.drawRect(
-          Rect.fromLTWH(x * cellW, (value.height - 1 - y) * cellH, cellW + 0.5, cellH + 0.5),
+          Rect.fromLTWH(
+            x * cellW,
+            (value.height - 1 - y) * cellH,
+            cellW + 0.5,
+            cellH + 0.5,
+          ),
           Paint()..color = color,
         );
       }
@@ -166,12 +195,17 @@ class SpectrogramPainter extends CustomPainter {
       Offset(cursorX, 0),
       Offset(cursorX, size.height),
       Paint()
-        ..color = Colors.white.withValues(alpha: 0.85)
+        ..color = cursorColor.withValues(alpha: 0.9)
         ..strokeWidth = 2,
     );
   }
 
   @override
   bool shouldRepaint(SpectrogramPainter oldDelegate) =>
-      oldDelegate.data != data || oldDelegate.progress != progress;
+      oldDelegate.data != data ||
+      oldDelegate.progress != progress ||
+      oldDelegate.backgroundColor != backgroundColor ||
+      oldDelegate.foregroundColor != foregroundColor ||
+      oldDelegate.cursorColor != cursorColor ||
+      oldDelegate.textScaler != textScaler;
 }

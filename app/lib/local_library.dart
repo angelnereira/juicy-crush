@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'data/library_index.dart';
+
 /// Nombre de archivo canónico y estable por identificador de vídeo.
 /// No depende de la posición en la playlist: evita duplicados al reordenar.
 String canonicalAudioFileName(Map<String, dynamic> track) {
@@ -110,6 +112,11 @@ class LocalLibrary {
     }
     data['playlists'] = list;
     await _write(data);
+    // Índice Drift: consultas avanzadas sin cambiar el formato JSON.
+    try {
+      final index = await LocalLibraryIndex.instance();
+      await index.importPlaylist(playlist);
+    } catch (_) {}
   }
 
   Future<Map<String, dynamic>?> playlist(String id) async {
