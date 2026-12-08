@@ -2,7 +2,7 @@
 name = "juicy-crush"
 version = "0.1.1"
 edition = "2021"
-description = "CLI en Rust para listar y descargar en lotes audio de YouTube / YouTube Music a MP3 de maxima calidad"
+description = "Biblioteca musical local, portable y offline-first con preparacion DJ e integracion con Mixxx"
 license = "MIT"
 
 [features]

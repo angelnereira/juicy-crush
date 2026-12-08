@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+/// Equivalente a `basename` para separadores POSIX y Windows. Se define aquí
+/// para no añadir `package:path` como dependencia directa sólo por esta check.
+String _basename(String path) => path.split(RegExp(r'[\\/]')).last;
 
 /// Servidor HTTP local en el teléfono para que Mixxx (en el PC) consuma los
 /// audios ya descargados, sin tenerlos guardados en el PC.
@@ -101,11 +104,28 @@ class LocalShareServer {
   Future<void> _serveAudio(HttpRequest request, String name) async {
     final response = request.response;
     final docs = await getApplicationDocumentsDirectory();
-    final safe = Uri.decodeComponent(name);
-    final file = File('${docs.path}/juicy-crush/offline/$safe');
+    final String decoded;
+    try {
+      decoded = Uri.decodeComponent(name);
+    } on FormatException {
+      response.statusCode = HttpStatus.badRequest;
+      response.write('Nombre de archivo no válido');
+      return;
+    }
+    // S-1: aceptar sólo un nombre de archivo simple. Cualquier separador,
+    // `..` o barra invertida se rechaza antes de tocar el filesystem.
+    if (decoded.isEmpty ||
+        decoded.contains('..') ||
+        decoded.contains('\\') ||
+        _basename(decoded) != decoded) {
+      response.statusCode = HttpStatus.badRequest;
+      response.write('Nombre de archivo no válido');
+      return;
+    }
+    final file = File('${docs.path}/juicy-crush/offline/$decoded');
     if (!file.existsSync()) {
       response.statusCode = HttpStatus.notFound;
-      response.write('No existe $safe');
+      response.write('No existe $decoded');
       return;
     }
 

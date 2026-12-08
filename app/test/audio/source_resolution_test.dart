@@ -170,14 +170,26 @@ void main() {
       expect(error.code, AudioErrorCode.sourceTimeout);
     });
 
-    test('sin archivos en el servidor se usa YouTube embebido', () async {
-      final probe = FakeProbe({'/offline/youtube.mp3': 400});
-      final result = await resolverFor(
-        probe,
-        info: (id) async => {'files': <dynamic>[]},
-        youtube: (url, dest, progress) async => '/offline/youtube.mp3',
-      ).resolve(track);
-      expect(result.kind, AudioSourceKind.youtube);
+    test('sin archivo local ni en el servidor falla como localMissing y no descarga',
+        () async {
+      final downloads = <String>[];
+      final error = await failureOf(
+        () => resolverFor(
+          FakeProbe({}),
+          info: (id) async => {'files': <dynamic>[]},
+          download: (path, name) async {
+            downloads.add('servidor:$path');
+            return '/offline/servidor.mp3';
+          },
+          youtube: (url, dest, progress) async {
+            downloads.add('youtube:$url');
+            return '/offline/youtube.mp3';
+          },
+        ).resolve(track),
+      );
+      expect(error.code, AudioErrorCode.sourceLocalMissing);
+      expect(error.message, contains('offline'));
+      expect(downloads, isEmpty);
     });
   });
 }

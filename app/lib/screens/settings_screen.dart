@@ -236,7 +236,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _diagnosticRow('Carpeta de salida', widget.settings.outDir),
                 _diagnosticRow(
                   'Token',
-                  widget.settings.token.isEmpty ? '—' : widget.settings.token,
+                  // NFR-009: nunca mostrar ni registrar el valor del token.
+                  widget.settings.token.isEmpty ? '—' : '••••',
                 ),
               ],
             ),

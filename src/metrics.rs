@@ -9,6 +9,28 @@ use crate::downloader::pacing;
 use crate::extractor::extract;
 use crate::store::{Metrics, Store};
 
+/// Snapshot puntual permitido por H-2: cifras actuales, chart y fecha de
+/// consulta. Sin serie histórica ni tendencia derivada (ver `refresh_metrics`).
+fn frozen_metrics(
+    entry: &Value,
+    ranks: &std::collections::HashMap<String, (String, u64)>,
+    track_id: &str,
+    now: u64,
+) -> Metrics {
+    let (chart_title, chart_rank) = match ranks.get(track_id) {
+        Some((title, rank)) => (Some(title.clone()), Some(*rank)),
+        None => (None, None),
+    };
+    Metrics {
+        view_count: entry.get("view_count").and_then(Value::as_u64),
+        like_count: entry.get("like_count").and_then(Value::as_u64),
+        chart_title,
+        chart_rank,
+        trend_score: None,
+        fetched_at: now,
+    }
+}
+
 /// Actualiza visualizaciones, likes, fecha original y posiciones en charts.
 pub async fn refresh_metrics(
     yt: &Path,
@@ -105,8 +127,6 @@ pub async fn refresh_metrics(
             let Some(entry) = live.get(&track.id) else {
                 continue;
             };
-            let views = entry.get("view_count").and_then(Value::as_u64);
-            let likes = entry.get("like_count").and_then(Value::as_u64);
             let published = entry
                 .get("upload_date")
                 .and_then(Value::as_str)
@@ -121,32 +141,14 @@ pub async fn refresh_metrics(
             if track.published_at.is_none() {
                 track.published_at = published;
             }
-            let previous_views = track.metrics.as_ref().and_then(|m| m.view_count);
-            let trend = match (previous_views, views) {
-                (Some(old), Some(cur)) if old > 0 => {
-                    Some(((cur as f64 - old as f64) / old as f64) * 100.0)
-                }
-                _ => Some(0.0),
-            };
-            let (chart_title, chart_rank) = match ranks.get(&track.id) {
-                Some((title, rank)) => (Some(title.clone()), Some(*rank)),
-                None => (None, None),
-            };
-            let metric = Metrics {
-                view_count: views,
-                like_count: likes,
-                chart_title,
-                chart_rank,
-                trend_score: trend,
-                fetched_at: now,
-            };
-            if let Some(old) = track.metrics.take() {
-                track.metrics_history.push(old);
-                if track.metrics_history.len() > 20 {
-                    let excess = track.metrics_history.len() - 20;
-                    track.metrics_history.drain(..excess);
-                }
-            }
+            // H-2 — puerta aprobada el 2026-12-07 (`CONSOLIDACION.md` §7 y §8,
+            // lote 6; ADR-006 "IA/recomendación con métricas"): se conserva el
+            // snapshot puntual —cifras actuales y `fetched_at`— y se congela
+            // la serie. No se calcula `trend_score` ni se acumula
+            // `metrics_history`. Los campos siguen en el modelo con `None`/[]
+            // para no romper la serialización de `StoredTrack`/`Metrics`; los
+            // datos ya persistidos no se borran.
+            let metric = frozen_metrics(entry, &ranks, &track.id, now);
             track.metrics = Some(metric);
             updated += 1;
         }
@@ -286,4 +288,47 @@ pub async fn generate_auto_tags(
     drop(data);
     store.save().await?;
     Ok((all.len(), all))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn snapshot_keeps_current_figures_and_date_but_freezes_trend() {
+        let entry = json!({"view_count": 200, "like_count": 7});
+        let ranks = std::collections::HashMap::from([(
+            "t1".to_string(),
+            ("Top".to_string(), 3u64),
+        )]);
+        let m = frozen_metrics(&entry, &ranks, "t1", 9_000);
+        assert_eq!(m.view_count, Some(200));
+        assert_eq!(m.like_count, Some(7));
+        assert_eq!(m.chart_title.as_deref(), Some("Top"));
+        assert_eq!(m.chart_rank, Some(3));
+        assert_eq!(m.fetched_at, 9_000);
+        // H-2: ni tendencia derivada ni serie histórica nueva.
+        assert_eq!(m.trend_score, None);
+    }
+
+    #[test]
+    fn auto_tags_ignore_a_frozen_trend() {
+        let mut track = crate::store::StoredTrack {
+            id: "t1".into(),
+            title: "Song".into(),
+            url: String::new(),
+            ..Default::default()
+        };
+        track.metrics = Some(frozen_metrics(
+            &json!({"view_count": 1_000_000}),
+            &Default::default(),
+            "t1",
+            1,
+        ));
+        let tags = auto_tags(&track, None);
+        assert!(tags.contains(&"auto:viral".to_string()));
+        assert!(!tags.iter().any(|tag| tag.starts_with("auto:trending")));
+        assert!(track.metrics_history.is_empty());
+    }
 }

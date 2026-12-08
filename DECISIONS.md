@@ -194,3 +194,20 @@ veredicto `D-F1-10`: **APROBAR_CONDICIONADO**. Esta sección **no contiene
 
 **Límite:** este arbitraje no aprueba código, gasto, despliegue, salto de puertas
 humanas ni levantamiento de vetos en nombre del humano o de los agentes 2, 3, 4 o 12.
+
+## F0-v0.1 — Decisiones humanas para la ejecución (2026-12-07)
+
+Las cuatro puertas se presentaron al usuario con opciones y fueron respondidas
+el 2026-12-07. No son aprobaciones emitidas por agentes.
+
+| ID | Decisión | Estado | Consecuencia |
+|----|----------|--------|--------------|
+| H-1 | Retirar la descarga de audio de YouTube del camino de reproducción: sin archivo local, la pista se marca «no disponible» | **APROBADO_HUMANO 2026-12-07** | Lote 3 de `docs/product/ROADMAP.md`: `local_audio.dart` y su test |
+| H-2 | Congelar el historial de métricas y el `trend_score` derivado; conservar fecha de consulta | **APROBADO_HUMANO 2026-12-07** | Lote 6: `src/metrics.rs` |
+| H-3 | Primer adaptador del servicio de adquisición: sólamente archivos del usuario, sin credenciales de YouTube | **APROBADO_HUMANO 2026-12-07** | Lote 2: `src/acquisition.rs` |
+| H-4 | Actualizar documentación markdown e integrar la línea base v0.1 en `AGENTS.md` sin borrar instrucciones válidas | **APROBADO_HUMANO 2026-12-07** | Lote 7: `AGENTS.md`, `docs/product/`, `docs/architecture/`, `README.md`, `Cargo.toml` |
+
+Nota: desarrollar el servicio propio de adquisición **no elimina** las restricciones
+aplicables a YouTube (ADR-00Y). H-5 (facturación/GitHub Actions) y H-6 (QA en
+dispositivo) siguen **BLOQUEADO_HUMANO**; H-7 (dictamen legal de licencias) sigue
+abierta como `D-F0-16`.

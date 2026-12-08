@@ -326,8 +326,9 @@ class AudioSourceResolution {
 }
 
 /// Resolución local-first estricta (F1 §3): ruta persistida → caché por id →
-/// coincidencia por título → servidor → YouTube. Los tres primeros pasos no
-/// tocan la red; el cuarto y el quinto sólo se alcanzan si no hay archivo.
+/// coincidencia por título → servidor. Los tres primeros pasos no tocan la red;
+/// el cuarto sólo se alcanza si no hay archivo. La descarga de YouTube queda
+/// fuera de la ruta de reproducción (decisión H-1).
 class AudioSourceResolver {
   AudioSourceResolver({
     required this.cacheDirectory,
@@ -428,26 +429,16 @@ class AudioSourceResolver {
       return AudioSourceResolution(downloaded, AudioSourceKind.server);
     }
 
-    final url = track['url']?.toString() ?? '';
-    if (url.isEmpty) throw AudioFailure.localMissing(trackId: id);
-    final destination = '$cacheDirectory/${juicyAudioFileName(id)}';
-    try {
-      final downloaded = await downloadYouTube(
-        url,
-        destination,
-        (_, _) {},
-      ).timeout(preparingTimeout);
-      if (!_valid(downloaded)) {
-        throw AudioFailure.corrupt(trackId: id, source: 'youtube');
-      }
-      return AudioSourceResolution(downloaded, AudioSourceKind.youtube);
-    } on AudioFailure {
-      rethrow;
-    } on TimeoutException {
-      throw AudioFailure.timeout(trackId: id, source: 'youtube');
-    } catch (error) {
-      throw AudioFailure.corrupt(trackId: id, source: 'youtube');
-    }
+    // Decisión H-1: sacar la descarga de YouTube del camino de reproducción.
+    // Sin archivo local ni fuente de servidor válida, la pista no está
+    // disponible offline; la adquisición pasa a ser un flujo explícito aparte.
+    final missing = AudioFailure.localMissing(trackId: id);
+    throw AudioFailure(
+      missing.code,
+      '${missing.message} No está disponible offline.',
+      source: missing.source,
+      trackId: id,
+    );
   }
 
   Future<String> _downloadFromServer(

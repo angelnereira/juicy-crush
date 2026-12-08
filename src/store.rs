@@ -102,6 +102,13 @@ fn track_from_model(t: &Track) -> StoredTrack {
         url: t.url.clone(),
         channel: t.channel.clone(),
         duration_secs: t.duration_secs,
+        // Lote 4: toda pista importada desde una fuente remota se registra como
+        // referencia, nunca como archivo adquirido. `deny-by-default` en la
+        // politica de adquisicion; aqui solo se documenta el origen.
+        provenance: Provenance {
+            origin_kind: "youtube_reference".into(),
+            ..Default::default()
+        },
         bpm: None,
         musical_key: None,
         genre: None,
@@ -175,6 +182,22 @@ pub struct StoredTrack {
     /// Historial acotado de métricas para calcular tendencias.
     #[serde(default)]
     pub metrics_history: Vec<Metrics>,
+    /// Procedencia y derechos de la copia local (FR-002). `deny-by-default`:
+    /// `unknown` + `license: None` impide tratar la pista como adquirida.
+    #[serde(default)]
+    pub provenance: Provenance,
+}
+
+/// Procedencia del archivo local. No es un permiso: una fuente sin licencia
+/// conocida queda como `unknown` y el servicio de adquisición la rechaza.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Provenance {
+    /// `user_file`, `authorized_source`, `youtube_reference` o `unknown`.
+    pub origin_kind: String,
+    pub license: Option<String>,
+    pub authorization_ref: Option<String>,
+    pub acquired_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -606,6 +629,40 @@ pub fn default_state_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provenance_es_default_en_estados_antiguos() {
+        // Un state.json anterior a esta version no tiene la clave "provenance".
+        let json = r#"{"playlists":{},"watch":{},"tags":{}}"#;
+        let data: StoreData = serde_json::from_str(json).unwrap();
+        assert!(data.playlists.is_empty());
+        let track = StoredTrack {
+            id: "t1".into(),
+            ..Default::default()
+        };
+        assert_eq!(track.provenance.origin_kind, "");
+        assert_eq!(track.provenance.license, None);
+    }
+
+    #[test]
+    fn provenance_sobrevive_a_roundtrip() {
+        let mut track = StoredTrack {
+            id: "t1".into(),
+            ..Default::default()
+        };
+        track.provenance = Provenance {
+            origin_kind: "user_file".into(),
+            license: Some("propietario".into()),
+            authorization_ref: Some("grant-123".into()),
+            acquired_at: Some(1234),
+        };
+        let json = serde_json::to_string(&track).unwrap();
+        let restored: StoredTrack = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.provenance.origin_kind, "user_file");
+        assert_eq!(restored.provenance.license.as_deref(), Some("propietario"));
+        assert_eq!(restored.provenance.acquired_at, Some(1234));
+    }
+
     use crate::model::SourceKind;
     use serde_json::json;
     use std::sync::atomic::{AtomicU64, Ordering};

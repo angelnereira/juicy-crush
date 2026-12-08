@@ -1,6 +1,6 @@
 # juicy-crush
 
-CLI en **Rust** para listar y descargar en lotes el audio de **YouTube / YouTube Music** (playlists, álbumes, charts o vídeos individuales) convertido a **MP3 con la mejor calidad disponible**.
+Biblioteca musical local, portable y offline-first con preparación DJ e integración con Mixxx: importa, conserva, organiza, escucha y prepara música para sesiones de DJ a partir de archivos que el usuario puede utilizar legítimamente; buscar, reproducir, editar y preparar no dependen de Internet. Mapa de capas y contratos: [docs/architecture/SYSTEM_OVERVIEW.md](docs/architecture/SYSTEM_OVERVIEW.md). Reglas para agentes: [AGENTS.md](AGENTS.md).
 
 ## Arquitectura
 

@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../api.dart';
 import '../app_state.dart';
+import '../data/data.dart' show writeLibraryExportFiles;
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/juicy_artwork.dart';
@@ -1229,6 +1230,45 @@ class _LibraryScreenState extends State<LibraryScreen> {
         // En plataformas sin hoja de compartir el archivo queda guardado.
       }
       _message('Playlist exportada y guardada');
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
+  /// Exporta la biblioteca local Drift en el formato portable versionado de
+  /// `data/export.dart` (internamente usa `buildLibraryExportFrom` y escribe
+  /// JSON + M3U8 con backup atómico). No pasa por el motor.
+  Future<void> _exportPortableLibrary() async {
+    final data = widget.settings.data;
+    if (data == null) {
+      _message('La biblioteca local no está disponible en este dispositivo.');
+      return;
+    }
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      const baseName = 'juicy_library_portable';
+      final manifest = await writeLibraryExportFiles(
+        data.db,
+        directory: directory.path,
+        baseName: baseName,
+      );
+      final files = <XFile>[
+        for (final name in manifest.files) XFile('${directory.path}/$name'),
+      ];
+      try {
+        await SharePlus.instance.share(
+          ShareParams(
+            files: files,
+            subject: 'Biblioteca portable juicy-crush',
+          ),
+        );
+      } catch (_) {
+        // Sin hoja de compartir: los archivos quedan guardados en Documentos.
+      }
+      _message(
+        'Biblioteca portable exportada: ${manifest.tracks} pistas'
+        '${manifest.degraded ? ' (con avisos)' : ''}',
+      );
     } catch (e) {
       _fail(e);
     }
@@ -2544,6 +2584,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
             ListTile(
               minTileHeight: context.metrics.touchTarget,
+              leading: const Icon(Icons.inventory_2_outlined),
+              title: const Text('Exportar biblioteca portable'),
+              subtitle: const Text('JSON + M3U8 de la biblioteca local'),
+              onTap: () => Navigator.pop(sheetContext, 'portable'),
+            ),
+            ListTile(
+              minTileHeight: context.metrics.touchTarget,
               leading: const Icon(Icons.save_alt),
               title: const Text('Guardar en la biblioteca'),
               onTap: () => Navigator.pop(sheetContext, 'files'),
@@ -2553,7 +2600,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
     if (!mounted || choice == null) return;
-    if (choice == 'files') {
+    if (choice == 'portable') {
+      await _exportPortableLibrary();
+    } else if (choice == 'files') {
       await _exportPlaylistFiles(playlist: playlist);
     } else {
       await _exportPlaylistText(choice, playlist: playlist);

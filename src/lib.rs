@@ -1,6 +1,7 @@
 //! Biblioteca pública de juicy-crush: permite reutilizar el CLI y la API HTTP
 //! desde tests de integración o desde otros binarios.
 
+pub mod acquisition;
 pub mod cli;
 pub mod config;
 pub mod downloader;

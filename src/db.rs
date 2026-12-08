@@ -2251,6 +2251,7 @@ mod tests {
                 view_count: Some(9),
                 ..Default::default()
             }],
+            provenance: Default::default(),
         }
     }
 

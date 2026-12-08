@@ -397,6 +397,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         collected.insert(0, current);
       }
       _applyQueue(collected);
+      // Lote 6: restaurar posición y preferencias de la sesión anterior, sin
+      // autoplay. Sólo si el usuario todavía no eligió ninguna pista: la
+      // restauración nunca debe pisar una intención explícita. `restoreResume`
+      // exige archivo local, así que no hace red.
+      if (_audio.currentTrack == null && selectedTrack.value == null) {
+        unawaited(_audio.restoreResume());
+      }
       if (mounted) setState(() {});
     } catch (_) {
       // Sin biblioteca remota la cola local ya es suficiente.

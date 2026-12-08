@@ -14,6 +14,13 @@ export 'batches.dart'
         undoByBatch,
         undoLast;
 export 'db/database.dart' show LocalDatabase, dropSchema;
+export 'export.dart'
+    show
+        ExportManifest,
+        LibraryExport,
+        LibraryExportApi,
+        buildLibraryExportFrom,
+        writeLibraryExportFiles;
 export 'models.dart';
 export 'search.dart'
     show
