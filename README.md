@@ -5,20 +5,21 @@ Biblioteca musical local, portable y offline-first con preparación DJ e integra
 ## Arquitectura
 
 ```
-   URL(s) ──> [Rust CLI] ──> yt-dlp (extracción flat + descarga bestaudio)
-                 │                 │
-                 │                 └──> ffmpeg (transcode a MP3 + metadata + carátula)
-                 ├──> tabla / JSON / CSV / M3U / URLs
-                 └──> manifiesto JSON
+   Archivos del usuario ─> [servicio de adquisición Rust] ─> grant + hash ─> biblioteca
+   YouTube / YouTube Music ─> [adaptador de descubrimiento] ─> playlists, metadata, métricas
+   Flutter (UI + reproductor local) ─> motor Rust local (SQLite, jobs, análisis)
+   Biblioteca ─> M3U / carpeta vigilada ─> Mixxx en Linux
 ```
 
-- **Rust** orquesta, valida, hace concurrencia y formatea la salida.
-- **yt-dlp** es el motor de extracción (resistente a los cambios de YouTube).
-- **ffmpeg** hace la conversión a MP3 de máxima calidad.
-
-> Aviso: usa esta herramienta solo con contenido propio, de dominio público o con autorización. Respeta los términos del servicio y las leyes de derechos de autor de tu país.
+La descarga de audio desde YouTube fue **retirada** el 2026-12-07 (ADR-00Y):
+desarrollar un servicio propio no elimina las restricciones aplicables. El
+adaptador de YouTube sólo consume información y nunca produce archivos locales.
 
 ## Comandos rápidos
+
+> El subcomando `download` está retirado y responde con un mensaje explícito.
+> Para importar audio usa archivos del usuario con autorización. Los comandos
+> de listado, verificación y descubrimiento siguen disponibles.
 
 ```bash
 # Un solo video / cancion, maxima calidad

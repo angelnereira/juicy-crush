@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::config::Config;
-use crate::downloader::{download_all, DownloadOptions, QualityProfile, Summary};
+// ADR-00Y: el descargador de audio quedó retirado; la CLI mantiene list/verify.
+
 use crate::extractor::{dedupe, extract, merge, ExtractOptions};
 use crate::http::paths::{self, LibraryRoot};
 use crate::http::{auth, AppState, JobManager};
@@ -295,103 +296,13 @@ pub async fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Command::Download(args) => {
-            let yt = resolve_binary(cli.yt_dlp.as_deref(), "yt-dlp", "YTDLP_BIN")?;
-            let ffmpeg = resolve_binary(cli.ffmpeg.as_deref(), "ffmpeg", "FFMPEG_BIN")?;
-            let urls = args.sources.collect()?;
-            let opts = args.extract.to_options(cli.verbose > 0, cfg.socket_timeout);
-            let mut playlist = gather(&yt, &urls, &opts)?;
-
-            // Conserva el orden guardado por el DJ si la playlist ya existe.
-            let store_path = cfg
-                .data_dir
-                .clone()
-                .unwrap_or_else(crate::store::default_state_path);
-            let store = crate::store::Store::open(store_path).await?;
-            let key = playlist
-                .id
-                .clone()
-                .unwrap_or_else(|| playlist.source_url.clone());
-            let ids = store.ordered_track_ids(&key).await;
-            if !ids.is_empty() {
-                let mut by_id: std::collections::HashMap<String, crate::model::Track> = playlist
-                    .tracks
-                    .drain(..)
-                    .map(|t| (t.id.clone(), t))
-                    .collect();
-                let mut ordered = Vec::with_capacity(by_id.len());
-                for id in ids {
-                    if let Some(track) = by_id.remove(&id) {
-                        ordered.push(track);
-                    }
-                }
-                ordered.extend(by_id.into_values());
-                for (i, track) in ordered.iter_mut().enumerate() {
-                    track.index = i + 1;
-                }
-                playlist.tracks = ordered;
-            }
-
-            let out_dir = args.out_dir.unwrap_or(cfg.out_dir);
-            let jobs = args.jobs.unwrap_or(cfg.jobs);
-            let quality = QualityProfile::parse(args.quality.as_deref().unwrap_or(&cfg.quality));
-            let max_retries = args.max_retries.unwrap_or(cfg.max_retries);
-            let playlist_subdir = args.playlist_subdir.unwrap_or(cfg.playlist_subdir);
-
-            let dl_opts = DownloadOptions {
-                out_dir: out_dir.clone(),
-                jobs,
-                quality: quality.clone(),
-                max_retries,
-                progress: None,
-                overwrite: args.overwrite,
-                dry_run: args.dry_run,
-                playlist_subdir,
-                embed_thumbnail: !args.no_thumbnail,
-                verbose: cli.verbose > 0,
-                cancel: None,
-            };
-
-            let target = if playlist_subdir {
-                match playlist.title.as_ref() {
-                    Some(t) => format!("{}/<{}>", out_dir.display(), t.trim()),
-                    None => out_dir.display().to_string(),
-                }
-            } else {
-                out_dir.display().to_string()
-            };
+        Command::Download(_args) => {
+            // ADR-00Y / H-1: descarga de audio retirada. Se mantiene el
+            // subcomando para dar un mensaje claro a scripts antiguos; no
+            // consulta YouTube ni escribe archivos.
             eprintln!(
-                "# descargando {} pista(s) -> {} (jobs={}, calidad={}, reintentos={})",
-                playlist.tracks.len(),
-                target,
-                dl_opts.jobs,
-                quality.label(),
-                max_retries
+                "Descarga de audio retirada (ADR-00Y). Importa archivos del usuario con `library import` o la app."
             );
-
-            let summary: Summary = download_all(&yt, &ffmpeg, &playlist, &dl_opts).await?;
-            eprintln!(
-                "# resumen: {} descargadas, {} optimizadas, {} omitidas, {} fallidas",
-                summary.downloaded,
-                summary.optimized,
-                summary.skipped,
-                summary.failed.len()
-            );
-            for failure in &summary.failed {
-                eprintln!("#   fallo [{}]: {}", failure.code, failure.reason);
-            }
-            if !dl_opts.dry_run {
-                let _ = crate::export::write_playlist_files(
-                    &store,
-                    &playlist,
-                    &out_dir,
-                    playlist_subdir,
-                )
-                .await;
-            }
-            if !summary.failed.is_empty() && !dl_opts.dry_run && !summary.cancelled {
-                bail!("{} pista(s) fallaron.", summary.failed.len());
-            }
             Ok(())
         }
         Command::Verify(args) => {

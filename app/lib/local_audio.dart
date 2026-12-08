@@ -9,8 +9,8 @@ import 'analysis/audio_analyzer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
-import 'app_state.dart';
 import 'local_youtube.dart';
+import 'app_state.dart';
 
 // API pública reexportada: el agente 10 (wave 2) puede importar sólo este
 // archivo para acceder a errores, códigos y al descargador atómico.
@@ -334,7 +334,6 @@ class AudioSourceResolver {
     required this.cacheDirectory,
     required this.trackInfo,
     required this.downloadServer,
-    required this.downloadYouTube,
     AudioFileProbe? probe,
     this.trackInfoTimeout = const Duration(seconds: 12),
     this.requestTimeout = const Duration(seconds: 10),
@@ -346,7 +345,6 @@ class AudioSourceResolver {
   final String cacheDirectory;
   final TrackInfoFetcher trackInfo;
   final ServerAudioDownloader downloadServer;
-  final YouTubeAudioDownloader downloadYouTube;
   final AudioFileProbe probe;
   final Duration trackInfoTimeout;
   final Duration requestTimeout;
@@ -1103,19 +1101,6 @@ class LocalAudio {
         final file =
             await settings.api.downloadAudioFile(serverPath, name);
         return file.path;
-      },
-      downloadYouTube: (url, destination, onProgress) async {
-        final engine = LocalYouTube();
-        try {
-          final file = await engine.downloadAudio(
-            url,
-            destination,
-            onProgress: onProgress,
-          );
-          return file.path;
-        } finally {
-          engine.close();
-        }
       },
       trackInfoTimeout: trackInfoTimeout,
       requestTimeout: downloadRequestTimeout,

@@ -374,3 +374,42 @@ async fn cancel_is_idempotent_and_terminal_status_is_cancelled() {
         .unwrap();
     assert_eq!(body_json(res).await["status"], "cancelled");
 }
+
+#[tokio::test]
+async fn download_route_is_retired() {
+    let st = state(Some(TOKEN)).await;
+    let app = router(Arc::clone(&st));
+    let res = app
+        .oneshot(
+            authorized(
+                Request::builder()
+                    .uri("/download")
+                    .method("POST")
+                    .header("content-type", "application/json"),
+            )
+            .body(Body::from(r#"{"urls":["https://example.invalid/watch?v=x"]}"#))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::GONE);
+    assert_eq!(body_json(res).await["error"], "La descarga de audio desde YouTube fue retirada (ADR-00Y). Importa archivos autorizados con /library/import.");
+}
+
+#[tokio::test]
+async fn retry_and_resume_are_retired() {
+    let st = state(Some(TOKEN)).await;
+    let app = router(Arc::clone(&st));
+    for uri in ["/jobs/none/retry", "/jobs/none/resume"] {
+        let res = app
+            .clone()
+            .oneshot(
+                authorized(Request::builder().uri(uri).method("POST"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::GONE, "{uri}");
+    }
+}

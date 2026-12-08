@@ -144,3 +144,23 @@ dependa de credenciales YouTube para importar archivos locales
    Descartado: H-3 quedó resuelta en favor de archivos del usuario y el primer
    adaptador —archivos del usuario— ya tiene un cimiento real con grants
    (`CONSOLIDACION.md:48`, `:84`) y no requiere esa lista.
+
+## Retirada efectiva del descargador (2026-12-07)
+
+Tras la aprobación de H-1 se retiró la ruta de descarga de audio con `yt-dlp`:
+
+- `src/downloader.rs`: `download_all` falla con un mensaje explícito; se
+  eliminó `download_one` y los argumentos `-x`, `--audio-format`,
+  `--audio-quality` y `bestaudio`. `yt-dlp` sigue usándose en `extractor.rs`
+  y `metrics.rs` **sólo** para descubrimiento, playlists y métricas.
+- `src/http.rs`: `POST /download`, `/retry` y `/resume` responden `410 Gone`.
+- `src/cli.rs`: el subcomando `download` no consulta YouTube ni escribe audio.
+- Flutter: se retiraron `startDownload`, el interruptor «Descarga automática»
+  y la rama que descargaba desde el reproductor. `LocalYouTube` queda como
+  capa de descubrimiento.
+
+Pruebas: `download_all_esta_retirado_y_no_toca_binarios`,
+`download_route_is_retired`, `retry_and_resume_are_retired` y la guarda
+estática `contract_guard_test.dart`. No se eliminó la clase
+`ChunkedDownloader`: es infraestructura atómica genérica con tests propios y
+no depende de YouTube.

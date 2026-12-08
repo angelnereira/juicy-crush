@@ -28,8 +28,6 @@ AudioSourceResolver resolverFor(
   FakeProbe probe, {
   Future<Map<String, dynamic>> Function(String id)? info,
   Future<String> Function(String path, String name)? download,
-  Future<String> Function(String url, String dest, void Function(int, int)? progress)?
-      youtube,
   Duration timeout = const Duration(milliseconds: 20),
 }) =>
     AudioSourceResolver(
@@ -37,8 +35,6 @@ AudioSourceResolver resolverFor(
       probe: probe,
       trackInfo: info ?? (id) async => _networkMustNotBeCalled(),
       downloadServer: download ?? (path, name) async => _networkMustNotBeCalled(),
-      downloadYouTube: youtube ??
-          (url, dest, progress) async => _networkMustNotBeCalled(),
       trackInfoTimeout: timeout,
       requestTimeout: timeout,
       totalTimeout: const Duration(seconds: 1),
@@ -180,10 +176,6 @@ void main() {
           download: (path, name) async {
             downloads.add('servidor:$path');
             return '/offline/servidor.mp3';
-          },
-          youtube: (url, dest, progress) async {
-            downloads.add('youtube:$url');
-            return '/offline/youtube.mp3';
           },
         ).resolve(track),
       );

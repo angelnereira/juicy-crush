@@ -36,13 +36,13 @@ use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::wrappers::{BroadcastStream, UnboundedReceiverStream};
 
 use self::paths::LibraryRoot;
 use crate::downloader::{
-    classify_failure, download_all, pending_tracks, DownloadOptions, ProgressEvent, QualityProfile,
+    classify_failure, download_all, DownloadOptions, ProgressEvent, QualityProfile,
     Summary,
 };
 use crate::export;
@@ -217,10 +217,12 @@ impl JobManager {
         id
     }
 
+    #[allow(dead_code)] // RETIRADO (ADR-00Y): sólo compatibilidad, sin ruta activa.
     async fn set_total(&self, id: &str, total: usize) {
         let _ = self.store.update_job(id, |j| j.total = total).await;
     }
 
+    #[allow(dead_code)] // RETIRADO (ADR-00Y): sólo compatibilidad, sin ruta activa.
     async fn set_target(&self, id: &str, target: String) {
         let _ = self.store.update_job(id, |j| j.target = target).await;
     }
@@ -283,6 +285,7 @@ impl JobManager {
         }
     }
 
+    #[allow(dead_code)] // RETIRADO (ADR-00Y): sólo compatibilidad, sin ruta activa.
     async fn finish_download(&self, id: &str, summary: &Summary, target: &str, tracks: usize) {
         let completed = summary.downloaded + summary.skipped;
         let cancelled = summary.cancelled || cancel_flag(id).load(Ordering::Relaxed);
@@ -959,144 +962,19 @@ async fn do_list(
     Ok(Json(result))
 }
 
+/// RETIRADO (ADR-00Y, H-1): la ruta se mantiene sólo para responder con un
+/// error explícito a clientes antiguos. No extrae, no descarga y no crea jobs.
 async fn download_json(
-    State(st): State<Arc<AppState>>,
-    Json(body): Json<DownloadBody>,
+    _st: State<Arc<AppState>>,
+    _body: Json<DownloadBody>,
 ) -> Result<Response, ApiError> {
-    if body.urls.is_empty() {
-        return bad("Debes enviar al menos una URL en 'urls'.");
-    }
-
-    let out_dir = body
-        .out_dir
-        .clone()
-        .unwrap_or_else(|| st.default_out_dir.clone());
-    let subdir = body.playlist_subdir.unwrap_or(st.default_playlist_subdir);
-    let quality = QualityProfile::parse(body.quality.as_deref().unwrap_or(&st.default_quality));
-    let jobs = body.jobs.unwrap_or(st.default_jobs).max(1);
-    let max_retries = body.max_retries.unwrap_or(st.default_max_retries);
-
-    if body.wait {
-        let started = Instant::now();
-        let playlist = extract_all(&st, &body).await?;
-        let target = resolve_target(&out_dir, subdir, &playlist);
-        let dl_opts = build_download_options(
-            out_dir.clone(),
-            jobs,
-            quality,
-            max_retries,
-            subdir,
-            &body,
-            None,
-            None,
-        );
-        let summary = download_all(&st.yt_dlp, &st.ffmpeg, &playlist, &dl_opts)
-            .await
-            .map_err(ApiError::from)?;
-        let _ = export::write_playlist_files(&st.store, &playlist, &out_dir, subdir).await;
-        return Ok(Json(serde_json::to_value(DownloadResponse {
-            ok: summary.failed.is_empty() && !summary.cancelled,
-            tracks: playlist.tracks.len(),
-            target,
-            summary,
-            elapsed_ms: started.elapsed().as_millis(),
-        })?)
-        .into_response());
-    }
-
-    let job_id = st
-        .jobs
-        .create(
-            out_dir.display().to_string(),
-            sanitize_download_request(&body),
-        )
-        .await;
-    spawn_download_job(Arc::clone(&st), body, None, job_id.clone());
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(json!({
-            "job_id": job_id,
-            "status": "queued",
-            "poll": format!("/jobs/{}", job_id),
-            "stream": format!("/jobs/{}/events", job_id)
-        })),
-    )
-        .into_response())
+    Err(ApiError(
+        StatusCode::GONE,
+        "La descarga de audio desde YouTube fue retirada (ADR-00Y). Importa archivos autorizados con /library/import.".into(),
+    ))
 }
 
-/// Ejecuta un job de descarga; `preset` permite reanudar reutilizando el
-/// request original y sólo los ítems pendientes.
-fn spawn_download_job(
-    st: Arc<AppState>,
-    body: DownloadBody,
-    preset: Option<Playlist>,
-    job_id: String,
-) {
-    let out_dir = body
-        .out_dir
-        .clone()
-        .unwrap_or_else(|| st.default_out_dir.clone());
-    let subdir = body.playlist_subdir.unwrap_or(st.default_playlist_subdir);
-    let quality = QualityProfile::parse(body.quality.as_deref().unwrap_or(&st.default_quality));
-    let jobs = body.jobs.unwrap_or(st.default_jobs).max(1);
-    let max_retries = body.max_retries.unwrap_or(st.default_max_retries);
-    let task_job = job_id;
-    tokio::spawn(async move {
-        let (ptx, mut prx) = mpsc::unbounded_channel::<ProgressEvent>();
-        let forwarder = {
-            let manager = st.jobs.clone();
-            let id = task_job.clone();
-            tokio::spawn(async move {
-                while let Some(event) = prx.recv().await {
-                    manager
-                        .apply(JobEvent {
-                            job_id: id.clone(),
-                            signal: JobSignal::Progress(event),
-                            seq: None,
-                        })
-                        .await;
-                }
-            })
-        };
-
-        let outcome = async {
-            let playlist = match &preset {
-                Some(p) => p.clone(),
-                None => extract_all(&st, &body).await?,
-            };
-            let target = resolve_target(&out_dir, subdir, &playlist);
-            st.jobs.set_target(&task_job, target.clone()).await;
-            st.jobs.set_total(&task_job, playlist.tracks.len()).await;
-
-            let dl_opts = build_download_options(
-                out_dir.clone(),
-                jobs,
-                quality,
-                max_retries,
-                subdir,
-                &body,
-                Some(ptx.clone()),
-                Some(cancel_flag(&task_job)),
-            );
-            let summary = download_all(&st.yt_dlp, &st.ffmpeg, &playlist, &dl_opts).await?;
-            let _ = export::write_playlist_files(&st.store, &playlist, &out_dir, subdir).await;
-            Ok::<_, ApiError>((summary, target, playlist.tracks.len()))
-        }
-        .await;
-
-        drop(ptx);
-        forwarder.await.ok();
-        match outcome {
-            Ok((summary, target, tracks)) => {
-                st.jobs
-                    .finish_download(&task_job, &summary, &target, tracks)
-                    .await;
-            }
-            Err(e) => st.jobs.finish_error(&task_job, &e).await,
-        }
-    });
-}
-
+#[allow(dead_code)] // RETIRADO (ADR-00Y): sólo compatibilidad, sin ruta activa.
 async fn extract_all(st: &Arc<AppState>, body: &DownloadBody) -> Result<Playlist, ApiError> {
     let opts = ExtractOptions {
         cookies: None,
@@ -1154,6 +1032,7 @@ async fn apply_stored_order(st: &Arc<AppState>, playlist: &mut Playlist) {
     playlist.tracks = ordered;
 }
 
+#[allow(dead_code)] // RETIRADO (ADR-00Y): sólo compatibilidad, sin ruta activa.
 fn resolve_target(out_dir: &FsPath, subdir: bool, playlist: &Playlist) -> String {
     if subdir {
         match playlist.title.as_ref() {
@@ -1166,6 +1045,7 @@ fn resolve_target(out_dir: &FsPath, subdir: bool, playlist: &Playlist) -> String
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // RETIRADO (ADR-00Y): sólo compatibilidad, sin ruta activa.
 fn build_download_options(
     out_dir: PathBuf,
     jobs: usize,
@@ -2872,6 +2752,7 @@ async fn check_watch(State(st): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({ "new_tracks": new_tracks, "removed": removed, "reordered": reordered }))
 }
 
+#[allow(dead_code)] // RETIRADO (ADR-00Y): sólo compatibilidad, sin ruta activa.
 fn download_body_from_request(request: Value) -> std::result::Result<DownloadBody, ApiError> {
     let mut request = request;
     if let Some(map) = request.as_object_mut() {
@@ -2887,125 +2768,26 @@ fn download_body_from_request(request: Value) -> std::result::Result<DownloadBod
 
 /// Reintento explícito: recrea el job desde el request allowlist guardado.
 async fn retry_job(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<String>,
+    State(_st): State<Arc<AppState>>,
+    Path(_id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let job = st
-        .jobs
-        .get(&id)
-        .await
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "job no encontrado".into()))?;
-    let request = job.request.ok_or(ApiError(
-        StatusCode::BAD_REQUEST,
-        "job sin solicitud guardada".into(),
-    ))?;
-    let body = download_body_from_request(request)?;
-    download_json(State(st), Json(body)).await
+    // ADR-00Y: los jobs de descarga quedan retirados.
+    Err(ApiError(
+        StatusCode::GONE,
+        "El reintento de descargas fue retirado (ADR-00Y).".into(),
+    ))
 }
 
-fn find_mp3(dir: &FsPath, stem: &str) -> Option<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return None;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if let Some(found) = find_mp3(&path, stem) {
-                return Some(found);
-            }
-        } else if path.file_stem().and_then(|s| s.to_str()) == Some(stem)
-            && path.extension().and_then(|e| e.to_str()) == Some("mp3")
-        {
-            return Some(path);
-        }
-    }
-    None
-}
-
-/// Un ítem cuenta como guardado si tiene evento `ok|skipped` o si su MP3
-/// destino existe y, cuando hay hash registrado, coincide.
-fn already_saved(st: &AppState, track: &Track, completed: &HashSet<String>) -> bool {
-    if completed.contains(&track.id) {
-        return true;
-    }
-    let Some(path) = find_mp3(&st.default_out_dir, &track.file_stem()) else {
-        return false;
-    };
-    let index = export::read_link_index(&st.default_out_dir);
-    if let Some(hash) = index.tracks.get(&track.id).map(|l| l.sha256.as_str()) {
-        return export::sha256_file(&path).ok().as_deref() == Some(hash);
-    }
-    true
-}
-
-/// Reanudación (T5): reutiliza `job.request`, conserva los ítems con resultado
-/// `ok|skipped`/hash válido y lanza un job nuevo sólo con los faltantes.
 async fn resume_job(
-    State(st): State<Arc<AppState>>,
-    Path(id): Path<String>,
+    State(_st): State<Arc<AppState>>,
+    Path(_id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let job = st
-        .jobs
-        .get(&id)
-        .await
-        .ok_or(ApiError(StatusCode::NOT_FOUND, "job no encontrado".into()))?;
-    if !is_terminal(&job.status) {
-        return Err(human_error(
-            StatusCode::CONFLICT,
-            "El trabajo todavía está en curso",
-            "Espera a que termine antes de reanudarlo.",
-        ));
-    }
-    let request = job.request.clone().ok_or(ApiError(
-        StatusCode::BAD_REQUEST,
-        "job sin solicitud guardada".into(),
-    ))?;
-    let mut body = download_body_from_request(request)?;
-    body.wait = false;
-    let completed: HashSet<String> = job
-        .events
-        .iter()
-        .filter(|e| e.status == "ok" || e.status == "skipped")
-        .map(|e| e.id.clone())
-        .collect();
-    let playlist = extract_all(&st, &body).await?;
-    let kept: HashSet<String> = playlist
-        .tracks
-        .iter()
-        .filter(|t| already_saved(&st, t, &completed))
-        .map(|t| t.id.clone())
-        .collect();
-    let pending = pending_tracks(&playlist, &kept);
-    if pending.is_empty() {
-        return Ok(Json(json!({
-            "job_id": id, "status": job.status, "resumed": 0,
-            "kept": kept.len(), "message": "No faltan pistas por reanudar"
-        })));
-    }
-    let resumed = pending.len();
-    let mut pending_playlist = playlist.clone();
-    pending_playlist.tracks = pending;
-    let new_id = st
-        .jobs
-        .create(job.target.clone(), sanitize_download_request(&body))
-        .await;
-    spawn_download_job(
-        Arc::clone(&st),
-        body,
-        Some(pending_playlist),
-        new_id.clone(),
-    );
-    Ok(Json(json!({
-        "job_id": new_id,
-        "status": "queued",
-        "resumed": resumed,
-        "kept": kept.len(),
-        "poll": format!("/jobs/{new_id}"),
-        "stream": format!("/jobs/{new_id}/events")
-    })))
+    Err(ApiError(
+        StatusCode::GONE,
+        "La reanudación de descargas fue retirada (ADR-00Y).".into(),
+    ))
 }
 
-/// Cancela un job en curso; idempotente si ya es terminal. Devuelve 202.
 async fn cancel_job(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,

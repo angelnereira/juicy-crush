@@ -1,16 +1,12 @@
-use anyhow::{bail, Context, Result};
-use sanitize_filename::sanitize;
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
 
 use crate::model::{Playlist, Track};
 use crate::pacing::Pacing;
@@ -26,6 +22,7 @@ pub fn pacing() -> &'static Pacing {
 /// Perfil de calidad. `max` = mejor VBR disponible, `optimized` = ~192 kbps,
 /// `both` = las dos versiones en subcarpetas `max/` y `optimized/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // RETIRADO (ADR-00Y)
 pub enum QualityProfile {
     Max,
     Optimized,
@@ -35,6 +32,7 @@ pub enum QualityProfile {
     Custom(String),
 }
 
+#[allow(dead_code)] // RETIRADO (ADR-00Y)
 impl QualityProfile {
     pub fn parse(raw: &str) -> Self {
         let trimmed = raw.trim();
@@ -90,6 +88,7 @@ pub struct ProgressEvent {
     pub message: Option<String>,
 }
 
+#[allow(dead_code)] // RETIRADO (ADR-00Y)
 fn emit(tx: &Option<UnboundedSender<ProgressEvent>>, event: ProgressEvent) {
     if let Some(tx) = tx {
         let _ = tx.send(event);
@@ -222,11 +221,13 @@ pub struct Summary {
 }
 
 #[derive(Debug)]
+#[allow(dead_code)] // RETIRADO (ADR-00Y)
 struct FailedTrack {
     failure: TrackFailure,
     cancelled: bool,
 }
 
+#[allow(dead_code)] // RETIRADO (ADR-00Y)
 /// Espera `fut` revisando la bandera cada 50 ms (≤2 s de latencia real).
 async fn cancellable<T, F: Future<Output = T>>(fut: F, cancel: &Arc<AtomicBool>) -> Option<T> {
     if cancel.load(Ordering::Relaxed) {
@@ -243,6 +244,7 @@ async fn cancellable<T, F: Future<Output = T>>(fut: F, cancel: &Arc<AtomicBool>)
     }
 }
 
+#[allow(dead_code)] // RETIRADO (ADR-00Y)
 /// Future que se resuelve en cuanto la cancelación se observa.
 async fn wait_cancelled(cancel: &Arc<AtomicBool>) {
     loop {
@@ -278,437 +280,22 @@ pub fn pending_tracks(playlist: &Playlist, completed_ids: &HashSet<String>) -> V
 }
 
 /// Descarga y transcodifica todas las pistas a MP3 en lotes concurrentes.
+/// RETIRADO (ADR-00Y, decisión H-1 del 2026-12-07).
+///
+/// La descarga de audio desde YouTube no forma parte del producto. El servicio
+/// de adquisición (`crate::acquisition`) sólo acepta fuentes con autorización
+/// explícita; este adaptador queda como punto de fallo claro para clientes
+/// antiguos que todavía llamen a la ruta. `yt-dlp` sigue usándose únicamente
+/// para descubrimiento, playlists y métricas (`extractor.rs`, `metrics.rs`).
 pub async fn download_all(
-    yt_dlp: &Path,
-    ffmpeg: &Path,
-    playlist: &Playlist,
-    opts: &DownloadOptions,
+    _yt_dlp: &Path,
+    _ffmpeg: &Path,
+    _playlist: &Playlist,
+    _opts: &DownloadOptions,
 ) -> Result<Summary> {
-    let mut opts = opts.clone();
-    if opts.playlist_subdir {
-        if let Some(title) = playlist.title.as_ref().map(|t| sanitize(t.trim())) {
-            if !title.is_empty() {
-                opts.out_dir = opts.out_dir.join(title);
-            }
-        }
-    }
-
-    let primary = opts.quality.primary_dir(&opts.out_dir);
-    std::fs::create_dir_all(&primary)
-        .with_context(|| format!("No se pudo crear {}", primary.display()))?;
-    if opts.quality.needs_optimized_copy() {
-        std::fs::create_dir_all(opts.out_dir.join("optimized"))?;
-    }
-
-    let total = playlist.tracks.len();
-    if total == 0 {
-        bail!("La fuente no contiene pistas para descargar.");
-    }
-
-    let cancel = opts
-        .cancel
-        .clone()
-        .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-    let sem = Arc::new(Semaphore::new(opts.jobs.max(1)));
-    let done = Arc::new(AtomicUsize::new(0));
-    let ffmpeg_path = ffmpeg.to_path_buf();
-    let mut set = JoinSet::new();
-
-    for track in playlist.tracks.iter().cloned() {
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let sem = Arc::clone(&sem);
-        let done = Arc::clone(&done);
-        let cancel = Arc::clone(&cancel);
-        let yt = yt_dlp.to_path_buf();
-        let ff = ffmpeg_path.clone();
-        let o = opts.clone();
-        let tx = opts.progress.clone();
-        let n = total;
-
-        set.spawn(async move {
-            let permit = match cancellable(sem.acquire(), &cancel).await {
-                Some(Ok(permit)) => permit,
-                Some(Err(_)) => {
-                    return Err(FailedTrack {
-                        failure: classify_failure(
-                            "semaphore cerrado",
-                            "track",
-                            0,
-                            n,
-                            Some(track.id.clone()),
-                            Some(track.title.clone()),
-                        ),
-                        cancelled: true,
-                    })
-                }
-                None => {
-                    cleanup_partial(&o.quality.primary_dir(&o.out_dir), &track.file_stem());
-                    return Err(FailedTrack {
-                        failure: classify_failure(
-                            "cancelada",
-                            "track",
-                            0,
-                            n,
-                            Some(track.id.clone()),
-                            Some(track.title.clone()),
-                        ),
-                        cancelled: true,
-                    });
-                }
-            };
-            let _permit = permit;
-            if cancel.load(Ordering::Relaxed) {
-                cleanup_partial(&o.quality.primary_dir(&o.out_dir), &track.file_stem());
-                return Err(FailedTrack {
-                    failure: classify_failure(
-                        "cancelada",
-                        "track",
-                        0,
-                        n,
-                        Some(track.id.clone()),
-                        Some(track.title.clone()),
-                    ),
-                    cancelled: true,
-                });
-            }
-            let i = done.fetch_add(1, Ordering::SeqCst) + 1;
-            emit(
-                &tx,
-                ProgressEvent {
-                    index: i,
-                    total: n,
-                    id: track.id.clone(),
-                    title: track.title.clone(),
-                    status: "downloading".into(),
-                    message: None,
-                },
-            );
-            let result = download_one(&yt, &ff, &track, &o, i, n, &tx, &cancel).await;
-            match &result {
-                Ok(Outcome::Downloaded) => {
-                    eprintln!("[{}/{}] OK   {}", i, n, track.title);
-                    emit(
-                        &tx,
-                        ProgressEvent {
-                            index: i,
-                            total: n,
-                            id: track.id.clone(),
-                            title: track.title.clone(),
-                            status: "ok".into(),
-                            message: None,
-                        },
-                    );
-                }
-                Ok(Outcome::Skipped) => {
-                    eprintln!("[{}/{}] SKIP {}", i, n, track.title);
-                    emit(
-                        &tx,
-                        ProgressEvent {
-                            index: i,
-                            total: n,
-                            id: track.id.clone(),
-                            title: track.title.clone(),
-                            status: "skipped".into(),
-                            message: None,
-                        },
-                    );
-                }
-                Ok(Outcome::DryRun) => eprintln!("[{}/{}] PLAN {}", i, n, track.title),
-                Err(failed) => {
-                    cleanup_partial(&o.quality.primary_dir(&o.out_dir), &track.file_stem());
-                    eprintln!("[{}/{}] FAIL {}", i, n, failed.failure.reason);
-                    emit(
-                        &tx,
-                        ProgressEvent {
-                            index: i,
-                            total: n,
-                            id: track.id.clone(),
-                            title: track.title.clone(),
-                            status: if failed.cancelled {
-                                "cancelled".into()
-                            } else {
-                                "failed".into()
-                            },
-                            message: Some(failed.failure.reason.clone()),
-                        },
-                    );
-                }
-            }
-            result
-        });
-    }
-
-    let mut summary = Summary::default();
-    while let Some(joined) = set.join_next().await {
-        match joined {
-            Ok(Ok(Outcome::Downloaded)) => {
-                summary.downloaded += 1;
-                if opts.quality.needs_optimized_copy() {
-                    summary.optimized += 1;
-                }
-            }
-            Ok(Ok(Outcome::Skipped)) => summary.skipped += 1,
-            Ok(Ok(Outcome::DryRun)) => {}
-            Ok(Err(failed)) => {
-                summary.cancelled |= failed.cancelled;
-                if !failed.cancelled {
-                    summary.failed.push(failed.failure);
-                }
-            }
-            Err(e) => summary.failed.push(classify_failure(
-                &e.to_string(),
-                "track",
-                0,
-                total,
-                None,
-                None,
-            )),
-        }
-    }
-    if cancel.load(Ordering::Relaxed) {
-        summary.cancelled = true;
-    }
-    Ok(summary)
-}
-
-enum Outcome {
-    Downloaded,
-    Skipped,
-    DryRun,
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn download_one(
-    yt_dlp: &Path,
-    ffmpeg: &Path,
-    track: &Track,
-    opts: &DownloadOptions,
-    i: usize,
-    n: usize,
-    tx: &Option<UnboundedSender<ProgressEvent>>,
-    cancel: &Arc<AtomicBool>,
-) -> std::result::Result<Outcome, FailedTrack> {
-    let stopped = || cancel.load(Ordering::Relaxed);
-    let fail = |raw: &str| FailedTrack {
-        failure: classify_failure(
-            raw,
-            "track",
-            i,
-            n,
-            Some(track.id.clone()),
-            Some(track.title.clone()),
-        ),
-        cancelled: stopped(),
-    };
-    let stem = track.file_stem();
-    let ext = if matches!(opts.quality, QualityProfile::Wav) {
-        "wav"
-    } else {
-        "mp3"
-    };
-    let primary_dir = opts.quality.primary_dir(&opts.out_dir);
-    let mp3 = primary_dir.join(format!("{}.{}", stem, ext));
-
-    let optimized = opts.out_dir.join("optimized").join(format!("{}.mp3", stem));
-    let optimized_ready = optimized.exists() && !opts.overwrite;
-    let max_ready = mp3.exists() && !opts.overwrite;
-
-    if stopped() {
-        return Err(fail("cancelada"));
-    }
-    if max_ready && (!opts.quality.needs_optimized_copy() || optimized_ready) && !opts.dry_run {
-        return Ok(Outcome::Skipped);
-    }
-
-    let mut args: Vec<String> = Vec::new();
-    args.push("--no-warnings".into());
-    args.push("--user-agent".into());
-    args.push(pacing().user_agent().to_string());
-    args.push("--no-playlist".into());
-    args.push("--socket-timeout".into());
-    args.push("30".into());
-    if opts.verbose {
-        args.push("--verbose".into());
-    }
-    if let Some(dir) = ffmpeg.parent().filter(|p| !p.as_os_str().is_empty()) {
-        args.push("--ffmpeg-location".into());
-        args.push(dir.to_string_lossy().into_owned());
-    }
-    // V5: ni cookies ni cookies-from-browser por la vía API/HTTP; el único
-    // uso permitido es CLI local explícito (ExtractOptions), nunca aquí.
-
-    args.push("-f".into());
-    args.push("bestaudio/best".into());
-    args.push("-x".into());
-    args.push("--audio-format".into());
-    args.push(ext.to_string());
-    args.push("--audio-quality".into());
-    args.push(opts.quality.ytdlp_quality().to_string());
-    args.push("--add-metadata".into());
-    if opts.embed_thumbnail {
-        args.push("--embed-thumbnail".into());
-    }
-    if opts.overwrite {
-        args.push("--force-overwrites".into());
-    }
-
-    let template = format!("{}.%(ext)s", primary_dir.join(&stem).display());
-    args.push("-o".into());
-    args.push(template);
-    args.push(track.url.clone());
-
-    if opts.dry_run {
-        let printable = std::iter::once(yt_dlp.to_string_lossy().into_owned())
-            .chain(args.iter().cloned())
-            .collect::<Vec<_>>()
-            .join(" ");
-        eprintln!("[{}/{}] $ {}", i, n, printable);
-        return Ok(Outcome::DryRun);
-    }
-
-    if !max_ready {
-        let mut last_error = String::from("error desconocido");
-        let mut ok = false;
-
-        for attempt in 0..=opts.max_retries {
-            if stopped() {
-                cleanup_partial(&primary_dir, &stem);
-                return Err(fail("cancelada"));
-            }
-            tokio::select! {
-                _ = pacing().wait() => {}
-                _ = wait_cancelled(cancel) => {
-                    cleanup_partial(&primary_dir, &stem);
-                    return Err(fail("cancelada"));
-                }
-            }
-            if stopped() {
-                cleanup_partial(&primary_dir, &stem);
-                return Err(fail("cancelada"));
-            }
-
-            // `kill_on_drop` garantiza que un select ganado por cancelación
-            // mate el proceso yt-dlp en el mismo punto de control.
-            let mut cmd = Command::new(yt_dlp);
-            cmd.args(&args).kill_on_drop(true);
-            let output = tokio::select! {
-                out = cmd.output() => out.map_err(|e| fail(&format!("No se pudo ejecutar yt-dlp: {e}")))?,
-                _ = wait_cancelled(cancel) => {
-                    cleanup_partial(&primary_dir, &stem);
-                    return Err(fail("cancelada"));
-                }
-            };
-            if stopped() {
-                cleanup_partial(&primary_dir, &stem);
-                return Err(fail("cancelada"));
-            }
-
-            if output.status.success() {
-                ok = true;
-                break;
-            }
-
-            let err = String::from_utf8_lossy(&output.stderr);
-            last_error = err
-                .trim()
-                .lines()
-                .rev()
-                .take(6)
-                .collect::<Vec<_>>()
-                .join(" | ");
-
-            if attempt < opts.max_retries {
-                let wait = pacing().backoff(attempt);
-                emit(
-                    tx,
-                    ProgressEvent {
-                        index: i,
-                        total: n,
-                        id: track.id.clone(),
-                        title: track.title.clone(),
-                        status: "retrying".into(),
-                        message: Some(format!(
-                            "Intento {} fallido; reintentando en {} ms",
-                            attempt + 1,
-                            wait.as_millis()
-                        )),
-                    },
-                );
-                tokio::select! {
-                    _ = tokio::time::sleep(wait) => {}
-                    _ = wait_cancelled(cancel) => {
-                        cleanup_partial(&primary_dir, &stem);
-                        return Err(fail("cancelada"));
-                    }
-                }
-            }
-        }
-
-        if !ok {
-            return Err(fail(&last_error));
-        }
-
-        // yt-dlp escribe con la extensión real; verifica / renombra si hace falta.
-        if !mp3.exists() {
-            let found = std::fs::read_dir(&primary_dir).ok().and_then(|rd| {
-                rd.filter_map(Result::ok)
-                    .find(|e| {
-                        let name = e.file_name().to_string_lossy().into_owned();
-                        name.starts_with(&stem) && name.ends_with(&format!(".{}", ext))
-                    })
-                    .map(|e| e.path())
-            });
-            if let Some(p) = found {
-                let _ = std::fs::rename(&p, &mp3);
-            } else {
-                cleanup_partial(&primary_dir, &stem);
-                return Err(fail("no produjo MP3"));
-            }
-        }
-    }
-
-    if opts.quality.needs_optimized_copy() && !optimized_ready {
-        if stopped() {
-            cleanup_partial(&primary_dir, &stem);
-            return Err(fail("cancelada"));
-        }
-        let mut cmd = Command::new(ffmpeg);
-        cmd.args([
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-i",
-            &mp3.to_string_lossy(),
-            "-map",
-            "0",
-            "-c:v",
-            "copy",
-            "-c:a",
-            "libmp3lame",
-            "-b:a",
-            QualityProfile::OPTIMIZED_BITRATE,
-            "-id3v2_version",
-            "3",
-            &optimized.to_string_lossy(),
-        ])
-        .kill_on_drop(true);
-        let out = tokio::select! {
-            out = cmd.output() => out.map_err(|e| fail(&format!("No se pudo ejecutar ffmpeg: {e}")))?,
-            _ = wait_cancelled(cancel) => {
-                cleanup_partial(&primary_dir, &stem);
-                return Err(fail("cancelada"));
-            }
-        };
-        if !out.status.success() {
-            return Err(fail("ffmpeg fallo"));
-        }
-    }
-
-    Ok(Outcome::Downloaded)
+    bail!(
+        "Descarga de audio retirada: use el servicio de adquisición con fuentes autorizadas (ADR-00Y)"
+    );
 }
 
 #[cfg(test)]
@@ -786,6 +373,41 @@ mod tests {
         let pending = pending_tracks(&playlist, &done);
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].id, "t2");
+    }
+
+    #[tokio::test]
+    async fn download_all_esta_retirado_y_no_toca_binarios() {
+        use crate::model::{Playlist, SourceKind};
+        let playlist = Playlist {
+            source_url: "https://example.invalid/playlist".into(),
+            kind: SourceKind::Playlist,
+            id: Some("p1".into()),
+            title: Some("Prueba".into()),
+            channel: None,
+            tracks: Vec::new(),
+        };
+        let opts = DownloadOptions {
+            out_dir: std::path::PathBuf::from("/tmp"),
+            jobs: 1,
+            quality: QualityProfile::Max,
+            max_retries: 0,
+            progress: None,
+            overwrite: false,
+            dry_run: true,
+            playlist_subdir: false,
+            embed_thumbnail: false,
+            verbose: false,
+            cancel: None,
+        };
+        let err = download_all(
+            std::path::Path::new("/bin/false"),
+            std::path::Path::new("/bin/false"),
+            &playlist,
+            &opts,
+        )
+        .await
+        .expect_err("la descarga debe estar retirada");
+        assert!(err.to_string().contains("retirada"));
     }
 
     #[test]

@@ -231,5 +231,4 @@ found*.
 
 Pendiente: H-5 (facturación/GitHub Actions), H-6 (QA en dispositivo), H-7
 (dictamen legal), espejo Drift de procedencia, y las ya conocidas
-NO VERIFICADO de la sección 10. **Sigue habiendo un descargador de YouTube en Rust** (`yt-dlp`): el lote 2 creó el servicio nuevo sin conectar ni retirar el
-viejo, según el rollback acordado. Retirarlo exige una decisión adicional.
+NO VERIFICADO de la sección 10. **Retirada ejecutada el 2026-12-07:** `download_all` falla explícitamente, `/download`, `/retry` y `/resume` responden 410, el subcomando CLI `download` no toca YouTube y Flutter perdió `startDownload`, el interruptor de descarga automática y la rama de descarga del reproductor. Detalle en `docs/architecture/ADR/ADR-00Y-adquisicion-youtube.md`.

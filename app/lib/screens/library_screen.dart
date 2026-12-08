@@ -1454,7 +1454,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     final title = titleController.text.trim();
     _cancelRequested = false;
-    var importedOk = false;
     setState(() {
       _progress = _ProgressState('Importando playlist', 0, 1, cancelable: true);
     });
@@ -1479,14 +1478,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       } else if (mounted) {
         setState(() => _playlistDetail = data);
       }
-      importedOk = true;
       _message('Playlist importada');
     } catch (e) {
       _fail(e);
     } finally {
       if (mounted) setState(() => _progress = null);
     }
-    if (importedOk && !_cancelRequested) await _startAutoDownload(url);
   }
 
   /// Importa una canción suelta desde un enlace (`/tracks/import-url`).
@@ -1542,7 +1539,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return;
     }
     _cancelRequested = false;
-    var importedOk = false;
     setState(() {
       _progress = _ProgressState('Importando canción', 0, 1, cancelable: true);
     });
@@ -1561,53 +1557,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
       });
       await _load();
-      importedOk = true;
       _message('Canción añadida a tu biblioteca');
     } catch (e) {
       _fail(e);
     } finally {
       if (mounted) setState(() => _progress = null);
     }
-    if (importedOk && !_cancelRequested) await _startAutoDownload(url);
   }
 
-  /// Conecta la preferencia «Descarga automática» con la importación.
-  /// Usa el endpoint existente `/download` y nunca toca credenciales.
-  Future<void> _startAutoDownload(String url) async {
-    await JuicyAppearance.instance.load();
-    if (!JuicyAppearance.instance.autoDownload || _cancelRequested) return;
-    if (!mounted) return;
-    setState(() {
-      _progress = _ProgressState('Descarga automática', 0, 1, cancelable: true);
-    });
-    try {
-      await widget.settings.api.startDownload(<String, dynamic>{
-        'urls': <String>[url],
-        'quality': JuicyAppearance.instance.quality,
-        'out_dir': widget.settings.outDir,
-        'playlist_subdir': widget.settings.playlistSubdir,
-        'jobs': widget.settings.jobs,
-      });
-      if (!mounted) return;
-      setState(() {
-        _progress = _ProgressState(
-          'Descarga automática',
-          1,
-          1,
-          cancelable: true,
-        );
-      });
-      _message('Descarga automática iniciada');
-    } catch (_) {
-      _message(
-        'La descarga automática no se pudo iniciar. '
-        'Puedes iniciarla desde la playlist.',
-      );
-    } finally {
-      if (mounted) setState(() => _progress = null);
-    }
-  }
-
+  /// ADR-00Y: la descarga automática de YouTube fue retirada. La importación
+  /// sólo registra referencias y archivos autorizados del usuario.
   Future<void> _openTrackSheet(
     _TrackAction action,
     Map<String, dynamic> track,

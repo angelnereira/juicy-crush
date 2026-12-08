@@ -23,7 +23,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String _theme = 'dark';
   String _quality = 'max';
-  bool _autoDownload = false;
   String _language = 'es';
   bool _localMode = false;
   bool _startingLocal = false;
@@ -53,7 +52,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _theme = JuicyAppearance.instance.theme;
       _quality = JuicyAppearance.instance.quality;
-      _autoDownload = JuicyAppearance.instance.autoDownload;
       _language = JuicyAppearance.instance.language;
     });
   }
@@ -401,16 +399,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               color: context.colors.onSurfaceVariant,
             ),
           ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Descarga automática'),
-            subtitle: const Text('Guarda la música en cuanto la encuentras.'),
-            value: _autoDownload,
-            onChanged: (value) async {
-              setState(() => _autoDownload = value);
-              await JuicyAppearance.instance.setAutoDownload(value);
-            },
-          ),
+          // ADR-00Y: «Descarga automática» se retira. La importación ya no
+          // baja audio de YouTube; sólo registra fuentes autorizadas.
           Text(s.languageLabel, style: context.type.labelLarge),
           SizedBox(height: m.xs),
           SegmentedButton<String>(

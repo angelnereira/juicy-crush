@@ -10,11 +10,12 @@ void main() {
   final handler = File('lib/audio_handler.dart').readAsStringSync();
 
   group('reglas de la capa de audio', () {
-    test('prohibido FileMode.append en la ruta de descarga', () {
+    test('descarga de audio de YouTube retirada (ADR-00Y)', () {
       expect(youtube, isNot(contains('FileMode.append')));
       expect(audio, isNot(contains('FileMode.append')));
-      expect(youtube, contains('FileMode.write'));
-      expect(youtube, contains('destination.part'));
+      expect(youtube, isNot(contains('downloadAudio(')));
+      expect(youtube, isNot(contains('FFmpegKit')));
+      expect(audio, isNot(contains('downloadYouTube')));
     });
 
     test('sin catch (_) {} mudos en los archivos de audio', () {

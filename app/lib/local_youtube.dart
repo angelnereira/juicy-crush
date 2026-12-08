@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:ffmpeg_kit_flutter_minimal/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_minimal/return_code.dart';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
@@ -373,10 +371,7 @@ class ChunkedDownloader {
 
 /// Motor YouTube embebido: búsqueda y descarga de audio sin servidor central.
 class LocalYouTube {
-  LocalYouTube({ChunkedDownloader? downloader})
-      : _downloader = downloader ?? const ChunkedDownloader();
-
-  final ChunkedDownloader _downloader;
+  LocalYouTube();
   final YoutubeExplode _yt = YoutubeExplode();
 
   void close() => _yt.close();
@@ -472,53 +467,8 @@ class LocalYouTube {
     };
   }
 
-  /// Descarga audio en fragmentos con `.part` atómico y plazos explícitos.
-  Future<File> downloadAudio(
-    String urlOrId,
-    String destination, {
-    void Function(int done, int total)? onProgress,
-  }) async {
-    final id = _extractId(urlOrId) ?? urlOrId;
-    final target = File(destination);
-    if (!target.parent.existsSync()) target.parent.createSync(recursive: true);
-
-    final path = await _downloader.download(
-      manifest: () async {
-        final manifest = await _yt.videos.streamsClient.getManifest(id);
-        final audio = manifest.audioOnly.withHighestBitrate();
-        return DownloadManifest(audio.url, audio.size.totalBytes);
-      },
-      fetch: (uri, start, end) async {
-        final response = await http.get(
-          uri,
-          headers: {'Range': 'bytes=$start-$end'},
-        );
-        return ChunkResponse(response.statusCode, response.bodyBytes);
-      },
-      sink: FileByteSink('$destination.part'),
-      destination: destination,
-      onProgress: onProgress,
-    );
-
-    final downloaded = File(path);
-    // YouTube entrega Opus/WebM; just_audio necesita MP3 para reproducir
-    // en Android/Linux. Se convierte en el propio dispositivo.
-    final mp3 = File(destination.replaceFirst(RegExp(r'\.[^.]+$'), '.mp3'));
-    final session = await FFmpegKit.execute(
-      '-y -i "${downloaded.path}" -vn -codec:a libmp3lame -qscale:a 2 "${mp3.path}"',
-    );
-    final code = await session.getReturnCode();
-    if (ReturnCode.isSuccess(code) &&
-        mp3.existsSync() &&
-        mp3.lengthSync() > 0) {
-      if (downloaded.path != mp3.path && downloaded.existsSync()) {
-        downloaded.deleteSync();
-      }
-      return mp3;
-    }
-    return downloaded;
-  }
-
+  // ADR-00Y: `downloadAudio` se retiró. Esta clase queda sólo como capa de
+  // descubrimiento (búsqueda, playlists y metadata).
   String? _extractId(String value) {
     final uri = Uri.tryParse(value);
     if (uri != null) {

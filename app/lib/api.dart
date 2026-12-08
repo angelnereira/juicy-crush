@@ -313,10 +313,7 @@ class JuicyApi {
     }
   }
 
-  /// 202 del servidor: el job nace en `queued`.
-  Future<Map<String, dynamic>> startDownload(Map<String, dynamic> body) =>
-      _postJson('/download', body, accepted: true);
-
+  // ADR-00Y: `startDownload` se retiró. `/download` responde 410 Gone.
   Future<Map<String, dynamic>> job(String id) => _getJson('/jobs/$id');
 
   /// Cancelación real (202, idempotente).
