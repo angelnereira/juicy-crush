@@ -33,9 +33,10 @@ archivo adquirido.
 - Positivo: migración estrecha y reversible; no se reescribe el JSON del motor.
 - Negativo: `schemaVersion` pasa de 1 a 2; las copias con versión superior
   deben rechazarse en lugar de degradarse silenciosamente.
-- Pendiente: el valor `user_file` se escribe hoy desde la API de Drift; falta
-  conectarlo al adaptador de archivos del usuario cuando se integre
-  `src/acquisition.rs` con la importación local.
+- Conectado (2026-12-08): `/library/import` valida la autorización con
+  `UserFileAdapter::authorize` **antes** de consumir el grant y registra
+  `user_file` + `user-provided` + referencia del grant en `StoredTrack`.
+  Los archivos importados quedan, por tanto, marcados como adquiridos.
 
 ## Alternativas descartadas
 

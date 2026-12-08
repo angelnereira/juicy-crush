@@ -307,6 +307,26 @@ impl Store {
 
     /// Reordena las canciones según `ids`. Los ids no incluidos se conservan
     /// al final en su orden previo.
+    /// Registra procedencia de una copia local sin tocar metadatos ni audio.
+    pub async fn set_provenance(&self, track_id: &str, provenance: Provenance) -> Result<()> {
+        let mut changed = false;
+        {
+            let mut data = self.data.write().await;
+            for playlist in data.playlists.values_mut() {
+                for track in playlist.tracks.iter_mut() {
+                    if track.id == track_id {
+                        track.provenance = provenance.clone();
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            self.save().await?;
+        }
+        Ok(())
+    }
+
     pub async fn reorder_tracks(&self, playlist_id: &str, ids: Vec<String>) -> Result<()> {
         let mut changed = false;
         {
@@ -629,6 +649,41 @@ pub fn default_state_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn set_provenance_solo_toca_la_pista_indicada() {
+        let dir = std::env::temp_dir().join(format!("prov-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(dir.join("state.json")).await.unwrap();
+        let playlist = crate::model::Playlist {
+            source_url: "file:///tmp/a.mp3".into(),
+            kind: crate::model::SourceKind::Video,
+            id: Some("pl".into()),
+            title: Some("Importados".into()),
+            channel: None,
+            tracks: vec![sample_track("a", "A"), sample_track("b", "B")],
+        };
+        store.upsert_playlist(&playlist).await.unwrap();
+        store
+            .set_provenance(
+                "a",
+                Provenance {
+                    origin_kind: "user_file".into(),
+                    license: Some("user-provided".into()),
+                    authorization_ref: Some("g1".into()),
+                    acquired_at: Some(9),
+                },
+            )
+            .await
+            .unwrap();
+        let snapshot = store.snapshot().await;
+        let a = &snapshot.playlists["pl"].tracks[0];
+        let b = &snapshot.playlists["pl"].tracks[1];
+        assert_eq!(a.provenance.origin_kind, "user_file");
+        // La otra pista conserva la marca que le dio la importación.
+        assert_eq!(b.provenance.origin_kind, "youtube_reference");
+        let _ = tokio::fs::remove_dir_all(dir).await;
+    }
 
     #[test]
     fn provenance_es_default_en_estados_antiguos() {

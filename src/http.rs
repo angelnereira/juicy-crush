@@ -41,6 +41,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_stream::wrappers::{BroadcastStream, UnboundedReceiverStream};
 
 use self::paths::LibraryRoot;
+use crate::acquisition::{self, Authorization, UserFileAdapter};
 use crate::downloader::{
     classify_failure, download_all, DownloadOptions, ProgressEvent, QualityProfile,
     Summary,
@@ -49,7 +50,7 @@ use crate::export;
 use crate::extractor::{dedupe, extract, merge, ExtractOptions};
 use crate::metrics;
 use crate::model::{Playlist, Track};
-use crate::store::{self, Job, Store, StoredPlaylist, StoredTrack, WatchEntry};
+use crate::store::{self, Job, Provenance, Store, StoredPlaylist, StoredTrack, WatchEntry};
 use crate::util::normalize_url;
 use music_source::MusicSource;
 
@@ -596,6 +597,17 @@ impl From<std::io::Error> for ApiError {
 
 fn bad<T>(msg: impl Into<String>) -> Result<T, ApiError> {
     Err(ApiError(StatusCode::BAD_REQUEST, msg.into()))
+}
+
+/// Un rechazo del servicio de adquisición se traduce a un mensaje humano.
+/// Nunca incluye la ruta del grant ni datos del archivo del usuario.
+fn acquisition_error(error: acquisition::AcquisitionError) -> ApiError {
+    let _ = error;
+    human_error(
+        StatusCode::BAD_REQUEST,
+        "Fuente no autorizada",
+        "Importa sólo archivos que puedas usar legítimamente.",
+    )
 }
 
 fn path_error(error: paths::PathError) -> ApiError {
@@ -1868,7 +1880,7 @@ async fn import_local_core(
     };
     let stopped = || cancel.load(Ordering::Relaxed);
     let LocalImportBody {
-        grant_id: _,
+        grant_id,
         track_id,
         wait: _,
         title,
@@ -2154,6 +2166,20 @@ async fn import_local_core(
             .insert(id.clone(), playlist);
         let _ = st.store.save().await;
     }
+    // FR-002: la copia queda registrada como archivo del usuario, con la
+    // referencia del grant que autorizó la importación.
+    let _ = st
+        .store
+        .set_provenance(
+            &id,
+            Provenance {
+                origin_kind: acquisition::ORIGIN_USER_FILE.into(),
+                license: Some(acquisition::LICENSE_USER_PROVIDED.into()),
+                authorization_ref: Some(grant_id),
+                acquired_at: Some(store::now()),
+            },
+        )
+        .await;
     report(100, "listo");
     Ok(json!({
         "ok": true,
@@ -2195,6 +2221,11 @@ async fn import_local_file(
     State(st): State<Arc<AppState>>,
     Json(body): Json<LocalImportBody>,
 ) -> Result<Response, ApiError> {
+    // FR-001/FR-002: validación de autorización a través del servicio de
+    // adquisición, antes de consumir el grant o copiar ningún byte.
+    let auth = Authorization::for_user_file(&body.grant_id);
+    let adapter = UserFileAdapter::new(Arc::clone(&st.grants));
+    adapter.authorize(&auth).map_err(acquisition_error)?;
     let source = st.grants.consume(&body.grant_id).map_err(path_error)?;
     if body.wait {
         let flag = AtomicBool::new(false);
@@ -3502,6 +3533,18 @@ mod tests {
             .unwrap()
             .iter()
             .any(|r| r["kind"] == "mp3_file"));
+        // FR-002: la copia importada queda registrada como archivo del usuario.
+        let snapshot = state.store.snapshot().await;
+        let imported = snapshot
+            .playlists
+            .values()
+            .flat_map(|p| p.tracks.iter())
+            .find(|t| t.id == "t1")
+            .expect("la pista importada debe existir");
+        assert_eq!(imported.provenance.origin_kind, "user_file");
+        assert_eq!(imported.provenance.license.as_deref(), Some("user-provided"));
+        assert!(imported.provenance.authorization_ref.is_some());
+        assert!(imported.provenance.acquired_at.is_some());
         std::fs::remove_dir_all(dir).ok();
     }
 }

@@ -210,6 +210,13 @@ impl UserFileAdapter {
     pub fn with_resolver(grants: Arc<dyn GrantResolver>) -> Self {
         Self { grants }
     }
+
+    /// Valida la autorización y el grant ANTES de consumirlo. La ruta de
+    /// importación existente consume el grant después de esta comprobación.
+    pub fn authorize(&self, auth: &Authorization) -> Result<(), AcquisitionError> {
+        check_authorization(Some(auth), ORIGIN_USER_FILE)?;
+        self.grants.validate(&auth.authorization_ref)
+    }
 }
 
 fn validate_source_name(source: &str) -> Result<(), AcquisitionError> {
@@ -343,6 +350,22 @@ mod tests {
             UserFileAdapter::with_resolver(grants.clone()),
             grants,
         )
+    }
+
+    #[test]
+    fn authorize_validates_without_consuming_the_grant() {
+        let (valid, grants) = adapter(GrantState::Valid);
+        let auth = Authorization::for_user_file("g1");
+        assert!(valid.authorize(&auth).is_ok());
+        // Sigue siendo válida: `authorize` no consume el grant.
+        assert!(valid.authorize(&auth).is_ok());
+        assert_eq!(grants.consume_count(), 0);
+
+        let (invalid, _) = adapter(GrantState::Invalid);
+        assert!(invalid.authorize(&auth).is_err());
+
+        let (expired, _) = adapter(GrantState::Expired);
+        assert!(expired.authorize(&auth).is_err());
     }
 
     #[test]
