@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'db/database.dart';
+import 'provenance.dart';
 
 /// Índice único Drift de pistas y playlists para consultas avanzadas.
 /// Se alimenta desde `LocalLibrary` (JSON) pero permite filtros reales.
@@ -52,6 +53,12 @@ class LocalLibraryIndex {
             ),
           );
     }
+    // FR-002: una referencia importada desde YouTube NO es un archivo
+    // adquirido. Queda registrada como `youtube_reference` y sin licencia.
+    await TrackProvenanceApi(db).put(
+      id,
+      originKind: 'youtube_reference',
+    );
     final sourceId = sha256
         .convert(utf8.encode('youtube|$id'))
         .toString();

@@ -2,6 +2,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../data/library_index.dart';
+import '../data/provenance.dart';
 import '../theme.dart';
 import '../track_edits.dart';
 import 'bpm_dial.dart';
@@ -410,6 +412,10 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
                 ),
               ),
               SizedBox(height: m.md),
+              _ProvenanceSection(
+                trackId: widget.track['id']?.toString() ?? '',
+              ),
+              SizedBox(height: m.md),
               Text('Cue points (hasta 4)', style: context.type.titleSmall),
               SizedBox(height: m.xs),
               for (final cue in _cues) _cueTile(cue),
@@ -501,6 +507,58 @@ class _TrackEditorSheetState extends State<TrackEditorSheet> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+
+/// FR-002: procedencia de la copia local, sólo lectura. Nunca muestra ni
+/// sugiere una acción de adquisición: la política es deny-by-default.
+class _ProvenanceSection extends StatelessWidget {
+  const _ProvenanceSection({required this.trackId});
+
+  final String trackId;
+
+  static String _label(TrackProvenanceInfo info) {
+    switch (info.originKind) {
+      case 'user_file':
+        return 'Archivo del usuario · licencia: ${info.license ?? 'no declarada'}';
+      case 'authorized_source':
+        return 'Fuente autorizada · licencia: ${info.license ?? 'no declarada'}';
+      case 'youtube_reference':
+        return 'Referencia de YouTube · no es un archivo local';
+      default:
+        return 'Origen desconocido · no se trata como archivo adquirido';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = context.metrics;
+    return Semantics(
+      header: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Procedencia', style: context.type.titleSmall),
+          SizedBox(height: m.xxs),
+          FutureBuilder<TrackProvenanceInfo>(
+            future: LocalLibraryIndex.instance().then(
+              (index) => TrackProvenanceApi(index.db).read(trackId),
+            ),
+            builder: (context, snapshot) {
+              final info = snapshot.data ??
+                  TrackProvenanceInfo(trackId: trackId);
+              return Text(
+                _label(info),
+                style: context.type.bodySmall?.copyWith(
+                  color: context.colors.onSurfaceVariant,
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }

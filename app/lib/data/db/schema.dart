@@ -180,6 +180,7 @@ DROP TABLE IF EXISTS folders;
 DROP TABLE IF EXISTS conflict_event;
 DROP TABLE IF EXISTS field_effective;
 DROP TABLE IF EXISTS field_assertion;
+DROP TABLE IF EXISTS track_provenance;
 DROP TABLE IF EXISTS source_ref;
 DROP TABLE IF EXISTS completeness_config;
 DROP TABLE IF EXISTS device_sync_state;

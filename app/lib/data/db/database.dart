@@ -16,6 +16,7 @@ part 'database.g.dart';
   tables: [
     Tracks,
     SourceRef,
+    TrackProvenance,
     FieldAssertion,
     FieldEffective,
     ConflictEvent,
@@ -62,7 +63,7 @@ class LocalDatabase extends _$LocalDatabase {
         );
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -74,8 +75,11 @@ class LocalDatabase extends _$LocalDatabase {
             await m.database.customStatement(kDropAll);
             return;
           }
-          // v1 es la primera versión; futuras versiones añadirán pasos aquí.
+          // v1 es la primera versión; v2 añade procedencia por pista.
           if (from < 1 && to >= 1) await createSchema(m);
+          if (from >= 1 && from < 2 && to >= 2) {
+            await m.createTable(trackProvenance);
+          }
         },
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');

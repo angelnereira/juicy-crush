@@ -220,7 +220,7 @@ Estado real verificado antes del commit:
 | 1 | Ejecutado. Token ofuscado en Diagnóstico; nombre de archivo validado antes de tocar el filesystem en el servidor de Mixxx | `settings_screen.dart`, `local_share_server.dart`; `flutter test`: 158 verdes |
 | 2 | Ejecutado. `src/acquisition.rs` con `SourceAdapter`, `check_authorization` deny-by-default y `UserFileAdapter`; 5 tests unitarios + 2 de integración | `cargo test acquisition`: 7 verdes |
 | 3 | Ejecutado. `resolve()` ya no descarga de YouTube; sin archivo ⇒ `localMissing` «no disponible offline» | `local_audio.dart`, `source_resolution_test.dart`: 10 verdes |
-| 4 | Parcial. `StoredTrack.provenance` con `origin_kind/license/authorization_ref/acquired_at`, default para estados antiguos y 2 tests. Queda el espejo Drift y la UI | `src/store.rs`, `src/db.rs` |
+| 4 | Ejecutado. `StoredTrack.provenance` con default; Drift v2 con tabla `TrackProvenance` y migración 1→2; procedencia de sólo lectura en el editor de pista; ADR-00Z | `src/store.rs`, `src/db.rs`, `app/lib/data/db/`, `app/lib/data/provenance.dart` |
 | 5 | Ejecutado. `app/lib/data/export.dart` cableado al barrel y a la UI como «Exportar biblioteca portable» | `data.dart`, `library_screen.dart` |
 | 6 | Ejecutado. `frozen_metrics()` conserva cifras y `fetched_at`, sin `trend_score` ni historial; restauración de sesión cableada sin autoplay | `src/metrics.rs`, `now_playing_screen.dart` |
 | 7 | Ejecutado. `AGENTS.md`, `docs/product/`, `docs/architecture/`, ADR-00Y, `README.md` y `Cargo.toml` documentación nueva |

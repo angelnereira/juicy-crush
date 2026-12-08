@@ -453,3 +453,20 @@ class BatchLog extends Table {
   @override
   Set<Column> get primaryKey => {batchId};
 }
+
+/// FR-002: procedencia y derechos de la copia local.
+///
+/// `unknown` + sin licencia es el valor por defecto y significa
+/// «no adquirida»: el servicio de adquisición decide con política
+/// deny-by-default. Esta tabla NO es un permiso.
+class TrackProvenance extends Table {
+  TextColumn get trackId => text().named('track_id').references(Tracks, #trackId,
+      onDelete: KeyAction.cascade)();
+  TextColumn get originKind => text().named('origin_kind')();
+  TextColumn get license => text().nullable()();
+  TextColumn get authorizationRef => text().named('authorization_ref').nullable()();
+  IntColumn get acquiredAt => integer().named('acquired_at').nullable()();
+
+  @override
+  Set<Column> get primaryKey => {trackId};
+}

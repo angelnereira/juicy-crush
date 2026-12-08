@@ -2123,6 +2123,392 @@ class SourceRefCompanion extends UpdateCompanion<SourceRefData> {
   }
 }
 
+class $TrackProvenanceTable extends TrackProvenance
+    with TableInfo<$TrackProvenanceTable, TrackProvenanceData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TrackProvenanceTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _trackIdMeta = const VerificationMeta(
+    'trackId',
+  );
+  @override
+  late final GeneratedColumn<String> trackId = GeneratedColumn<String>(
+    'track_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES tracks (track_id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _originKindMeta = const VerificationMeta(
+    'originKind',
+  );
+  @override
+  late final GeneratedColumn<String> originKind = GeneratedColumn<String>(
+    'origin_kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _licenseMeta = const VerificationMeta(
+    'license',
+  );
+  @override
+  late final GeneratedColumn<String> license = GeneratedColumn<String>(
+    'license',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _authorizationRefMeta = const VerificationMeta(
+    'authorizationRef',
+  );
+  @override
+  late final GeneratedColumn<String> authorizationRef = GeneratedColumn<String>(
+    'authorization_ref',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _acquiredAtMeta = const VerificationMeta(
+    'acquiredAt',
+  );
+  @override
+  late final GeneratedColumn<int> acquiredAt = GeneratedColumn<int>(
+    'acquired_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    trackId,
+    originKind,
+    license,
+    authorizationRef,
+    acquiredAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'track_provenance';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TrackProvenanceData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('track_id')) {
+      context.handle(
+        _trackIdMeta,
+        trackId.isAcceptableOrUnknown(data['track_id']!, _trackIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_trackIdMeta);
+    }
+    if (data.containsKey('origin_kind')) {
+      context.handle(
+        _originKindMeta,
+        originKind.isAcceptableOrUnknown(data['origin_kind']!, _originKindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originKindMeta);
+    }
+    if (data.containsKey('license')) {
+      context.handle(
+        _licenseMeta,
+        license.isAcceptableOrUnknown(data['license']!, _licenseMeta),
+      );
+    }
+    if (data.containsKey('authorization_ref')) {
+      context.handle(
+        _authorizationRefMeta,
+        authorizationRef.isAcceptableOrUnknown(
+          data['authorization_ref']!,
+          _authorizationRefMeta,
+        ),
+      );
+    }
+    if (data.containsKey('acquired_at')) {
+      context.handle(
+        _acquiredAtMeta,
+        acquiredAt.isAcceptableOrUnknown(data['acquired_at']!, _acquiredAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {trackId};
+  @override
+  TrackProvenanceData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TrackProvenanceData(
+      trackId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}track_id'],
+      )!,
+      originKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin_kind'],
+      )!,
+      license: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}license'],
+      ),
+      authorizationRef: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}authorization_ref'],
+      ),
+      acquiredAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}acquired_at'],
+      ),
+    );
+  }
+
+  @override
+  $TrackProvenanceTable createAlias(String alias) {
+    return $TrackProvenanceTable(attachedDatabase, alias);
+  }
+}
+
+class TrackProvenanceData extends DataClass
+    implements Insertable<TrackProvenanceData> {
+  final String trackId;
+  final String originKind;
+  final String? license;
+  final String? authorizationRef;
+  final int? acquiredAt;
+  const TrackProvenanceData({
+    required this.trackId,
+    required this.originKind,
+    this.license,
+    this.authorizationRef,
+    this.acquiredAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['track_id'] = Variable<String>(trackId);
+    map['origin_kind'] = Variable<String>(originKind);
+    if (!nullToAbsent || license != null) {
+      map['license'] = Variable<String>(license);
+    }
+    if (!nullToAbsent || authorizationRef != null) {
+      map['authorization_ref'] = Variable<String>(authorizationRef);
+    }
+    if (!nullToAbsent || acquiredAt != null) {
+      map['acquired_at'] = Variable<int>(acquiredAt);
+    }
+    return map;
+  }
+
+  TrackProvenanceCompanion toCompanion(bool nullToAbsent) {
+    return TrackProvenanceCompanion(
+      trackId: Value(trackId),
+      originKind: Value(originKind),
+      license: license == null && nullToAbsent
+          ? const Value.absent()
+          : Value(license),
+      authorizationRef: authorizationRef == null && nullToAbsent
+          ? const Value.absent()
+          : Value(authorizationRef),
+      acquiredAt: acquiredAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(acquiredAt),
+    );
+  }
+
+  factory TrackProvenanceData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TrackProvenanceData(
+      trackId: serializer.fromJson<String>(json['trackId']),
+      originKind: serializer.fromJson<String>(json['originKind']),
+      license: serializer.fromJson<String?>(json['license']),
+      authorizationRef: serializer.fromJson<String?>(json['authorizationRef']),
+      acquiredAt: serializer.fromJson<int?>(json['acquiredAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'trackId': serializer.toJson<String>(trackId),
+      'originKind': serializer.toJson<String>(originKind),
+      'license': serializer.toJson<String?>(license),
+      'authorizationRef': serializer.toJson<String?>(authorizationRef),
+      'acquiredAt': serializer.toJson<int?>(acquiredAt),
+    };
+  }
+
+  TrackProvenanceData copyWith({
+    String? trackId,
+    String? originKind,
+    Value<String?> license = const Value.absent(),
+    Value<String?> authorizationRef = const Value.absent(),
+    Value<int?> acquiredAt = const Value.absent(),
+  }) => TrackProvenanceData(
+    trackId: trackId ?? this.trackId,
+    originKind: originKind ?? this.originKind,
+    license: license.present ? license.value : this.license,
+    authorizationRef: authorizationRef.present
+        ? authorizationRef.value
+        : this.authorizationRef,
+    acquiredAt: acquiredAt.present ? acquiredAt.value : this.acquiredAt,
+  );
+  TrackProvenanceData copyWithCompanion(TrackProvenanceCompanion data) {
+    return TrackProvenanceData(
+      trackId: data.trackId.present ? data.trackId.value : this.trackId,
+      originKind: data.originKind.present
+          ? data.originKind.value
+          : this.originKind,
+      license: data.license.present ? data.license.value : this.license,
+      authorizationRef: data.authorizationRef.present
+          ? data.authorizationRef.value
+          : this.authorizationRef,
+      acquiredAt: data.acquiredAt.present
+          ? data.acquiredAt.value
+          : this.acquiredAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TrackProvenanceData(')
+          ..write('trackId: $trackId, ')
+          ..write('originKind: $originKind, ')
+          ..write('license: $license, ')
+          ..write('authorizationRef: $authorizationRef, ')
+          ..write('acquiredAt: $acquiredAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(trackId, originKind, license, authorizationRef, acquiredAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TrackProvenanceData &&
+          other.trackId == this.trackId &&
+          other.originKind == this.originKind &&
+          other.license == this.license &&
+          other.authorizationRef == this.authorizationRef &&
+          other.acquiredAt == this.acquiredAt);
+}
+
+class TrackProvenanceCompanion extends UpdateCompanion<TrackProvenanceData> {
+  final Value<String> trackId;
+  final Value<String> originKind;
+  final Value<String?> license;
+  final Value<String?> authorizationRef;
+  final Value<int?> acquiredAt;
+  final Value<int> rowid;
+  const TrackProvenanceCompanion({
+    this.trackId = const Value.absent(),
+    this.originKind = const Value.absent(),
+    this.license = const Value.absent(),
+    this.authorizationRef = const Value.absent(),
+    this.acquiredAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  TrackProvenanceCompanion.insert({
+    required String trackId,
+    required String originKind,
+    this.license = const Value.absent(),
+    this.authorizationRef = const Value.absent(),
+    this.acquiredAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : trackId = Value(trackId),
+       originKind = Value(originKind);
+  static Insertable<TrackProvenanceData> custom({
+    Expression<String>? trackId,
+    Expression<String>? originKind,
+    Expression<String>? license,
+    Expression<String>? authorizationRef,
+    Expression<int>? acquiredAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (trackId != null) 'track_id': trackId,
+      if (originKind != null) 'origin_kind': originKind,
+      if (license != null) 'license': license,
+      if (authorizationRef != null) 'authorization_ref': authorizationRef,
+      if (acquiredAt != null) 'acquired_at': acquiredAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  TrackProvenanceCompanion copyWith({
+    Value<String>? trackId,
+    Value<String>? originKind,
+    Value<String?>? license,
+    Value<String?>? authorizationRef,
+    Value<int?>? acquiredAt,
+    Value<int>? rowid,
+  }) {
+    return TrackProvenanceCompanion(
+      trackId: trackId ?? this.trackId,
+      originKind: originKind ?? this.originKind,
+      license: license ?? this.license,
+      authorizationRef: authorizationRef ?? this.authorizationRef,
+      acquiredAt: acquiredAt ?? this.acquiredAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (trackId.present) {
+      map['track_id'] = Variable<String>(trackId.value);
+    }
+    if (originKind.present) {
+      map['origin_kind'] = Variable<String>(originKind.value);
+    }
+    if (license.present) {
+      map['license'] = Variable<String>(license.value);
+    }
+    if (authorizationRef.present) {
+      map['authorization_ref'] = Variable<String>(authorizationRef.value);
+    }
+    if (acquiredAt.present) {
+      map['acquired_at'] = Variable<int>(acquiredAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TrackProvenanceCompanion(')
+          ..write('trackId: $trackId, ')
+          ..write('originKind: $originKind, ')
+          ..write('license: $license, ')
+          ..write('authorizationRef: $authorizationRef, ')
+          ..write('acquiredAt: $acquiredAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $FieldAssertionTable extends FieldAssertion
     with TableInfo<$FieldAssertionTable, FieldAssertionData> {
   @override
@@ -13498,6 +13884,9 @@ abstract class _$LocalDatabase extends GeneratedDatabase {
   late final $FoldersTable folders = $FoldersTable(this);
   late final $TracksTable tracks = $TracksTable(this);
   late final $SourceRefTable sourceRef = $SourceRefTable(this);
+  late final $TrackProvenanceTable trackProvenance = $TrackProvenanceTable(
+    this,
+  );
   late final $FieldAssertionTable fieldAssertion = $FieldAssertionTable(this);
   late final $FieldEffectiveTable fieldEffective = $FieldEffectiveTable(this);
   late final $ConflictEventTable conflictEvent = $ConflictEventTable(this);
@@ -13531,6 +13920,7 @@ abstract class _$LocalDatabase extends GeneratedDatabase {
     folders,
     tracks,
     sourceRef,
+    trackProvenance,
     fieldAssertion,
     fieldEffective,
     conflictEvent,
@@ -13569,6 +13959,13 @@ abstract class _$LocalDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('source_ref', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'tracks',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('track_provenance', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -14216,6 +14613,27 @@ final class $$TracksTableReferences
     );
   }
 
+  static MultiTypedResultKey<$TrackProvenanceTable, List<TrackProvenanceData>>
+  _trackProvenanceRefsTable(_$LocalDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.trackProvenance,
+        aliasName: 'tracks__track_id__track_provenance__track_id',
+      );
+
+  $$TrackProvenanceTableProcessedTableManager get trackProvenanceRefs {
+    final manager =
+        $$TrackProvenanceTableTableManager($_db, $_db.trackProvenance).filter(
+          (f) => f.trackId.trackId.sqlEquals($_itemColumn<String>('track_id')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(
+      _trackProvenanceRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
   static MultiTypedResultKey<$FieldAssertionTable, List<FieldAssertionData>>
   _fieldAssertionRefsTable(_$LocalDatabase db) => MultiTypedResultKey.fromTable(
     db.fieldAssertion,
@@ -14524,6 +14942,31 @@ class $$TracksTableFilterComposer
           }) => $$SourceRefTableFilterComposer(
             $db: $db,
             $table: $db.sourceRef,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> trackProvenanceRefs(
+    Expression<bool> Function($$TrackProvenanceTableFilterComposer f) f,
+  ) {
+    final $$TrackProvenanceTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.trackId,
+      referencedTable: $db.trackProvenance,
+      getReferencedColumn: (t) => t.trackId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TrackProvenanceTableFilterComposer(
+            $db: $db,
+            $table: $db.trackProvenance,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -15011,6 +15454,31 @@ class $$TracksTableAnnotationComposer
     return f(composer);
   }
 
+  Expression<T> trackProvenanceRefs<T extends Object>(
+    Expression<T> Function($$TrackProvenanceTableAnnotationComposer a) f,
+  ) {
+    final $$TrackProvenanceTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.trackId,
+      referencedTable: $db.trackProvenance,
+      getReferencedColumn: (t) => t.trackId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TrackProvenanceTableAnnotationComposer(
+            $db: $db,
+            $table: $db.trackProvenance,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
   Expression<T> fieldAssertionRefs<T extends Object>(
     Expression<T> Function($$FieldAssertionTableAnnotationComposer a) f,
   ) {
@@ -15303,6 +15771,7 @@ class $$TracksTableTableManager
           PrefetchHooks Function({
             bool folderId,
             bool sourceRefRefs,
+            bool trackProvenanceRefs,
             bool fieldAssertionRefs,
             bool fieldEffectiveRefs,
             bool conflictEventRefs,
@@ -15403,6 +15872,7 @@ class $$TracksTableTableManager
               ({
                 folderId = false,
                 sourceRefRefs = false,
+                trackProvenanceRefs = false,
                 fieldAssertionRefs = false,
                 fieldEffectiveRefs = false,
                 conflictEventRefs = false,
@@ -15419,6 +15889,7 @@ class $$TracksTableTableManager
                   db: db,
                   explicitlyWatchedTables: [
                     if (sourceRefRefs) db.sourceRef,
+                    if (trackProvenanceRefs) db.trackProvenance,
                     if (fieldAssertionRefs) db.fieldAssertion,
                     if (fieldEffectiveRefs) db.fieldEffective,
                     if (conflictEventRefs) db.conflictEvent,
@@ -15479,6 +15950,26 @@ class $$TracksTableTableManager
                                 table,
                                 p0,
                               ).sourceRefRefs,
+                          currentColumn: 'track_id',
+                          referencedColumn: 'track_id',
+                          typedResults: items,
+                        ),
+                      if (trackProvenanceRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Track,
+                          $TracksTable,
+                          TrackProvenanceData,
+                          $TrackProvenanceTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$TracksTableReferences
+                              ._trackProvenanceRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$TracksTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).trackProvenanceRefs,
                           currentColumn: 'track_id',
                           referencedColumn: 'track_id',
                           typedResults: items,
@@ -15726,6 +16217,7 @@ typedef $$TracksTableProcessedTableManager =
       PrefetchHooks Function({
         bool folderId,
         bool sourceRefRefs,
+        bool trackProvenanceRefs,
         bool fieldAssertionRefs,
         bool fieldEffectiveRefs,
         bool conflictEventRefs,
@@ -16338,6 +16830,340 @@ typedef $$SourceRefTableProcessedTableManager =
       (SourceRefData, $$SourceRefTableReferences),
       SourceRefData,
       PrefetchHooks Function({bool trackId, bool playlistsRefs})
+    >;
+typedef $$TrackProvenanceTableCreateCompanionBuilder =
+    TrackProvenanceCompanion Function({
+      required String trackId,
+      required String originKind,
+      Value<String?> license,
+      Value<String?> authorizationRef,
+      Value<int?> acquiredAt,
+      Value<int> rowid,
+    });
+typedef $$TrackProvenanceTableUpdateCompanionBuilder =
+    TrackProvenanceCompanion Function({
+      Value<String> trackId,
+      Value<String> originKind,
+      Value<String?> license,
+      Value<String?> authorizationRef,
+      Value<int?> acquiredAt,
+      Value<int> rowid,
+    });
+
+final class $$TrackProvenanceTableReferences
+    extends
+        BaseReferences<
+          _$LocalDatabase,
+          $TrackProvenanceTable,
+          TrackProvenanceData
+        > {
+  $$TrackProvenanceTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $TracksTable _trackIdTable(_$LocalDatabase db) =>
+      db.tracks.createAlias('track_provenance__track_id__tracks__track_id');
+
+  $$TracksTableProcessedTableManager get trackId {
+    final $_column = $_itemColumn<String>('track_id')!;
+
+    final manager = $$TracksTableTableManager(
+      $_db,
+      $_db.tracks,
+    ).filter((f) => f.trackId.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_trackIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$TrackProvenanceTableFilterComposer
+    extends Composer<_$LocalDatabase, $TrackProvenanceTable> {
+  $$TrackProvenanceTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get originKind => $composableBuilder(
+    column: $table.originKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get license => $composableBuilder(
+    column: $table.license,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get authorizationRef => $composableBuilder(
+    column: $table.authorizationRef,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get acquiredAt => $composableBuilder(
+    column: $table.acquiredAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$TracksTableFilterComposer get trackId {
+    final $$TracksTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.trackId,
+      referencedTable: $db.tracks,
+      getReferencedColumn: (t) => t.trackId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TracksTableFilterComposer(
+            $db: $db,
+            $table: $db.tracks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$TrackProvenanceTableOrderingComposer
+    extends Composer<_$LocalDatabase, $TrackProvenanceTable> {
+  $$TrackProvenanceTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get originKind => $composableBuilder(
+    column: $table.originKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get license => $composableBuilder(
+    column: $table.license,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get authorizationRef => $composableBuilder(
+    column: $table.authorizationRef,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get acquiredAt => $composableBuilder(
+    column: $table.acquiredAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$TracksTableOrderingComposer get trackId {
+    final $$TracksTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.trackId,
+      referencedTable: $db.tracks,
+      getReferencedColumn: (t) => t.trackId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TracksTableOrderingComposer(
+            $db: $db,
+            $table: $db.tracks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$TrackProvenanceTableAnnotationComposer
+    extends Composer<_$LocalDatabase, $TrackProvenanceTable> {
+  $$TrackProvenanceTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get originKind => $composableBuilder(
+    column: $table.originKind,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get license =>
+      $composableBuilder(column: $table.license, builder: (column) => column);
+
+  GeneratedColumn<String> get authorizationRef => $composableBuilder(
+    column: $table.authorizationRef,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get acquiredAt => $composableBuilder(
+    column: $table.acquiredAt,
+    builder: (column) => column,
+  );
+
+  $$TracksTableAnnotationComposer get trackId {
+    final $$TracksTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.trackId,
+      referencedTable: $db.tracks,
+      getReferencedColumn: (t) => t.trackId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TracksTableAnnotationComposer(
+            $db: $db,
+            $table: $db.tracks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$TrackProvenanceTableTableManager
+    extends
+        RootTableManager<
+          _$LocalDatabase,
+          $TrackProvenanceTable,
+          TrackProvenanceData,
+          $$TrackProvenanceTableFilterComposer,
+          $$TrackProvenanceTableOrderingComposer,
+          $$TrackProvenanceTableAnnotationComposer,
+          $$TrackProvenanceTableCreateCompanionBuilder,
+          $$TrackProvenanceTableUpdateCompanionBuilder,
+          (TrackProvenanceData, $$TrackProvenanceTableReferences),
+          TrackProvenanceData,
+          PrefetchHooks Function({bool trackId})
+        > {
+  $$TrackProvenanceTableTableManager(
+    _$LocalDatabase db,
+    $TrackProvenanceTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$TrackProvenanceTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$TrackProvenanceTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$TrackProvenanceTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> trackId = const Value.absent(),
+                Value<String> originKind = const Value.absent(),
+                Value<String?> license = const Value.absent(),
+                Value<String?> authorizationRef = const Value.absent(),
+                Value<int?> acquiredAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TrackProvenanceCompanion(
+                trackId: trackId,
+                originKind: originKind,
+                license: license,
+                authorizationRef: authorizationRef,
+                acquiredAt: acquiredAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String trackId,
+                required String originKind,
+                Value<String?> license = const Value.absent(),
+                Value<String?> authorizationRef = const Value.absent(),
+                Value<int?> acquiredAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TrackProvenanceCompanion.insert(
+                trackId: trackId,
+                originKind: originKind,
+                license: license,
+                authorizationRef: authorizationRef,
+                acquiredAt: acquiredAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$TrackProvenanceTable, TrackProvenanceData>(
+                    table,
+                  ),
+                  $$TrackProvenanceTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({trackId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (trackId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.trackId,
+                        referencedTable: $$TrackProvenanceTableReferences
+                            ._trackIdTable(db),
+                        referencedColumn: $$TrackProvenanceTableReferences
+                            ._trackIdTable(db)
+                            .trackId,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$TrackProvenanceTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LocalDatabase,
+      $TrackProvenanceTable,
+      TrackProvenanceData,
+      $$TrackProvenanceTableFilterComposer,
+      $$TrackProvenanceTableOrderingComposer,
+      $$TrackProvenanceTableAnnotationComposer,
+      $$TrackProvenanceTableCreateCompanionBuilder,
+      $$TrackProvenanceTableUpdateCompanionBuilder,
+      (TrackProvenanceData, $$TrackProvenanceTableReferences),
+      TrackProvenanceData,
+      PrefetchHooks Function({bool trackId})
     >;
 typedef $$FieldAssertionTableCreateCompanionBuilder =
     FieldAssertionCompanion Function({
@@ -25108,6 +25934,8 @@ class $LocalDatabaseManager {
       $$TracksTableTableManager(_db, _db.tracks);
   $$SourceRefTableTableManager get sourceRef =>
       $$SourceRefTableTableManager(_db, _db.sourceRef);
+  $$TrackProvenanceTableTableManager get trackProvenance =>
+      $$TrackProvenanceTableTableManager(_db, _db.trackProvenance);
   $$FieldAssertionTableTableManager get fieldAssertion =>
       $$FieldAssertionTableTableManager(_db, _db.fieldAssertion);
   $$FieldEffectiveTableTableManager get fieldEffective =>

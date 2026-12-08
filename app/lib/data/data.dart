@@ -22,6 +22,7 @@ export 'export.dart'
         buildLibraryExportFrom,
         writeLibraryExportFiles;
 export 'models.dart';
+export 'provenance.dart' show TrackProvenanceApi, TrackProvenanceInfo;
 export 'search.dart'
     show
       reindexFts,
