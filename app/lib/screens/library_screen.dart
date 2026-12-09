@@ -12,6 +12,7 @@ import '../data/data.dart' show writeLibraryExportFiles;
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/juicy_artwork.dart';
+import '../widgets/juicy_chip_rail.dart';
 import '../widgets/appearance.dart';
 import '../widgets/filter_sheet.dart';
 import '../widgets/local_status_chip.dart';
@@ -531,12 +532,16 @@ class TagChipList extends StatelessWidget {
           if (group.key != null) heading(group.key!.toUpperCase()),
           Padding(
             padding: EdgeInsets.only(bottom: m.xs),
-            child: Wrap(
+            child: JuicyChipRail(
               spacing: m.xs,
-              runSpacing: m.xxs,
-              children: [
+              // El contenedor ya aporta el margen lateral de la pantalla.
+              padding: EdgeInsets.zero,
+              semanticsLabel: group.key ?? 'Etiquetas',
+              children: <Widget>[
                 for (final tag in group.value)
-                  TagChip(tag: tag, onTap: () => onTap?.call(tag)),
+                  JuicyRailItem(
+                    child: TagChip(tag: tag, onTap: () => onTap?.call(tag)),
+                  ),
               ],
             ),
           ),
@@ -547,12 +552,15 @@ class TagChipList extends StatelessWidget {
             icon: Icons.auto_awesome,
             color: scheme.primary,
           ),
-          Wrap(
+          JuicyChipRail(
             spacing: m.xs,
-            runSpacing: m.xxs,
-            children: [
+            padding: EdgeInsets.zero,
+            semanticsLabel: 'Etiquetas automáticas',
+            children: <Widget>[
               for (final tag in groups.auto)
-                TagChip(tag: tag, onTap: () => onTap?.call(tag)),
+                JuicyRailItem(
+                  child: TagChip(tag: tag, onTap: () => onTap?.call(tag)),
+                ),
             ],
           ),
         ],
@@ -1748,14 +1756,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
           heading('Manuales'),
           Padding(
             padding: EdgeInsets.only(bottom: m.xs),
-            child: Wrap(
+            child: JuicyChipRail(
               spacing: m.xs,
-              runSpacing: m.xxs,
-              children: [
+              padding: EdgeInsets.zero,
+              semanticsLabel: 'Etiquetas manuales',
+              children: <Widget>[
                 for (final tag in split.manual)
-                  TagChip(
-                    tag: tag,
-                    onDeleted: () => setSheetState(() => tags.remove(tag.name)),
+                  JuicyRailItem(
+                    child: TagChip(
+                      tag: tag,
+                      onDeleted: () =>
+                          setSheetState(() => tags.remove(tag.name)),
+                    ),
                   ),
               ],
             ),
@@ -1767,10 +1779,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
             icon: Icons.auto_awesome,
             color: scheme.primary,
           ),
-          Wrap(
+          JuicyChipRail(
             spacing: m.xs,
-            runSpacing: m.xxs,
-            children: [for (final tag in split.auto) TagChip(tag: tag)],
+            padding: EdgeInsets.zero,
+            semanticsLabel: 'Etiquetas automáticas',
+            children: <Widget>[
+              for (final tag in split.auto)
+                JuicyRailItem(child: TagChip(tag: tag)),
+            ],
           ),
         ],
         if (split.manual.isEmpty && split.auto.isEmpty)
@@ -2081,6 +2097,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final tagGroups = splitTagEntries(
       tagEntries(track['tags'], track['auto_tags']),
     );
+    // Una única fila deslizable: metadatos y etiquetas no se reparten en
+    // varios bloques que se envuelven y desalinean la fila densa.
+    final railChips = <Widget>[
+      ...chips,
+      for (final tag in tagGroups.manual.take(3)) TagChip(tag: tag),
+      if (tagGroups.manual.length > 3)
+        _metaChip('+${tagGroups.manual.length - 3}'),
+      for (final tag in tagGroups.auto.take(2)) TagChip(tag: tag),
+      if (tagGroups.auto.length > 2)
+        _metaChip('+${tagGroups.auto.length - 2} auto'),
+    ];
 
     return Container(
       key: key,
@@ -2186,34 +2213,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                       ),
                     ),
-                  if (chips.isNotEmpty) const SizedBox(height: 4),
-                  if (chips.isNotEmpty)
-                    Wrap(spacing: 6, runSpacing: 2, children: chips),
-                  if (tagGroups.manual.isNotEmpty)
+                  if (railChips.isNotEmpty)
                     Padding(
-                      padding: EdgeInsets.only(top: m.xxs),
-                      child: Wrap(
+                      padding: EdgeInsets.only(top: m.xxs / 2),
+                      child: JuicyChipRail(
                         spacing: m.xs,
-                        runSpacing: m.xxs / 2,
-                        children: [
-                          for (final tag in tagGroups.manual.take(3))
-                            TagChip(tag: tag),
-                          if (tagGroups.manual.length > 3)
-                            _metaChip('+${tagGroups.manual.length - 3}'),
-                        ],
-                      ),
-                    ),
-                  if (tagGroups.auto.isNotEmpty)
-                    Padding(
-                      padding: EdgeInsets.only(top: m.xxs),
-                      child: Wrap(
-                        spacing: m.xs,
-                        runSpacing: m.xxs / 2,
-                        children: [
-                          for (final tag in tagGroups.auto.take(2))
-                            TagChip(tag: tag),
-                          if (tagGroups.auto.length > 2)
-                            _metaChip('+${tagGroups.auto.length - 2} auto'),
+                        padding: EdgeInsets.zero,
+                        semanticsLabel: 'Metadatos y etiquetas de $title',
+                        children: <Widget>[
+                          for (final chip in railChips)
+                            JuicyRailItem(child: chip),
                         ],
                       ),
                     ),
@@ -2915,6 +2924,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  /// Pestañas en una sola fila deslizable, de altura constante y sin barra
+  /// visible. El margen final evita que la última capsulilla quede pegada
+  /// al borde; los colores oscuros mantienen el contraste alto.
   Widget _buildTypeChips(ThemeData theme) {
     const tabs = <(LibraryTab, String)>[
       (LibraryTab.downloads, 'Downloads'),
@@ -2923,39 +2935,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
       (LibraryTab.albums, 'Albums'),
       (LibraryTab.artists, 'Artists'),
     ];
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: 56,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(16, 4, 24, 4),
-        itemCount: tabs.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final tab = tabs[index].$1;
-          final selected = _tab == tab;
-          return SizedBox(
-            height: context.metrics.touchTarget,
+    final scheme = theme.colorScheme;
+    final m = context.metrics;
+    return JuicyChipRail(
+      spacing: m.grid,
+      padding: EdgeInsets.fromLTRB(m.margin, m.grid / 2, m.lg, m.grid / 2),
+      semanticsLabel: 'Tipos de biblioteca',
+      children: <Widget>[
+        for (final (tab, label) in tabs)
+          JuicyRailItem(
             child: ChoiceChip(
-              label: Text(tabs[index].$2),
-              selected: selected,
+              label: Text(label),
+              selected: _tab == tab,
               showCheckmark: false,
               onSelected: (value) => setState(() => _tab = value ? tab : null),
               backgroundColor: scheme.surfaceContainerHigh,
               selectedColor: scheme.primaryContainer,
               side: BorderSide(color: scheme.outlineVariant),
               labelStyle: theme.textTheme.labelLarge?.copyWith(
-                color: selected
+                color: _tab == tab
                     ? scheme.onPrimaryContainer
                     : scheme.onSurface,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                fontWeight: _tab == tab ? FontWeight.w600 : FontWeight.w500,
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: EdgeInsets.symmetric(horizontal: m.xs + m.grid / 2),
               materialTapTargetSize: MaterialTapTargetSize.padded,
             ),
-          );
-        },
-      ),
+          ),
+      ],
     );
   }
 
@@ -3120,29 +3127,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
     itemBuilder: (context, index) => _activityRow(entries[index]),
   );
 
-  /// Estado de persistencia local de la pista: etiqueta pequeña junto al
-  /// subtipo. «Importando…» es importación autorizada local (ADR-00Y), nunca
-  /// descarga desde YouTube.
+  /// Hueco fijo y alineado al final de la fila, antes del menú: el estado de
+  /// persistencia local sale de la línea de metadatos para no partir el
+  /// subtítulo ni añadir una segunda fila. Se reserva aunque la entrada no
+  /// sea una pista, para que todas las filas queden alineadas.
+  /// «Importando…» es importación autorizada local (ADR-00Y), nunca descarga
+  /// desde YouTube.
   Widget _localStatusChip(_LibraryEntry entry) {
+    final m = context.metrics;
     final track = entry.track;
-    if (track == null) return const SizedBox.shrink();
-    final id = track['id']?.toString() ?? entry.id;
-    final importing = _progress?.label.startsWith('Importando') ?? false;
-    final status =
-        entry.kind == _LibraryEntryKind.download ||
-            track['downloaded'] == true ||
-            _trackMeta[id]?.downloaded == true
-        ? LocalTrackStatus.available
-        : importing
-        ? LocalTrackStatus.importing
-        : LocalTrackStatus.missing;
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: context.metrics.touchTarget * 2),
-      child: FittedBox(
+    Widget? chip;
+    if (track != null) {
+      final id = track['id']?.toString() ?? entry.id;
+      final importing = _progress?.label.startsWith('Importando') ?? false;
+      final status =
+          entry.kind == _LibraryEntryKind.download ||
+              track['downloaded'] == true ||
+              _trackMeta[id]?.downloaded == true
+          ? LocalTrackStatus.available
+          : importing
+          ? LocalTrackStatus.importing
+          : LocalTrackStatus.missing;
+      chip = FittedBox(
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerRight,
-        child: LocalStatusChip(status: status, compact: true),
-      ),
+        child: LocalStatusChip(trackId: id, status: status, compact: true),
+      );
+    }
+    return SizedBox(
+      width: m.touchTarget * 2,
+      height: m.touchTarget,
+      child: chip == null
+          ? null
+          : Align(alignment: Alignment.centerRight, child: chip),
     );
   }
 
@@ -3254,12 +3271,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                             ),
                           ),
-                          _localStatusChip(entry),
                         ],
                       ),
                     ],
                   ),
                 ),
+                _localStatusChip(entry),
                 _entryMenu(entry),
               ],
             ),
@@ -3368,7 +3385,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   ),
                 ),
-                _localStatusChip(entry),
+                // El estado local no va aquí: en la vista de lista ocupa un
+                // hueco fijo antes del menú, nunca la línea del subtítulo.
               ],
             ),
           ],
@@ -3532,13 +3550,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
           children: [
             if (_progress != null) _progressCard(theme),
             _filterRow(visible: tracks.length, total: allTracks.length),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  OutlinedButton.icon(
+            JuicyChipRail(
+              spacing: context.metrics.grid,
+              semanticsLabel: 'Acciones de la playlist',
+              children: <Widget>[
+                JuicyRailItem(
+                  child: OutlinedButton.icon(
                     onPressed: () => _exportPlaylistText('json'),
                     icon: const Icon(Icons.code, size: 16),
                     label: const Text('JSON'),
@@ -3546,7 +3563,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       minimumSize: Size(0, context.metrics.touchTarget),
                     ),
                   ),
-                  OutlinedButton.icon(
+                ),
+                JuicyRailItem(
+                  child: OutlinedButton.icon(
                     onPressed: () => _exportPlaylistText('m3u'),
                     icon: const Icon(Icons.playlist_play, size: 16),
                     label: const Text('M3U'),
@@ -3554,7 +3573,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       minimumSize: Size(0, context.metrics.touchTarget),
                     ),
                   ),
-                  OutlinedButton.icon(
+                ),
+                JuicyRailItem(
+                  child: OutlinedButton.icon(
                     onPressed: _exportPlaylistFiles,
                     icon: const Icon(Icons.save_alt, size: 16),
                     label: const Text('Guardar'),
@@ -3562,7 +3583,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       minimumSize: Size(0, context.metrics.touchTarget),
                     ),
                   ),
-                  OutlinedButton.icon(
+                ),
+                JuicyRailItem(
+                  child: OutlinedButton.icon(
                     onPressed: _refreshMetrics,
                     icon: const Icon(Icons.analytics_outlined, size: 16),
                     label: const Text('Métricas'),
@@ -3570,7 +3593,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       minimumSize: Size(0, context.metrics.touchTarget),
                     ),
                   ),
-                  OutlinedButton.icon(
+                ),
+                JuicyRailItem(
+                  child: OutlinedButton.icon(
                     onPressed: _generateAutoTags,
                     icon: const Icon(Icons.auto_awesome, size: 16),
                     label: const Text('Auto etiquetas'),
@@ -3578,7 +3603,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       minimumSize: Size(0, context.metrics.touchTarget),
                     ),
                   ),
-                  OutlinedButton.icon(
+                ),
+                JuicyRailItem(
+                  child: OutlinedButton.icon(
                     onPressed: _restoreOrder,
                     icon: const Icon(Icons.restore, size: 16),
                     label: const Text('Restaurar orden original'),
@@ -3586,8 +3613,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       minimumSize: Size(0, context.metrics.touchTarget),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),

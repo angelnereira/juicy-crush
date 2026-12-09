@@ -113,5 +113,28 @@ escuadras paralelas con archivos disjuntos:
   sin YouTube), me gusta persistente, acciones de cola reales y borrado con
   confirmación reforzada que no toca el archivo.
 
-**Validación final:** `flutter analyze` limpio, **217/217 tests Flutter**,
-**98 Rust**, 9 PNG regenerados y 11 guardas estáticas en verde.
+**Validación final de la ronda de capsulillas:** `flutter analyze` limpio,
+**224/224 tests Flutter**, **98 Rust**, 9 PNG regenerados, 11 guardas
+estáticas + 4 guardas `chip_rail_guard_test.dart` + 3 pruebas
+`chip_rail_test.dart`. Cero `Wrap`/`runSpacing` en pantallas principales.
+
+## Patrón único de capsulillas (2026-12-09)
+
+El usuario detectó un defecto **recurrente**: los grupos de chips se envuelven
+en varias filas con `Wrap`, quedan desalineados, truncan texto y generan ruido
+visual. Solución estructural, no parche por pantalla:
+
+- **`app/lib/widgets/juicy_chip_rail.dart`**: `JuicyChipRail` = una sola fila
+  de altura fija, `SingleChildScrollView` horizontal, `ScrollBehavior` base
+  (barra invisible), separación uniforme por tokens y `JuicyRailItem` para
+  normalizar altura.
+- Regla de producto: **si no caben, se deslizan lateralmente; si un botón no
+  aporta, se quita**. Nunca `Wrap`/`runSpacing` en pantallas principales.
+- Migración de todos los grupos: métricas del reproductor (Me gusta, Lyrics,
+  comentarios, Save), preparación DJ, modos de cola, chips de ánimo del Inicio,
+  pestañas de Biblioteca, etiquetas de Búsqueda, edición de tags del modal,
+  panel de filtros y detalle de playlist. El `LocalStatusChip` sale de la línea
+  de metadatos y pasa a un espacio fijo alineado.
+- **Guardas**: `app/test/widgets/chip_rail_test.dart` (3 pruebas de
+  comportamiento) y `chip_rail_guard_test.dart` (4 guardas estáticas que
+  prohíben `Wrap` en pantallas principales y exigen `JuicyChipRail`).

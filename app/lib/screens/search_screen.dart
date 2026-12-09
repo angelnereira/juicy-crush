@@ -10,6 +10,7 @@ import '../app_state.dart';
 import '../theme.dart';
 import '../widgets/appearance.dart';
 import '../widgets/juicy_artwork.dart';
+import '../widgets/juicy_chip_rail.dart';
 import '../widgets/selected_track.dart';
 
 num? _asNum(dynamic value) =>
@@ -997,10 +998,14 @@ class _SearchScreenState extends State<SearchScreen> {
         ],
         if (_tags.isNotEmpty) ...[
           _groupHeading('Etiquetas', _tags.length),
-          Wrap(
+          JuicyChipRail(
             spacing: m.xs,
-            runSpacing: m.xs,
-            children: [for (final tag in _tags) _tagChip(tag)],
+            // El `ListView` ya aporta el margen lateral de la pantalla.
+            padding: EdgeInsets.zero,
+            semanticsLabel: 'Etiquetas',
+            children: <Widget>[
+              for (final tag in _tags) JuicyRailItem(child: _tagChip(tag)),
+            ],
           ),
         ],
       ],

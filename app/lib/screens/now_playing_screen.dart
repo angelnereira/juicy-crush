@@ -11,6 +11,7 @@ import '../audio_handler.dart';
 import '../local_audio.dart';
 import '../theme.dart';
 import '../widgets/juicy_artwork.dart';
+import '../widgets/juicy_chip_rail.dart';
 import '../widgets/local_status_chip.dart';
 import '../widgets/spectrogram_painter.dart';
 import '../track_edits.dart';
@@ -202,6 +203,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     _loadLibraryQueue();
     _loadMetrics();
     _publishSession();
+    // Contrato de un solo toque: la pantalla, dueña de `LocalAudio`, atiende
+    // las peticiones de `requestPlayback` y también la última emitida antes
+    // de montarse. `selectTrack` por sí sola no reproduce.
+    _playbackSub = playbackRequests.listen(
+      (request) => unawaited(_onPlaybackRequest(request)),
+    );
+    final pending = playbackRequest.value;
+    if (pending != null) unawaited(_onPlaybackRequest(pending));
   }
 
   @override
@@ -275,6 +284,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     _shuffleSub?.cancel();
     _errorSub?.cancel();
     _statusSub?.cancel();
+    _playbackSub?.cancel();
     miniPlayerToggle.value = null;
     miniPlayerNext.value = null;
     miniPlayerPlaying.value = false;
@@ -1011,23 +1021,42 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     unawaited(_openOptions(track));
   }
 
-  /// Un solo toque = sonar: al cambiar el id seleccionado se arranca la
-  /// reproducción real desde la cola local. Las guardas evitan relanzar la
-  /// pista que ya suena (incluida la selección que sincroniza la propia cola)
-  /// y no interrumpen la reproducción en segundo plano.
-  Future<void> _playSelectedTrack() async {
-    final id = _id;
-    if (id.isEmpty) return;
-    final index = _queue.indexWhere((item) => item['id']?.toString() == id);
-    if (index < 0) return;
+  /// Un solo toque = sonar. El cambio de `id` y las peticiones de
+  /// `requestPlayback` convergen aquí: se arranca la reproducción real desde
+  /// la cola local, sin relanzar la pista que ya suena (incluida la selección
+  /// que sincroniza la propia cola) y sin interrumpir el segundo plano.
+  Future<void> _startPlayback(Map<String, dynamic> track) async {
+    if (!mounted) return;
+    final id = track['id']?.toString() ?? '';
+    if (id.isEmpty || _startingTrackId == id) return;
     final currentId = _audio.currentTrack?['id']?.toString() ?? '';
     if (currentId == id && (_audio.isPlaying || _audio.hasSource)) return;
+    var index = _queue.indexWhere((item) => item['id']?.toString() == id);
+    if (index < 0) {
+      final next = <Map<String, dynamic>>[..._queue, track];
+      _applyQueue(next);
+      index = next.indexWhere((item) => item['id']?.toString() == id);
+    }
+    if (index < 0) return;
+    _startingTrackId = id;
     try {
       await _audio.playIndex(index);
       _publishSession();
     } catch (_) {
+      _startingTrackId = null;
       // Sin archivo local, la cola y la UI siguen siendo válidas (offline-first).
     }
+  }
+
+  Future<void> _playSelectedTrack() async {
+    final track = _track;
+    if (track != null) await _startPlayback(track);
+  }
+
+  Future<void> _onPlaybackRequest(PlaybackRequest request) async {
+    if (_handledSequence == request.sequence) return;
+    _handledSequence = request.sequence;
+    await _startPlayback(request.track);
   }
 
   List<NowPlayingHeroAction> _heroActions() => <NowPlayingHeroAction>[
@@ -1269,41 +1298,54 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Wrap(
+        // Una sola fila deslizable con altura constante y barra invisible.
+        JuicyChipRail(
           spacing: m.xs,
-          runSpacing: m.xs,
+          // El scroll exterior ya aplica el margen lateral del tema.
+          padding: EdgeInsets.zero,
+          semanticsLabel: 'Métricas y acciones de la pista',
           children: <Widget>[
-            _metricChip(
-              Icons.thumb_up_outlined,
-              'Me gusta',
-              _compactCount(_metric('like_count')),
-              () => unawaited(_openSheet(_SheetKind.metrics)),
+            JuicyRailItem(
+              child: _metricChip(
+                Icons.thumb_up_outlined,
+                'Me gusta',
+                _compactCount(_metric('like_count')),
+                () => unawaited(_openSheet(_SheetKind.metrics)),
+              ),
             ),
-            _metricChip(
-              Icons.thumb_down_outlined,
-              'No me gusta',
-              null,
-              () => unawaited(_openSheet(_SheetKind.metrics)),
+            JuicyRailItem(
+              child: _metricChip(
+                Icons.thumb_down_outlined,
+                'No me gusta',
+                null,
+                () => unawaited(_openSheet(_SheetKind.metrics)),
+              ),
             ),
-            _metricChip(
-              Icons.lyrics_outlined,
-              'Lyrics',
-              null,
-              () => unawaited(_openSheet(_SheetKind.lyrics)),
-              text: 'Lyrics',
+            JuicyRailItem(
+              child: _metricChip(
+                Icons.lyrics_outlined,
+                'Lyrics',
+                null,
+                () => unawaited(_openSheet(_SheetKind.lyrics)),
+                text: 'Lyrics',
+              ),
             ),
-            _metricChip(
-              Icons.chat_bubble_outline,
-              'Comentarios',
-              _compactCount(_metric('comment_count')),
-              () => unawaited(_openSheet(_SheetKind.metrics)),
+            JuicyRailItem(
+              child: _metricChip(
+                Icons.chat_bubble_outline,
+                'Comentarios',
+                _compactCount(_metric('comment_count')),
+                () => unawaited(_openSheet(_SheetKind.metrics)),
+              ),
             ),
-            _metricChip(
-              Icons.playlist_add,
-              'Save',
-              null,
-              () => unawaited(_openEditor()),
-              text: 'Save',
+            JuicyRailItem(
+              child: _metricChip(
+                Icons.playlist_add,
+                'Save',
+                null,
+                () => unawaited(_openEditor()),
+                text: 'Save',
+              ),
             ),
           ],
         ),
@@ -1417,15 +1459,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           ),
         ),
         SizedBox(height: m.xs),
-        Wrap(
+        // Decisión de producto: se retiran `_statusChip` y el chip de
+        // `_sourceLabel` de esta fila por redundantes: el `LocalStatusChip` de
+        // la cabecera (`NowPlayingHero.status`) ya muestra el estado local
+        // honesto de la pista, y la procedencia se consulta con detalle en la
+        // hoja «Salida y procedencia» (`_openOutputSheet`), donde `_sourceLabel`
+        // sigue vivo. Quedan sólo los datos útiles para preparar la sesión DJ.
+        JuicyChipRail(
           spacing: m.xs,
-          runSpacing: m.xs,
+          // El scroll exterior ya aplica el margen lateral del tema.
+          padding: EdgeInsets.zero,
+          semanticsLabel: 'Datos de preparación DJ',
           children: <Widget>[
-            _statusChip(),
-            _infoChip(Icons.speed, '$_bpm BPM'),
-            _infoChip(Icons.music_note, _key),
-            _infoChip(Icons.schedule, _duration),
-            _infoChip(Icons.folder_outlined, _sourceLabel),
+            JuicyRailItem(child: _infoChip(Icons.speed, '$_bpm BPM')),
+            JuicyRailItem(child: _infoChip(Icons.music_note, _key)),
+            JuicyRailItem(child: _infoChip(Icons.schedule, _duration)),
           ],
         ),
         SizedBox(height: m.sm),
@@ -1556,57 +1604,70 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   Widget _metadataActions(JuicyMetrics m) {
     return FocusTraversalGroup(
       policy: OrderedTraversalPolicy(),
-      child: Wrap(
-        alignment: WrapAlignment.center,
+      child: JuicyChipRail(
         spacing: m.xs,
-        runSpacing: m.xs,
-        children: [
-          FocusTraversalOrder(
-            order: const NumericFocusOrder(1),
-            child: FilledButton.tonalIcon(
-              onPressed: _openDetails,
-              icon: const Icon(Icons.info_outline),
-              label: const Text('Metadata'),
+        // El scroll exterior ya aplica el margen lateral del tema.
+        padding: EdgeInsets.zero,
+        semanticsLabel: 'Acciones de metadata, edición y stems',
+        children: <Widget>[
+          JuicyRailItem(
+            child: FocusTraversalOrder(
+              order: const NumericFocusOrder(1),
+              child: FilledButton.tonalIcon(
+                onPressed: _openDetails,
+                icon: const Icon(Icons.info_outline),
+                label: const Text('Metadata'),
+              ),
             ),
           ),
-          FocusTraversalOrder(
-            order: const NumericFocusOrder(2),
-            child: FilledButton.tonalIcon(
-              onPressed: _openEditor,
-              icon: const Icon(Icons.edit_outlined),
-              label: const Text('Editar pista'),
+          JuicyRailItem(
+            child: FocusTraversalOrder(
+              order: const NumericFocusOrder(2),
+              child: FilledButton.tonalIcon(
+                onPressed: _openEditor,
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Editar pista'),
+              ),
             ),
           ),
-          FocusTraversalOrder(
-            order: const NumericFocusOrder(3),
-            child: OutlinedButton.icon(
-              onPressed: () => _openSheet(_SheetKind.lyrics),
-              icon: const Icon(Icons.lyrics_outlined),
-              label: const Text('Letra'),
+          JuicyRailItem(
+            child: FocusTraversalOrder(
+              order: const NumericFocusOrder(3),
+              child: OutlinedButton.icon(
+                onPressed: () => _openSheet(_SheetKind.lyrics),
+                icon: const Icon(Icons.lyrics_outlined),
+                label: const Text('Letra'),
+              ),
             ),
           ),
-          FocusTraversalOrder(
-            order: const NumericFocusOrder(4),
-            child: OutlinedButton.icon(
-              onPressed: () => _openSheet(_SheetKind.tags),
-              icon: const Icon(Icons.label_outline),
-              label: const Text('Etiquetas'),
+          JuicyRailItem(
+            child: FocusTraversalOrder(
+              order: const NumericFocusOrder(4),
+              child: OutlinedButton.icon(
+                onPressed: () => _openSheet(_SheetKind.tags),
+                icon: const Icon(Icons.label_outline),
+                label: const Text('Etiquetas'),
+              ),
             ),
           ),
-          FocusTraversalOrder(
-            order: const NumericFocusOrder(5),
-            child: OutlinedButton.icon(
-              onPressed: () => _openSheet(_SheetKind.metrics),
-              icon: const Icon(Icons.query_stats),
-              label: const Text('Métricas'),
+          JuicyRailItem(
+            child: FocusTraversalOrder(
+              order: const NumericFocusOrder(5),
+              child: OutlinedButton.icon(
+                onPressed: () => _openSheet(_SheetKind.metrics),
+                icon: const Icon(Icons.query_stats),
+                label: const Text('Métricas'),
+              ),
             ),
           ),
-          FocusTraversalOrder(
-            order: const NumericFocusOrder(6),
-            child: OutlinedButton.icon(
-              onPressed: _separateStems,
-              icon: const Icon(Icons.grid_view),
-              label: const Text('Stems (aprox.)'),
+          JuicyRailItem(
+            child: FocusTraversalOrder(
+              order: const NumericFocusOrder(6),
+              child: OutlinedButton.icon(
+                onPressed: _separateStems,
+                icon: const Icon(Icons.grid_view),
+                label: const Text('Stems (aprox.)'),
+              ),
             ),
           ),
         ],
@@ -1838,37 +1899,34 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           child: Text('Velocidad', style: context.type.labelLarge),
         ),
         SizedBox(height: m.xxs),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final speed in speeds)
-                Padding(
-                  padding: EdgeInsets.only(right: m.xs),
-                  child: SizedBox(
-                    height: m.touchTarget,
-                    child: Semantics(
-                      button: true,
-                      selected: _speed == speed,
-                      label: 'Velocidad $speed veces',
-                      child: ChoiceChip(
-                        label: Text('${speed}x'),
-                        selected: _speed == speed,
-                        onSelected: (_) => _setSpeed(speed),
-                        backgroundColor: context.colors.surfaceContainerHighest,
-                        selectedColor: context.colors.primaryContainer,
-                        side: BorderSide(color: context.colors.outlineVariant),
-                        labelStyle: context.type.labelLarge?.copyWith(
-                          color: context.colors.onSurface,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize: MaterialTapTargetSize.padded,
-                      ),
+        JuicyChipRail(
+          spacing: m.xs,
+          // La tarjeta ya aplica su propio margen interior.
+          padding: EdgeInsets.zero,
+          semanticsLabel: 'Velocidad de reproducción',
+          children: <Widget>[
+            for (final speed in speeds)
+              JuicyRailItem(
+                child: Semantics(
+                  button: true,
+                  selected: _speed == speed,
+                  label: 'Velocidad $speed veces',
+                  child: ChoiceChip(
+                    label: Text('${speed}x'),
+                    selected: _speed == speed,
+                    onSelected: (_) => _setSpeed(speed),
+                    backgroundColor: context.colors.surfaceContainerHighest,
+                    selectedColor: context.colors.primaryContainer,
+                    side: BorderSide(color: context.colors.outlineVariant),
+                    labelStyle: context.type.labelLarge?.copyWith(
+                      color: context.colors.onSurface,
                     ),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       ],
     );
@@ -1996,37 +2054,33 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 ),
               ),
             ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            JuicyChipRail(
+              spacing: m.xs,
               padding: EdgeInsets.symmetric(horizontal: m.sm),
-              child: Row(
-                children: <Widget>[
-                  for (final mode in _mixModes)
-                    Padding(
-                      padding: EdgeInsets.only(right: m.xs),
-                      child: Semantics(
-                        button: true,
+              semanticsLabel: 'Modos de mezcla de la cola',
+              children: <Widget>[
+                for (final mode in _mixModes)
+                  JuicyRailItem(
+                    child: Semantics(
+                      button: true,
+                      selected: _mixMode == mode,
+                      label: 'Modo de mezcla $mode',
+                      child: ChoiceChip(
+                        label: Text(mode),
                         selected: _mixMode == mode,
-                        label: 'Modo de mezcla $mode',
-                        child: ChoiceChip(
-                          label: Text(mode),
-                          selected: _mixMode == mode,
-                          onSelected: (_) => setState(() => _mixMode = mode),
-                          backgroundColor: colors.surface.withValues(alpha: 0),
-                          selectedColor: colors.onSurface.withValues(
-                            alpha: 0.14,
-                          ),
-                          side: BorderSide(color: colors.outlineVariant),
-                          labelStyle: context.type.labelLarge?.copyWith(
-                            color: colors.onSurface,
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize: MaterialTapTargetSize.padded,
+                        onSelected: (_) => setState(() => _mixMode = mode),
+                        backgroundColor: colors.surface.withValues(alpha: 0),
+                        selectedColor: colors.onSurface.withValues(alpha: 0.14),
+                        side: BorderSide(color: colors.outlineVariant),
+                        labelStyle: context.type.labelLarge?.copyWith(
+                          color: colors.onSurface,
                         ),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize: MaterialTapTargetSize.padded,
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
             Padding(
               padding: EdgeInsets.fromLTRB(m.sm, m.xxs, m.sm, m.xs),
@@ -2173,33 +2227,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     });
   }
 
-  Widget _statusChip() {
-    final label = switch (_status) {
-      AudioPlaybackState.idle => 'Sin reproducir',
-      AudioPlaybackState.selected => 'Seleccionada',
-      AudioPlaybackState.resolving => 'Buscando fuente…',
-      AudioPlaybackState.preparing => 'Descargando…',
-      AudioPlaybackState.ready => 'Lista',
-      AudioPlaybackState.playing => 'Sonando',
-      AudioPlaybackState.paused => 'En pausa',
-      AudioPlaybackState.completed => 'Terminada',
-      AudioPlaybackState.degradedLocal => 'Modo local',
-      AudioPlaybackState.error => 'Error',
-    };
-    final colors = context.colors;
-    final color = _status == AudioPlaybackState.error
-        ? colors.error
-        : colors.primary;
-    return Chip(
-      avatar: Icon(Icons.circle, size: context.metrics.xxs, color: color),
-      label: Text(label),
-      backgroundColor: colors.surfaceContainerHighest,
-      side: BorderSide(color: colors.outlineVariant),
-      labelStyle: context.type.labelLarge?.copyWith(color: colors.onSurface),
-      visualDensity: VisualDensity.compact,
-    );
-  }
-
   Widget _infoChip(IconData icon, String label) {
     final m = context.metrics;
     final colors = context.colors;
@@ -2315,9 +2342,15 @@ class _InfoSheetState extends State<_InfoSheet> {
                   color: colors.onSurfaceVariant,
                 ),
               )
-            : Wrap(
+            : JuicyChipRail(
                 spacing: m.xs,
-                children: tags.map((tag) => Chip(label: Text(tag))).toList(),
+                // La hoja ya aplica el margen lateral del tema.
+                padding: EdgeInsets.zero,
+                semanticsLabel: 'Etiquetas de ${widget.title}',
+                children: <Widget>[
+                  for (final tag in tags)
+                    JuicyRailItem(child: Chip(label: Text(tag))),
+                ],
               );
 
       case _SheetKind.metrics:

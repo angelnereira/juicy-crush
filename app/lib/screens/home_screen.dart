@@ -4,6 +4,7 @@ import '../app_state.dart';
 import '../theme.dart';
 import '../widgets/home_cards.dart';
 import '../widgets/juicy_artwork.dart';
+import '../widgets/juicy_chip_rail.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/open_settings.dart';
 import '../widgets/selected_track.dart';
@@ -652,45 +653,39 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Una sola fila horizontal deslizable, sin barra visible: los ánimos nunca
+  /// se envuelven ni recortan su etiqueta (patrón de YouTube Music).
   Widget _moodScroller(BuildContext context) {
     final scheme = context.colors;
     final m = context.metrics;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.symmetric(horizontal: m.margin),
-      child: Row(
-        children: <Widget>[
-          for (final (index, mood) in _moods.indexed)
-            Padding(
-              // El último chip no arrastra separador: al desplazar hasta el
-              // final queda totalmente visible tras el padding de la fila.
-              padding: EdgeInsets.only(
-                right: index == _moods.length - 1 ? 0 : m.grid,
-              ),
-              child: SizedBox(
-                height: m.touchTarget - m.grid,
-                child: ChoiceChip(
-                  label: Text(mood),
-                  selected: _activeMood == mood,
-                  showCheckmark: false,
-                  onSelected: (_) => _openMood(mood),
-                  selectedColor: scheme.surfaceContainerHighest,
-                  backgroundColor: scheme.surfaceContainerHigh,
-                  side: BorderSide.none,
-                  padding: EdgeInsets.symmetric(horizontal: m.grid),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(m.buttonRadius),
-                  ),
-                  labelStyle: context.type.labelMedium?.copyWith(
-                    color: scheme.onSurface,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    return JuicyChipRail(
+      semanticsLabel: 'Ánimos y géneros',
+      children: <Widget>[
+        for (final mood in _moods)
+          JuicyRailItem(
+            child: SizedBox(
+              height: m.touchTarget - m.grid,
+              child: ChoiceChip(
+                label: Text(mood),
+                selected: _activeMood == mood,
+                showCheckmark: false,
+                onSelected: (_) => _openMood(mood),
+                selectedColor: scheme.surfaceContainerHighest,
+                backgroundColor: scheme.surfaceContainerHigh,
+                side: BorderSide.none,
+                padding: EdgeInsets.symmetric(horizontal: m.grid),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(m.buttonRadius),
                 ),
+                labelStyle: context.type.labelMedium?.copyWith(
+                  color: scheme.onSurface,
+                  fontWeight: FontWeight.w600,
+                ),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 

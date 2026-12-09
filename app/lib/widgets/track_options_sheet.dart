@@ -18,6 +18,7 @@ import '../local_audio.dart';
 import '../theme.dart';
 import '../track_edits.dart';
 import 'juicy_artwork.dart';
+import 'juicy_chip_rail.dart';
 import 'local_status_chip.dart';
 
 /// Hook de selección de archivo que aporta el integrador (depende de plataforma).
@@ -603,14 +604,26 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
                         color: colors.onSurfaceVariant,
                       ),
                     ),
-                  SizedBox(height: m.grid / 2),
+                  // El estado local comparte el borde izquierdo de título y
+                  // artista y una altura fija: no abre una tercera línea
+                  // desalineada en la cabecera. Un solo chip en un rail
+                  // deslizable, con barra invisible.
                   FutureBuilder<LocalTrackStatus>(
                     key: const Key('track-options-status'),
                     future: _statusFuture,
                     initialData: _derivedLocalStatus(),
-                    builder: (context, snapshot) => LocalStatusChip(
-                      status: snapshot.data ?? _derivedLocalStatus(),
-                      compact: true,
+                    builder: (context, snapshot) => JuicyChipRail(
+                      // La columna de texto ya está alineada tras la carátula.
+                      padding: EdgeInsets.zero,
+                      semanticsLabel: 'Estado local de la pista',
+                      children: <Widget>[
+                        JuicyRailItem(
+                          child: LocalStatusChip(
+                            status: snapshot.data ?? _derivedLocalStatus(),
+                            compact: true,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -961,33 +974,34 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
           child: Text('Editar etiquetas', style: context.type.titleMedium),
         ),
         SizedBox(height: m.xs),
-        Semantics(
-          label: _tags.isEmpty
+        // Patrón de una sola fila deslizable: las etiquetas nunca se envuelven.
+        JuicyChipRail(
+          spacing: m.xs,
+          // El panel ya aplica el margen lateral del tema.
+          padding: EdgeInsets.zero,
+          semanticsLabel: _tags.isEmpty
               ? 'Esta pista no tiene etiquetas'
               : 'Etiquetas actuales: ${_tags.join(', ')}',
-          child: Wrap(
-            spacing: m.xs,
-            runSpacing: m.xxs,
-            children: [
-              for (final tag in _tags)
-                SizedBox(
-                  height: m.touchTarget,
-                  child: InputChip(
-                    key: Key('track-options-tag-$tag'),
-                    label: Text(tag),
-                    onDeleted: _busy ? null : () => _removeTag(tag),
-                    tooltip: 'Quitar $tag',
-                  ),
+          children: <Widget>[
+            for (final tag in _tags)
+              JuicyRailItem(
+                child: InputChip(
+                  key: Key('track-options-tag-$tag'),
+                  label: Text(tag),
+                  onDeleted: _busy ? null : () => _removeTag(tag),
+                  tooltip: 'Quitar $tag',
                 ),
-              if (_tags.isEmpty)
-                Text(
+              ),
+            if (_tags.isEmpty)
+              JuicyRailItem(
+                child: Text(
                   'Esta pista no tiene etiquetas.',
                   style: context.type.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
         SizedBox(height: m.sm),
         Row(
@@ -1024,24 +1038,23 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
             style: context.type.labelLarge,
           ),
           SizedBox(height: m.xxs),
-          Semantics(
-            label: 'Etiquetas disponibles para añadir',
-            child: Wrap(
-              spacing: m.xs,
-              runSpacing: m.xxs,
-              children: [
-                for (final tag in suggestions)
-                  SizedBox(
-                    height: m.touchTarget,
-                    child: ActionChip(
-                      key: Key('track-options-suggestion-$tag'),
-                      label: Text(tag),
-                      onPressed: _busy ? null : () => _addTag(tag),
-                      tooltip: 'Añadir $tag',
-                    ),
+          // Sugerencias en la misma fila, con barra invisible; si sobran, se
+          // deslizan en lugar de saltar a otra línea desalineada.
+          JuicyChipRail(
+            spacing: m.xs,
+            padding: EdgeInsets.zero,
+            semanticsLabel: 'Etiquetas disponibles para añadir',
+            children: <Widget>[
+              for (final tag in suggestions)
+                JuicyRailItem(
+                  child: ActionChip(
+                    key: Key('track-options-suggestion-$tag'),
+                    label: Text(tag),
+                    onPressed: _busy ? null : () => _addTag(tag),
+                    tooltip: 'Añadir $tag',
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         ],
         SizedBox(height: m.sm),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../theme.dart';
+import 'juicy_chip_rail.dart';
 
 /// Origen declarado de una pista. No se mezcla con la identidad de la pista.
 enum FilterOrigin { all, local, playlist, online }
@@ -635,66 +636,58 @@ class FilterSummaryRow extends StatelessWidget {
     final counter = visible != null && total != null
         ? '$visible de $total'
         : null;
+    final scopeNote = online ? ' Ámbito online.' : '';
 
-    return Semantics(
-      container: true,
-      label: active.isEmpty
-          ? 'Filtros, ninguno activo. Abrir panel de filtros.'
-          : 'Filtros activos: ${active.map((item) => item.label).join(', ')}',
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(m.md, m.xxs, m.md, m.xs),
-        child: Wrap(
-          spacing: m.xs,
-          runSpacing: m.xxs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              height: m.touchTarget,
-              child: OutlinedButton.icon(
-                onPressed: onOpen,
-                icon: const Icon(Icons.filter_list),
-                label: Text(
-                  active.isEmpty ? 'Filtros' : 'Filtros (${active.length})',
-                ),
+    // Decisión de producto: se retira la nota «se aplican al importar» de esta
+    // fila por redundante. `offlineReason`, en el panel de filtros, ya explica
+    // el ámbito online; como texto largo dentro de una fila única sólo añadía
+    // ruido visual y obligaba a deslizar hasta el final para llegar al resto.
+    return Padding(
+      padding: EdgeInsets.fromLTRB(m.md, m.xxs, m.md, m.xs),
+      child: JuicyChipRail(
+        spacing: m.xs,
+        // Este Padding ya aplica el margen lateral del tema.
+        padding: EdgeInsets.zero,
+        semanticsLabel: (active.isEmpty
+                ? 'Filtros, ninguno activo. Abrir panel de filtros.'
+                : 'Filtros activos: ${active.map((item) => item.label).join(', ')}') +
+            scopeNote,
+        children: <Widget>[
+          JuicyRailItem(
+            child: OutlinedButton.icon(
+              onPressed: onOpen,
+              icon: const Icon(Icons.filter_list),
+              label: Text(
+                active.isEmpty ? 'Filtros' : 'Filtros (${active.length})',
               ),
             ),
-            for (final item in active)
-              InputChip(
+          ),
+          for (final item in active)
+            JuicyRailItem(
+              child: InputChip(
                 label: Text(item.label),
                 onDeleted: () => onRemoveCriterion(item.criterion),
                 tooltip: 'Quitar ${item.label}',
               ),
-            if (onSavePreset != null)
-              SizedBox(
-                height: m.touchTarget,
-                child: TextButton.icon(
-                  onPressed: onSavePreset,
-                  icon: const Icon(Icons.bookmark_add_outlined),
-                  label: const Text('Guardar filtro'),
+            ),
+          if (onSavePreset != null)
+            JuicyRailItem(
+              child: TextButton.icon(
+                onPressed: onSavePreset,
+                icon: const Icon(Icons.bookmark_add_outlined),
+                label: const Text('Guardar filtro'),
+              ),
+            ),
+          if (counter != null)
+            JuicyRailItem(
+              child: Text(
+                counter,
+                style: context.type.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
                 ),
               ),
-            if (counter != null)
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: m.xs),
-                child: Text(
-                  counter,
-                  style: context.type.labelMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            if (online)
-              Padding(
-                padding: EdgeInsets.symmetric(vertical: m.xxs),
-                child: Text(
-                  'BPM, key, cues y etiquetas se aplican al importar.',
-                  style: context.type.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
@@ -876,8 +869,8 @@ class _FilterSheetState extends State<FilterSheet> {
     required bool selected,
     required ValueChanged<bool> onChanged,
   }) {
-    return SizedBox(
-      height: context.metrics.touchTarget,
+    // `JuicyRailItem` fija la altura de todas las capsulillas del rail.
+    return JuicyRailItem(
       child: FilterChip(
         avatar: Icon(icon, size: context.metrics.lg),
         label: Text(label),
@@ -912,16 +905,21 @@ class _FilterSheetState extends State<FilterSheet> {
               Text('Filtros', style: context.type.titleLarge),
               SizedBox(height: m.xs),
               if (active.isNotEmpty)
-                Wrap(
+                // Fila activa: se desliza, nunca salta a una segunda línea.
+                JuicyChipRail(
                   spacing: m.xs,
-                  runSpacing: m.xxs,
-                  children: [
+                  // El scroll exterior ya aplica el margen lateral del tema.
+                  padding: EdgeInsets.zero,
+                  semanticsLabel: 'Filtros activos en el panel',
+                  children: <Widget>[
                     for (final item in active)
-                      InputChip(
-                        label: Text(item.label),
-                        onDeleted: () =>
-                            _update(_draft.without(item.criterion)),
-                        tooltip: 'Quitar ${item.label}',
+                      JuicyRailItem(
+                        child: InputChip(
+                          label: Text(item.label),
+                          onDeleted: () =>
+                              _update(_draft.without(item.criterion)),
+                          tooltip: 'Quitar ${item.label}',
+                        ),
                       ),
                   ],
                 ),
@@ -941,9 +939,12 @@ class _FilterSheetState extends State<FilterSheet> {
                 disabled: online,
                 reason: offlineReason,
                 children: [
-                  Wrap(
+                  JuicyChipRail(
                     spacing: m.xs,
-                    children: [
+                    // La sección ya aplica su padding interior.
+                    padding: EdgeInsets.zero,
+                    semanticsLabel: 'Estado de la pista',
+                    children: <Widget>[
                       _toggleChip(
                         label: 'Descargada',
                         icon: Icons.download_done_outlined,
@@ -1017,13 +1018,15 @@ class _FilterSheetState extends State<FilterSheet> {
                   SizedBox(height: m.xs),
                   Text('Key', style: context.type.labelLarge),
                   SizedBox(height: m.xxs),
-                  Wrap(
+                  // Las tonalidades son un grupo lógico de una sola fila:
+                  // se alcanzan deslizando, sin cuadrícula ni `Wrap`.
+                  JuicyChipRail(
                     spacing: m.xxs,
-                    runSpacing: m.xxs,
-                    children: [
+                    padding: EdgeInsets.zero,
+                    semanticsLabel: 'Tonalidades disponibles',
+                    children: <Widget>[
                       for (final key in filterKeyOptions)
-                        SizedBox(
-                          height: m.touchTarget,
+                        JuicyRailItem(
                           child: ChoiceChip(
                             label: Text(key),
                             selected: _draft.key == key,
@@ -1037,9 +1040,11 @@ class _FilterSheetState extends State<FilterSheet> {
                   ),
                   SizedBox(height: m.sm),
                   Text('Duración', style: context.type.labelLarge),
-                  Wrap(
+                  JuicyChipRail(
                     spacing: m.xs,
-                    children: [
+                    padding: EdgeInsets.zero,
+                    semanticsLabel: 'Presets de duración',
+                    children: <Widget>[
                       for (final option in _durationOptions.entries)
                         _toggleChip(
                           label: option.key,
@@ -1081,13 +1086,15 @@ class _FilterSheetState extends State<FilterSheet> {
                       ),
                     )
                   else
-                    Wrap(
+                    // Etiquetas de la biblioteca: una fila deslizable, sin
+                    // cuadrícula de varias alturas.
+                    JuicyChipRail(
                       spacing: m.xs,
-                      runSpacing: m.xxs,
-                      children: [
+                      padding: EdgeInsets.zero,
+                      semanticsLabel: 'Etiquetas de la biblioteca',
+                      children: <Widget>[
                         for (final tag in widget.availableTags)
-                          SizedBox(
-                            height: m.touchTarget,
+                          JuicyRailItem(
                             child: FilterChip(
                               avatar: Icon(Icons.label_outline,
                                   size: context.metrics.lg),
@@ -1114,9 +1121,11 @@ class _FilterSheetState extends State<FilterSheet> {
                 disabled: online && _draft.origin != FilterOrigin.online,
                 reason: 'Los resultados online proceden de YouTube.',
                 children: [
-                  Wrap(
+                  JuicyChipRail(
                     spacing: m.xs,
-                    children: [
+                    padding: EdgeInsets.zero,
+                    semanticsLabel: 'Origen de las pistas',
+                    children: <Widget>[
                       for (final origin in FilterOrigin.values)
                         _toggleChip(
                           label: switch (origin) {
@@ -1137,14 +1146,18 @@ class _FilterSheetState extends State<FilterSheet> {
               if (_presets.isNotEmpty) ...[
                 SizedBox(height: m.xs),
                 Text('Mis filtros guardados', style: context.type.labelLarge),
-                Wrap(
+                JuicyChipRail(
                   spacing: m.xs,
-                  children: [
+                  padding: EdgeInsets.zero,
+                  semanticsLabel: 'Filtros guardados',
+                  children: <Widget>[
                     for (final preset in _presets)
-                      ActionChip(
-                        label: Text(preset.name),
-                        avatar: const Icon(Icons.bookmark_outline),
-                        onPressed: () => _update(preset.filters),
+                      JuicyRailItem(
+                        child: ActionChip(
+                          label: Text(preset.name),
+                          avatar: const Icon(Icons.bookmark_outline),
+                          onPressed: () => _update(preset.filters),
+                        ),
                       ),
                   ],
                 ),

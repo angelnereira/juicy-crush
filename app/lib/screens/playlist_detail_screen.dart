@@ -15,6 +15,7 @@ import '../widgets/dj_mini_player.dart';
 import '../widgets/dj_nav.dart';
 import '../widgets/home_cards.dart';
 import '../widgets/juicy_artwork.dart';
+import '../widgets/juicy_chip_rail.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
 
@@ -438,17 +439,21 @@ class PlaylistDetailScreen extends StatelessWidget {
           Expanded(
             child: Text('Add a song', style: context.type.titleMedium),
           ),
-          OutlinedButton(
-            onPressed: onRefine ?? () {},
-            style: OutlinedButton.styleFrom(
-              side: BorderSide(color: context.colors.outline),
-              foregroundColor: context.colors.onSurface,
-              minimumSize: Size(m.touchTarget * 2, m.touchTarget),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(m.buttonRadius),
+          // «Refine» es un pill único, no un grupo que pueda envolverse:
+          // altura fija y centrada en la misma fila que «Add a song».
+          JuicyRailItem(
+            child: OutlinedButton(
+              onPressed: onRefine ?? () {},
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: context.colors.outline),
+                foregroundColor: context.colors.onSurface,
+                minimumSize: Size(m.touchTarget * 2, m.touchTarget),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(m.buttonRadius),
+                ),
               ),
+              child: const Text('Refine'),
             ),
-            child: const Text('Refine'),
           ),
         ],
       ),
@@ -479,18 +484,21 @@ class PlaylistDetailScreen extends StatelessWidget {
     );
   }
 
+  /// Espacio fijo para ✓ y E: mismo ancho, alto y línea base para todos los
+  /// badges de la lista. Sin `Wrap`, ninguna fila cambia de altura.
   Widget _badge(BuildContext context, Widget child, String label) {
     final m = context.metrics;
+    final side = m.sm + m.xxs;
     return Semantics(
       label: label,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: context.colors.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(m.xxs),
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: m.xxs / 2),
-          child: child,
+      child: SizedBox.square(
+        dimension: side,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: context.colors.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(m.xxs),
+          ),
+          child: Center(child: child),
         ),
       ),
     );
@@ -519,6 +527,9 @@ class PlaylistDetailScreen extends StatelessWidget {
         style: context.type.titleSmall,
       ),
       subtitle: Row(
+        // Los badges van en espacios fijos y separaciones constantes: nunca
+        // se envuelven ni desplazan el texto del artista.
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: <Widget>[
           if (track['verified'] == true)
             _badge(
@@ -530,6 +541,8 @@ class PlaylistDetailScreen extends StatelessWidget {
               ),
               'Verificado',
             ),
+          if (track['verified'] == true && track['explicit'] == true)
+            SizedBox(width: m.grid / 2),
           if (track['explicit'] == true)
             _badge(
               context,

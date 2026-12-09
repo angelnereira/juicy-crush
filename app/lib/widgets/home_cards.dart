@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 import 'juicy_artwork.dart';
+import 'juicy_chip_rail.dart';
 import 'local_status_chip.dart';
 
 String homeTitle(Map<String, dynamic> item, {String fallback = 'Sin título'}) {
@@ -278,6 +279,68 @@ class HomeTrackBadge extends StatelessWidget {
   }
 }
 
+/// Indicador de estado local con hueco fijo al final de la fila: icono único,
+/// misma anchura para los tres estados y alineado con el menú. Al no compartir
+/// la línea de metadatos, `artista · reproducciones` conserva todo su espacio
+/// y la fila no se parte en dos. La etiqueta semántica sale de
+/// [LocalStatusChip.labelOf], la única fuente de los textos de estado.
+class HomeLocalStatusIndicator extends StatelessWidget {
+  const HomeLocalStatusIndicator({
+    super.key,
+    required this.trackId,
+    required this.status,
+  });
+
+  final String trackId;
+  final LocalTrackStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = context.metrics;
+    final scheme = context.colors;
+    final size = m.sm + m.grid;
+    final color = switch (status) {
+      LocalTrackStatus.missing => scheme.onSurfaceVariant,
+      LocalTrackStatus.importing => scheme.primary,
+      LocalTrackStatus.available => scheme.primary,
+    };
+    final icon = switch (status) {
+      LocalTrackStatus.missing => Icon(
+          Icons.cloud_off_rounded,
+          size: m.sm,
+          color: color,
+        ),
+      LocalTrackStatus.importing => SizedBox.square(
+          dimension: m.sm,
+          child: CircularProgressIndicator(
+            strokeWidth: m.grid / 4,
+            color: color,
+          ),
+        ),
+      LocalTrackStatus.available => Icon(
+          Icons.check_circle_rounded,
+          size: m.sm,
+          color: color,
+        ),
+    };
+    return KeyedSubtree(
+      key: ValueKey<String>('home-status-$trackId'),
+      child: Semantics(
+        container: true,
+        liveRegion: status == LocalTrackStatus.importing,
+        label: 'Estado local: ${LocalStatusChip.labelOf(status)}',
+        child: ExcludeSemantics(
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Center(child: icon),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Lista vertical de pistas de «Song mixes»: miniatura pequeña, título,
 /// badge + artista + reproducciones y menú de tres puntos. La primera fila
 /// queda resaltada, como en la captura de referencia.
@@ -300,35 +363,6 @@ class HomeTrackList extends StatelessWidget {
     final type = context.type;
     final rowHeight = homeTrackRowHeight(context);
     final artworkSize = m.touchTarget + m.grid;
-
-    // El estado local se integra en la MISMA línea de metadatos, acotado en
-    // altura y anchura: la fila conserva la densidad de la captura.
-    Widget statusChip(Map<String, dynamic> track) => Flexible(
-          flex: 0,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: m.touchTarget * 1.5,
-              maxHeight: m.sm,
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: DefaultTextStyle(
-                style: type.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ) ??
-                    const TextStyle(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                child: LocalStatusChip(
-                  trackId: track['id']?.toString() ?? '',
-                  status: homeLocalStatus(track),
-                  compact: true,
-                ),
-              ),
-            ),
-          ),
-        );
 
     return Column(
       children: <Widget>[
@@ -397,12 +431,14 @@ class HomeTrackList extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                                SizedBox(width: m.grid / 2),
-                                statusChip(track),
                               ],
                             ),
                           ],
                         ),
+                      ),
+                      HomeLocalStatusIndicator(
+                        trackId: track['id']?.toString() ?? '',
+                        status: homeLocalStatus(track),
                       ),
                       SizedBox(
                         width: m.touchTarget - m.grid,
@@ -684,8 +720,10 @@ class HomeMixCard extends StatelessWidget {
   }
 }
 
-/// Cuadrícula heredada de «Speed dial»: se conserva como componente público
-/// por si otra pantalla vuelve a necesitarla; el Inicio ya no la usa.
+/// Carrusel heredado de «Speed dial»: se conserva como componente público
+/// por si otra pantalla vuelve a necesitarlo; el Inicio ya no lo usa. Como todo
+/// grupo de tarjetas, es UNA sola fila deslizable con barra invisible: nunca
+/// un `Wrap` de varias filas.
 class HomeSpeedDialGrid extends StatelessWidget {
   const HomeSpeedDialGrid({
     super.key,
@@ -702,15 +740,19 @@ class HomeSpeedDialGrid extends StatelessWidget {
       builder: (context, constraints) {
         final spacing = context.metrics.sm;
         final width = (constraints.maxWidth - spacing) / 2;
-        return Wrap(
+        return JuicyChipRail(
           spacing: spacing,
-          runSpacing: context.metrics.lg,
+          height: width,
+          semanticsLabel: 'Speed dial',
           children: <Widget>[
             for (final item in items)
-              HomeSpeedDialCard(
-                item: item,
-                width: width,
-                onTap: () => onTap(item),
+              JuicyRailItem(
+                height: width,
+                child: HomeSpeedDialCard(
+                  item: item,
+                  width: width,
+                  onTap: () => onTap(item),
+                ),
               ),
           ],
         );

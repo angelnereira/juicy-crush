@@ -256,32 +256,38 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
                     size: 148,
                     borderRadius: BorderRadius.circular(m.cardRadius),
                   ),
-                  Positioned(
-                    right: m.xxs,
-                    top: m.xxs,
-                    child: Semantics(
-                      label: 'Contenido explícito',
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: context.colors.scrim.withValues(alpha: 0.7),
-                          borderRadius: BorderRadius.circular(m.xxs),
-                        ),
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: m.xxs,
-                            vertical: m.xxs / 2,
-                          ),
-                          child: Text(
-                            'E',
-                            style: context.type.labelSmall?.copyWith(
-                              color: context.colors.onPrimary,
-                              fontWeight: FontWeight.w800,
+                  // Decisión de producto: la «E» se pintaba en TODAS las
+                  // carátulas, sin leer `explicit`; era una capsulilla
+                  // irrelevante y ruido visual. Sólo aparece cuando la pista
+                  // está marcada, en un espacio fijo y siempre alineada en la
+                  // misma esquina (sin `Wrap` ni saltos de fila).
+                  if (track['explicit'] == true)
+                    Positioned(
+                      right: m.xxs,
+                      top: m.xxs,
+                      child: Semantics(
+                        label: 'Contenido explícito',
+                        child: SizedBox.square(
+                          dimension: m.sm + m.xxs,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color:
+                                  context.colors.scrim.withValues(alpha: 0.7),
+                              borderRadius: BorderRadius.circular(m.xxs),
+                            ),
+                            child: Center(
+                              child: Text(
+                                'E',
+                                style: context.type.labelSmall?.copyWith(
+                                  color: context.colors.onPrimary,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
                 ],
               ),
               SizedBox(height: m.xxs),
