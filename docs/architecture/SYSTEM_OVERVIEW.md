@@ -157,3 +157,4 @@ canónico y manifiesto versionado reutilizando `app/lib/data/export.dart` (lote 
   (`LocalTrackStatusFacts`), sin valores inventados.
 - **Búsqueda**: FTS5 sobre título, artista, tags, notas y ruta relativa;
   extensible a letra cuando esté disponible, sin migración de esquema.
+- **Migración de bibliotecas existentes (`D-LAKE-05`)**: pasó de pendiente en ADR-00W a **autorizada/ejecutable** (`APROBADO_HUMANO 2026-12-09`); journal de rollback en `.juicy-crush/lake-migration-rollback.json` y copia de seguridad en `.juicy-crush/migration-backup/`; resultados de la ejecución por el coordinador.

@@ -9,6 +9,7 @@ pub mod export;
 pub mod extractor;
 pub mod http;
 pub mod integrity;
+pub mod lake_migration;
 pub mod metrics;
 pub mod model;
 pub mod music_lake;

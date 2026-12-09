@@ -89,3 +89,4 @@ humana cuando hay una puerta H-* implicada.
   `status_dot_guard_test.dart` y `ui_guard_test.dart`.
 - **Búsqueda por metadata**: título, artista, tags, notas y extensible a letra
   sobre FTS5, sin migrar el esquema.
+- **Migración (`D-LAKE-05`)**: pasó de pendiente en ADR-00W a **autorizada/ejecutable** (`APROBADO_HUMANO 2026-12-09`); journal de rollback en `.juicy-crush/lake-migration-rollback.json` y copia de seguridad en `.juicy-crush/migration-backup/`; los resultados de la ejecución los añade el coordinador.

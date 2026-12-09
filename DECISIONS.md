@@ -220,6 +220,13 @@ abierta como `D-F0-16`.
 | D-LAKE-02 | Indicador mínimo de estado (punto de color) persistente en toda la interfaz: sin descargar / importando / en el dispositivo | **APROBADO_HUMANO 2026-12-09** |
 | D-LAKE-03 | Búsqueda avanzada por metadata y nombre de canción, extensible a letra | **APROBADO_HUMANO 2026-12-09** |
 | D-LAKE-04 | La descarga de audio desde YouTube sigue retirada; Music Lake no la habilita (ADR-00Y) | **VIGENTE** |
+| D-LAKE-05 | Ejecutar migración de bibliotecas existentes a Music Lake (inventario, hash, reescritura de referencias, journal y backup según ADR-00W). El humano autorizó ejecutar migraciones sin miedo: no hay usuarios en producción ni servidor central, sólo la app compilada | **APROBADO_HUMANO 2026-12-09** |
 
 Ningún agente aprobó estas decisiones: las planteó el usuario y se registran
-aquí para trazabilidad.
+aquí para trazabilidad. `D-LAKE-05` registra la autorización humana ya emitida;
+no la amplía, no ejecuta la migración y no consigna resultados de ejecución.
+
+**Ejecución de D-LAKE-05 (2026-12-09):** migración aplicada sobre `/mixes`
+(97 MP3 → 92 únicos, 5 duplicados evitados, 92 referencias, 34 manifiestos
+reescritos, 0 errores). Rollback real probado y revertido con nueva aplicación.
+Resultados completos en `docs/architecture/ADR/ADR-00W-music-lake.md`.

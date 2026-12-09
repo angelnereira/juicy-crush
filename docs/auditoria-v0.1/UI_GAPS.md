@@ -181,3 +181,13 @@ Indicador mínimo del **archivo de audio** de una pista:
 
 **Validación:** `flutter analyze` limpio, **246/246 tests Flutter**,
 **102 Rust**, 9 capturas regeneradas y guardas de dot/chips en verde.
+
+**Migración a Music Lake (`D-LAKE-05`)**: pasó de pendiente en ADR-00W a **autorizada/ejecutable** (`APROBADO_HUMANO 2026-12-09`); journal de rollback en `.juicy-crush/lake-migration-rollback.json` y copia de seguridad en `.juicy-crush/migration-backup/`; resultados de la ejecución por el coordinador.
+
+## Ejecución de la migración Music Lake (2026-12-09)
+
+97 MP3 → 92 contenidos únicos en `/mixes/MusicLake`, 5 duplicados evitados,
+92 referencias por Track ID, 34 manifiestos reescritos a rutas canónicas
+relativas, 97 originales en `.juicy-crush/migration-backup/` y journal en
+`.juicy-crush/lake-migration-rollback.json`. Idempotencia y rollback real
+verificados. Estado final: migrado.

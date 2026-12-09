@@ -468,6 +468,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/library/grants", post(issue_import_grant))
         .route("/library/lake", get(library_lake))
+        .route("/library/lake/migrate", post(library_lake_migrate))
+        .route("/library/lake/rollback", post(library_lake_rollback))
         .route("/library/import", post(import_local_file))
         .route("/metrics/refresh", post(refresh_metrics_handler))
         .route("/tracks/{id}/metrics", get(track_metrics))
@@ -2236,6 +2238,81 @@ async fn library_lake(State(st): State<Arc<AppState>>) -> Result<Json<Value>, Ap
         "kind": acquisition::ORIGIN_USER_FILE,
         "youtube_download": false,
     })))
+}
+
+/// POST /library/lake/migrate: inventario + apply sobre la biblioteca por
+/// defecto. Devuelve el `MigrationReport` portable, sin rutas absolutas.
+async fn library_lake_migrate(State(st): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> {
+    // `library_root` es la raíz canonicalizada al arrancar (G4); `out_dir` es
+    // la misma carpeta que usan `GET /library/lake` y el importador. El estado
+    // por defecto coincide con el `--state` de la CLI.
+    let out_dir = st.default_out_dir.clone();
+    let library_root = st.library_root.path().to_path_buf();
+    let state_path = store::default_state_path();
+    let value = run_lake_job(move || {
+        let lake = music_lake::MusicLake::new(&library_root);
+        let plan = crate::lake_migration::inventory(&library_root, &out_dir)?;
+        let report = crate::lake_migration::apply(
+            &plan,
+            &lake,
+            &library_root,
+            &out_dir,
+            Some(state_path.as_path()),
+        )?;
+        Ok(redact_json(serde_json::to_value(&report)?))
+    })
+    .await?;
+    Ok(Json(value))
+}
+
+/// POST /library/lake/rollback: revierte la migración con el manifiesto.
+async fn library_lake_rollback(State(st): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> {
+    let out_dir = st.default_out_dir.clone();
+    let library_root = st.library_root.path().to_path_buf();
+    run_lake_job(move || {
+        crate::lake_migration::rollback(&library_root, &out_dir)?;
+        Ok(json!({ "ok": true, "rollback": true }))
+    })
+    .await
+    .map(Json)
+}
+
+/// La migración hace E/S bloqueante: se ejecuta fuera del runtime para no
+/// congelar el resto de rutas de la API durante una corrida sobre /mixes.
+async fn run_lake_job<F>(job: F) -> Result<Value, ApiError>
+where
+    F: FnOnce() -> anyhow::Result<Value> + Send + 'static,
+{
+    tokio::task::spawn_blocking(job)
+        .await
+        .map_err(|e| lake_job_error(&e.to_string()))?
+        .map_err(|e| lake_job_error(&format!("{e:#}")))
+}
+
+/// Error humano (problema + acción), sin rutas absolutas, IPs ni tokens. El
+/// detalle técnico redactado queda sólo en el log local del servidor.
+fn lake_job_error(detail: &str) -> ApiError {
+    eprintln!("# migración a Music Lake: {}", auth::redact(detail));
+    human_error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "No pudimos completar la operación sobre la carpeta común",
+        "Comprueba que la biblioteca está disponible y vuelve a intentarlo.",
+    )
+}
+
+/// Defensa en profundidad: ningún string del reporte expone rutas absolutas,
+/// IPs ni tokens aunque el core cambiase. `auth::redact` cubre los tres casos.
+fn redact_json(value: Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(auth::redact(&s)),
+        Value::Array(items) => Value::Array(items.into_iter().map(redact_json).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (auth::redact(&k), redact_json(v)))
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 /// G4: el selector local emite un grant de un solo uso con la ruta ya

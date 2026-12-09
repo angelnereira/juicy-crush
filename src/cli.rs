@@ -1,5 +1,6 @@
 use anyhow::{bail, Result};
 use clap::{Args, Parser, Subcommand};
+use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -45,6 +46,8 @@ pub enum Command {
     Serve(ServeArgs),
     /// Calcula SHA-256 de los MP3 descargados usando el manifiesto
     Verify(VerifyArgs),
+    /// Migra la biblioteca a la carpeta común (Music Lake)
+    MigrateLake(MigrateLakeArgs),
 }
 
 #[derive(Debug, Args)]
@@ -91,6 +94,25 @@ pub struct VerifyArgs {
     /// Directorio con los MP3 (ej. /mixes/Dancehall Planet)
     #[arg(short, long, value_name = "DIR")]
     pub dir: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub struct MigrateLakeArgs {
+    /// Directorio de salida / raíz de la biblioteca (default: config / music)
+    #[arg(short, long, value_name = "DIR")]
+    pub out_dir: Option<PathBuf>,
+
+    /// Archivo de estado persistente (default: store::default_state_path())
+    #[arg(long, value_name = "FILE")]
+    pub state: Option<PathBuf>,
+
+    /// Sólo calcula el inventario: no copia ni escribe nada
+    #[arg(long, conflicts_with = "rollback")]
+    pub dry_run: bool,
+
+    /// Revierte la migración usando el manifiesto guardado
+    #[arg(long, conflicts_with = "dry_run")]
+    pub rollback: bool,
 }
 
 #[derive(Debug, Args)]
@@ -314,6 +336,90 @@ pub async fn run(cli: Cli) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
+        Command::MigrateLake(args) => run_migrate_lake(&cfg, &args),
+    }
+}
+
+/// Expone la migración a Music Lake por CLI. Imprime un único JSON legible y
+/// portable: ni rutas absolutas, ni IPs, ni tokens.
+///
+/// Elección de `library_root`: `LibraryRoot::new(out_dir)?.path()`, es decir la
+/// raíz canonicalizada de la biblioteca (G4), NO el padre de `out_dir`.
+/// `Config::out_dir` ya es la raíz de la biblioteca y `Serve` construye
+/// `AppState.library_root` exactamente con esa misma ruta; `MusicLake` crea
+/// `MusicLake/` dentro de ella. Tomar el padre inventaría otra raíz y dejaría
+/// el lago fuera del confinamiento. `out_dir` se pasa además a
+/// inventario/apply/rollback para respetar el contrato del módulo, que lo usa
+/// para localizar manifiestos y sidecars dentro de la propia biblioteca.
+fn run_migrate_lake(cfg: &Config, args: &MigrateLakeArgs) -> Result<()> {
+    let out_dir = args.out_dir.clone().unwrap_or_else(|| cfg.out_dir.clone());
+    let state_path = args
+        .state
+        .clone()
+        .unwrap_or_else(crate::store::default_state_path);
+    let library_root = LibraryRoot::new(&out_dir)?.path().to_path_buf();
+
+    let outcome = (|| -> Result<Value> {
+        if args.rollback {
+            crate::lake_migration::rollback(&library_root, &out_dir)?;
+            return Ok(json!({ "ok": true, "rollback": true }));
+        }
+        let plan = crate::lake_migration::inventory(&library_root, &out_dir)?;
+        if args.dry_run {
+            let mut plan_value = serde_json::to_value(&plan)?;
+            // Los snapshots capturan el contenido original de índices/sidecars:
+            // en la salida se listan sus rutas relativas, nunca datos crudos
+            // del usuario (que podrían contener URIs o rutas absolutas).
+            if let Some(files) = plan_value.get_mut("files").and_then(Value::as_array_mut) {
+                for file in files.iter_mut() {
+                    if let Some(map) = file.as_object_mut() {
+                        map.remove("content");
+                    }
+                }
+            }
+            return Ok(json!({
+                "ok": true,
+                "dry_run": true,
+                "plan": plan_value
+            }));
+        }
+        let lake = crate::music_lake::MusicLake::new(&library_root);
+        let report = crate::lake_migration::apply(
+            &plan,
+            &lake,
+            &library_root,
+            &out_dir,
+            Some(state_path.as_path()),
+        )?;
+        Ok(serde_json::to_value(&report)?)
+    })();
+
+    match outcome {
+        Ok(value) => println!("{}", serde_json::to_string_pretty(&portable_json(value))?),
+        Err(e) => {
+            // El detalle técnico se redacta; el mensaje al humano es estable.
+            eprintln!("# migración: {}", auth::redact(&format!("{e:#}")));
+            bail!(
+                "No pudimos completar la migración a la carpeta común. \
+                 Comprueba la biblioteca y vuelve a intentarlo."
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Defensa en profundidad sobre el JSON impreso: `auth::redact` elimina rutas
+/// absolutas, IPs y tokens conocidos de cada cadena (claves incluidas).
+fn portable_json(value: Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(auth::redact(&s)),
+        Value::Array(items) => Value::Array(items.into_iter().map(portable_json).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (auth::redact(&k), portable_json(v)))
+                .collect(),
+        ),
+        other => other,
     }
 }
 
