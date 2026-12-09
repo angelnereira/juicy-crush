@@ -22,9 +22,11 @@ const double _artworkWidthRatio = 0.85;
 /// Cabecera y carátula centrada de «Ahora suena» (capturas 5/6): chevron
 /// abajo, pill central con auriculares y vídeo, cast, sparkle y menú; carátula
 /// cuadrada (~85 % del ancho), sin sangrado ni esquinas superiores
-/// redondeadas; `Título >` grande y artista debajo. El fondo granate derivado
-/// de la portada lo pinta la pantalla con `ColorScheme.fromImageProvider` y
-/// `HSVColor`, para que cubra toda la vista y no sólo esta cabecera.
+/// redondeadas; `Título >` grande y artista debajo, con un hueco fijo para el
+/// punto de estado del archivo de audio junto al título. El fondo granate
+/// derivado de la portada lo pinta la pantalla con
+/// `ColorScheme.fromImageProvider` y `HSVColor`, para que cubra toda la vista
+/// y no sólo esta cabecera.
 class NowPlayingHero extends StatelessWidget {
   const NowPlayingHero({
     super.key,
@@ -39,6 +41,7 @@ class NowPlayingHero extends StatelessWidget {
     required this.onOptions,
     required this.menuActions,
     this.status,
+    this.statusDot,
   });
 
   final String? url;
@@ -54,6 +57,10 @@ class NowPlayingHero extends StatelessWidget {
 
   /// Estado de persistencia local de la pista, publicado por la pantalla.
   final Widget? status;
+
+  /// Punto de estado del archivo de audio, inyectado por la pantalla: este
+  /// widget sólo le reserva un hueco fijo y alineado junto al título.
+  final Widget? statusDot;
 
   @override
   Widget build(BuildContext context) {
@@ -78,7 +85,7 @@ class NowPlayingHero extends StatelessWidget {
           ),
         ),
         SizedBox(height: m.sm),
-        _titleBlock(context, m, colors),
+        _titleBlock(context, m, colors, statusDot),
         if (status != null) ...<Widget>[SizedBox(height: m.xxs), status!],
       ],
     );
@@ -166,7 +173,12 @@ class NowPlayingHero extends StatelessWidget {
 
   /// `Destiny >`: el chevron abre los detalles (BPM/key); mantener pulsado
   /// abre las opciones de la pista.
-  Widget _titleBlock(BuildContext context, JuicyMetrics m, ColorScheme colors) {
+  Widget _titleBlock(
+    BuildContext context,
+    JuicyMetrics m,
+    ColorScheme colors,
+    Widget? statusDot,
+  ) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onDetails,
@@ -190,6 +202,16 @@ class NowPlayingHero extends StatelessWidget {
                     ),
                   ),
                 ),
+                // Hueco fijo y centrado: el punto nunca desplaza el título
+                // ni el chevron, esté o no disponible el indicador.
+                if (statusDot != null) ...<Widget>[
+                  SizedBox(width: m.grid / 2),
+                  SizedBox.square(
+                    dimension: m.sm,
+                    child: Center(child: statusDot),
+                  ),
+                  SizedBox(width: m.grid / 2),
+                ],
                 Icon(Icons.chevron_right, color: colors.onSurface, size: m.lg),
               ],
             ),

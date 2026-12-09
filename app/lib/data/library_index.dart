@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../music_lake.dart';
 import 'db/database.dart';
 import 'provenance.dart';
+// Fachada de solo lectura: la búsqueda por metadata/letra vive en search.dart.
+import 'search.dart' as search_api;
 
 /// Estado verificable de persistencia local de una pista.
 ///
@@ -23,6 +27,7 @@ class LocalTrackStatusFacts {
     this.downloadedStatus,
     this.localSourceRef = false,
     this.importInProgress = false,
+    this.lakeFileExists,
   });
 
   final String trackId;
@@ -36,10 +41,16 @@ class LocalTrackStatusFacts {
   /// Job `import` en `queued`/`running` con la clave de idempotencia.
   final bool importInProgress;
 
-  /// La señal explícita de integridad manda sobre la referencia de origen.
-  bool get hasLocalFile => downloadedStatus != null
-      ? downloadedStatus == 'present'
-      : localSourceRef;
+  /// Existencia real del archivo dentro del MusicLake (ADR-00W). `null` =
+  /// sin lake configurado (índice en memoria de tests o señales heredadas).
+  final bool? lakeFileExists;
+
+  /// La existencia real en el lake manda sobre cualquier señal; cuando no
+  /// hay lake, la señal explícita de integridad manda sobre `source_ref`.
+  bool get hasLocalFile => lakeFileExists ??
+      (downloadedStatus != null
+          ? downloadedStatus == 'present'
+          : localSourceRef);
 }
 
 /// Función pura que combina copia local y marca de importación en curso.
@@ -61,10 +72,11 @@ class LocalTrackStatusEvent {
 /// Índice único Drift de pistas y playlists para consultas avanzadas.
 /// Se alimenta desde `LocalLibrary` (JSON) pero permite filtros reales.
 class LocalLibraryIndex {
-  LocalLibraryIndex._(this.db);
+  LocalLibraryIndex._(this.db, {this.lake});
 
   /// Base inyectable para pruebas y operaciones offline; no altera el singleton.
-  LocalLibraryIndex.forTesting(this.db);
+  /// [lake] permite verificar la existencia real de los archivos sin plugins.
+  LocalLibraryIndex.forTesting(this.db, {this.lake});
 
   static LocalLibraryIndex? _instance;
 
@@ -73,11 +85,15 @@ class LocalLibraryIndex {
     final dir = await getApplicationDocumentsDirectory();
     _instance = LocalLibraryIndex._(
       LocalDatabase.forApp(supportDirectory: dir.path),
+      lake: MusicLake(documentsPath: dir.path),
     );
     return _instance!;
   }
 
   final LocalDatabase db;
+
+  /// Carpeta común del lake; `null` en índices sin sistema de archivos.
+  final MusicLake? lake;
 
   final StreamController<LocalTrackStatusEvent> _statusController =
       StreamController<LocalTrackStatusEvent>.broadcast();
@@ -120,7 +136,23 @@ class LocalLibraryIndex {
       importInProgress: jobs.any(
         (j) => j.status == 'queued' || j.status == 'running',
       ),
+      lakeFileExists: _lakeExistence(file?.pathRel, refs),
     );
+  }
+
+  /// Sólo las rutas del lake se verifican contra el disco: una referencia
+  /// heredada a otra carpeta conserva las señales D-F1-15 (sin `stat` por fila).
+  bool? _lakeExistence(String? pathRel, List<SourceRefData> refs) {
+    final lake = this.lake;
+    if (lake == null) return null;
+    final candidates = <String?>[
+      pathRel,
+      ...refs.where(_isLocalFileRef).map((r) => r.pathRel),
+    ];
+    for (final path in candidates) {
+      if (path != null && lake.isLakePath(path)) return lake.exists(path);
+    }
+    return null;
   }
 
   /// Una referencia de YouTube es descubrimiento/metadatos, NO audio local.
@@ -384,6 +416,218 @@ class LocalLibraryIndex {
         );
   }
 
+  // ---------------------------------------------------------------------
+  // Music Lake: una sola entrada física, referencias por ID (ADR-00W)
+  // ---------------------------------------------------------------------
+
+  /// Reconsilia una pista con el lake al importar/upsert una playlist.
+  ///
+  /// NO copia ni descarga audio: reutiliza `downloaded_file` y `source_ref`
+  /// existentes y los apunta al `path_rel` canónico del lake. Si el hash ya
+  /// pertenece a otra pista, reutiliza esa entrada y sólo añade una
+  /// referencia (`source_ref`), nunca una segunda entrada física.
+  Future<void> _registerLakeReference(Map<String, dynamic> track) async {
+    final lake = this.lake;
+    if (lake == null) return;
+    final trackId = track['id']?.toString() ?? '';
+    if (trackId.isEmpty) return;
+    final title = track['title']?.toString() ?? trackId;
+    final ext = _extOf(track);
+    final ref = lake.reference(trackId, title: title, ext: ext);
+
+    final file = await (db.select(db.downloadedFile)
+          ..where((f) => f.trackId.equals(trackId)))
+        .getSingleOrNull();
+    final localRefs = (await (db.select(db.sourceRef)
+          ..where((r) => r.trackId.equals(trackId)))
+        .get())
+        .where(_isLocalFileRef)
+        .toList();
+    final exists = lake.exists(ref.pathRel);
+    // Una referencia de YouTube es descubrimiento/metadatos: sin evidencia
+    // local no se registra ningún archivo (ADR-00Y, FR-002).
+    if (!exists &&
+        file == null &&
+        localRefs.isEmpty &&
+        !_declaresLocalFile(track)) {
+      return;
+    }
+
+    final hash = _validHash(_hashOf(track, file, localRefs));
+    final owner = hash == null ? null : await trackIdByHash(hash);
+    if (owner != null && owner != trackId) {
+      final ownerFile = await (db.select(db.downloadedFile)
+            ..where((f) => f.trackId.equals(owner)))
+          .getSingleOrNull();
+      final ownerPath = ownerFile?.pathRel;
+      if (ownerPath != null && lake.isLakePath(ownerPath)) {
+        // Hash ya presente: cero copias nuevas, sólo otra referencia lógica.
+        await _putLakeSourceRef(
+          trackId,
+          ownerPath,
+          hash,
+          nativeId: '$trackId|$ownerPath',
+        );
+        return;
+      }
+    }
+
+    final absolute = lake.pathForRel(ref.pathRel);
+    final size = exists
+        ? await File(absolute).length()
+        : (file?.size ?? _sizeOf(track) ?? 0);
+    final status = exists ? 'present' : 'absent';
+    final stamp = now;
+
+    if (file != null) {
+      await (db.update(db.downloadedFile)
+            ..where((f) => f.trackId.equals(trackId)))
+          .write(DownloadedFileCompanion(
+        pathRel: Value(ref.pathRel),
+        sha256: Value(hash ?? file.sha256),
+        size: Value(size),
+        status: Value(status),
+        validatedAt: Value(stamp),
+      ));
+    } else {
+      await db.into(db.downloadedFile).insert(
+            DownloadedFileCompanion.insert(
+              trackId: trackId,
+              pathRel: ref.pathRel,
+              sha256: Value(hash),
+              size: size,
+              kind: const Value('mp3'),
+              status: Value(status),
+              validatedAt: Value(stamp),
+            ),
+            mode: InsertMode.insertOrReplace,
+          );
+    }
+    await _putLakeSourceRef(trackId, ref.pathRel, hash);
+    // Una sola ruta canónica por pista: las referencias heredadas se resuelven
+    // contra el lake en vez de apuntar a carpetas distintas.
+    for (final legacy in localRefs) {
+      if (legacy.pathRel == ref.pathRel) continue;
+      await (db.update(db.sourceRef)
+            ..where((r) => r.sourceId.equals(legacy.sourceId)))
+          .write(SourceRefCompanion(
+        pathRel: Value(ref.pathRel),
+        sha256: Value(hash ?? legacy.sha256),
+      ));
+    }
+  }
+
+  /// `source_ref` determinista por (track, ruta canónica): repetir la
+  /// importación no crea una segunda fila. [nativeId] distingue una
+  /// referencia a una copia ajena del propio archivo canónico, respetando
+  /// `UNIQUE(kind, native_id)` sin duplicar audio.
+  Future<void> _putLakeSourceRef(
+    String trackId,
+    String pathRel,
+    String? hash, {
+    String? nativeId,
+  }) async {
+    final native = nativeId ?? pathRel;
+    final sourceId = sha256
+        .convert(utf8.encode('mp3_file|$trackId|$native'))
+        .toString();
+    await db.into(db.sourceRef).insert(
+          SourceRefCompanion.insert(
+            sourceId: sourceId,
+            trackId: trackId,
+            kind: 'mp3_file',
+            nativeId: native,
+            pathRel: Value(pathRel),
+            sha256: Value(hash),
+            observedAt: now,
+            isCurrent: const Value(1),
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+  }
+
+  bool _declaresLocalFile(Map<String, dynamic> track) =>
+      track['downloaded'] == true ||
+      track['path_rel'] != null ||
+      track['pathRel'] != null ||
+      track['file_name'] != null ||
+      track['sha256'] != null ||
+      track['size'] != null;
+
+  String? _hashOf(
+    Map<String, dynamic> track,
+    DownloadedFileData? file,
+    List<SourceRefData> localRefs,
+  ) {
+    final declared = track['sha256'] ?? track['file_sha256'];
+    if (declared != null) return declared.toString();
+    if (file?.sha256 != null) return file!.sha256;
+    for (final ref in localRefs) {
+      if (ref.sha256 != null) return ref.sha256;
+    }
+    return null;
+  }
+
+  /// El esquema exige 64 caracteres hexadecimales; nada de hashes inventados.
+  String? _validHash(String? value) {
+    final hash = value?.trim().toLowerCase() ?? '';
+    return RegExp(r'^[0-9a-f]{64}$').hasMatch(hash) ? hash : null;
+  }
+
+  int? _sizeOf(Map<String, dynamic> track) {
+    final size = track['size'] ?? track['file_size'];
+    return size is int ? size : (size is num ? size.toInt() : null);
+  }
+
+  /// Sólo extensiones de audio conocidas: un campo ajeno del track no debe
+  /// cambiar el nombre canónico del lake.
+  String _extOf(Map<String, dynamic> track) {
+    final ext = (track['ext'] ?? track['file_ext'] ?? 'mp3')
+        .toString()
+        .replaceAll(RegExp(r'^\.+'), '')
+        .toLowerCase();
+    return RegExp(r'^(mp3|m4a|flac|wav|ogg|aac|aiff)$').hasMatch(ext)
+        ? ext
+        : 'mp3';
+  }
+
+  /// Consulta de deduplicación: el track que ya posee [sha256], si existe.
+  /// Busca primero en `downloaded_file` y luego en `source_ref` locales.
+  Future<String?> trackIdByHash(String sha256Hash) async {
+    final hash = _validHash(sha256Hash);
+    if (hash == null) return null;
+    final files = await (db.select(db.downloadedFile)
+          ..where((f) => f.sha256.equals(hash)))
+        .get();
+    if (files.isNotEmpty) return files.first.trackId;
+    final refs = await (db.select(db.sourceRef)
+          ..where((r) => r.sha256.equals(hash)))
+        .get();
+    for (final ref in refs) {
+      if (_isLocalFileRef(ref)) return ref.trackId;
+    }
+    return null;
+  }
+
+  /// Índice `hash -> única referencia canónica` de las entradas del lake.
+  /// Comprueba que un mismo contenido existe una sola vez físicamente.
+  Future<Map<String, MusicLakeReference>> lakeHashIndex() async {
+    final lake = this.lake;
+    if (lake == null) return <String, MusicLakeReference>{};
+    final rows = await db.select(db.downloadedFile).get();
+    return lake.dedupeByHash(
+      rows
+          .where((r) => lake.isLakePath(r.pathRel))
+          .map(
+            (r) => MusicLakeReference(
+              trackId: r.trackId,
+              pathRel: r.pathRel,
+              sha256: r.sha256,
+            ),
+          ),
+    );
+  }
+
   Future<void> importPlaylist(Map<String, dynamic> playlist) async {
     final id = playlist['id']?.toString();
     if (id == null || id.isEmpty) return;
@@ -410,6 +654,7 @@ class LocalLibraryIndex {
       await _ensureTrack(track);
       position++;
       final trackId = track['id']!.toString();
+      await _registerLakeReference(track);
       await db.into(db.playlistTrack).insert(
             PlaylistTrackCompanion.insert(
               playlistId: id,
@@ -421,6 +666,32 @@ class LocalLibraryIndex {
           );
     }
   }
+
+  /// Búsqueda pública por metadata del lake: título, artista (`channel`),
+  /// tags, notas, `path_rel` y letra cuando esté disponible.
+  ///
+  /// Fachada que REUTILIZA `search_api.searchMetadata` (data/search.dart, que
+  /// ya cubre esos campos con FTS5 + `field_effective.lyrics`); [offset] y
+  /// [limit] añaden paginación estable por relevancia sin tocar ese archivo.
+  /// La letra es una extensión ya prevista: `MetadataHit.fields` la distingue.
+  Future<List<search_api.MetadataHit>> searchMetadata(
+    String query, {
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    if (limit <= 0 || offset < 0 || query.trim().isEmpty) {
+      return const <search_api.MetadataHit>[];
+    }
+    final hits = await search_api.searchMetadata(
+      db,
+      query,
+      limit: offset + limit,
+    );
+    return hits.skip(offset).take(limit).toList();
+  }
+
+  /// Refresca el índice de metadata antes de buscar (FTS5 no admite upsert).
+  Future<int> reindexMetadataSearch() => search_api.reindexFts(db);
 
   /// Consulta avanzada de la biblioteca local.
   Future<List<Track>> searchTracks({

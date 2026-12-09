@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../data/library_index.dart' show LocalLibraryIndex;
+import '../local_library.dart';
 import '../theme.dart';
 import 'juicy_artwork.dart';
 import 'juicy_chip_rail.dart';
-import 'local_status_chip.dart';
+import 'local_status_dot.dart';
 
 String homeTitle(Map<String, dynamic> item, {String fallback = 'Sin título'}) {
   final title = item['title']?.toString().trim() ?? '';
@@ -142,25 +146,106 @@ HomeBadge? homeBadgeOf(Map<String, dynamic> item) {
 double homeTrackRowHeight(BuildContext context) =>
     context.metrics.touchTarget + context.metrics.sm;
 
-/// Estado de persistencia local deducido SÓLO de señales presentes en el mapa
-/// de la pista. `importing` es una importación autorizada de un archivo del
-/// usuario (ADR-00Y retiró la descarga de audio desde YouTube); nunca se
-/// inventa una copia local ni un estado «disponible» sin evidencia.
-LocalTrackStatus homeLocalStatus(Map<String, dynamic> item) {
-  final files = item['files'];
-  final state = item['local_status']?.toString();
-  return localTrackStatus(
-    LocalTrackStatusFacts(
-      trackId: item['id']?.toString() ?? '',
-      downloadedStatus: item['downloaded_status']?.toString(),
-      localSourceRef: item['downloaded'] == true ||
-          (files is List && files.isNotEmpty) ||
-          state == 'available',
-      importInProgress: item['importing'] == true ||
-          item['import_in_progress'] == true ||
-          state == 'importing',
-    ),
-  );
+/// Hueco fijo y compartido por TODAS las superficies con pistas: mismo
+/// diámetro (`LocalStatusDot` usa la unidad de rejilla) y misma posición
+/// relativa, sin ocupar la línea de metadatos ni empujar el texto.
+///
+/// El estado sale de señales reales: `LocalLibrary.statusFacts` consulta
+/// `LocalLibraryIndex.factsOf` y [localTrackStatus] combina esas señales.
+/// Si la BD no abre, se degrada a `missing` y el punto sigue presente desde
+/// el primer frame. `LocalLibraryIndex.statusChanges` lo mantiene al día sin
+/// sondeo. Sin tooltip: así la pulsación larga de la fila llega intacta al
+/// `TrackOptionsSheet` (la semántica del dot ya nombra el estado).
+class LocalStatusDotSlot extends StatefulWidget {
+  const LocalStatusDotSlot({
+    super.key,
+    required this.trackId,
+    this.size,
+    this.alignment = Alignment.center,
+  });
+
+  final String trackId;
+  final double? size;
+  final AlignmentGeometry alignment;
+
+  @override
+  State<LocalStatusDotSlot> createState() => _LocalStatusDotSlotState();
+}
+
+class _LocalStatusDotSlotState extends State<LocalStatusDotSlot> {
+  late LocalTrackStatusFacts _facts;
+  StreamSubscription<LocalTrackStatusEvent>? _subscription;
+
+  @override
+  void initState() {
+    super.initState();
+    _facts = LocalTrackStatusFacts(trackId: widget.trackId);
+    unawaited(_refresh());
+    unawaited(_subscribe());
+  }
+
+  @override
+  void didUpdateWidget(covariant LocalStatusDotSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.trackId != widget.trackId) {
+      _facts = LocalTrackStatusFacts(trackId: widget.trackId);
+      unawaited(_refresh());
+    }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  /// Degradación segura: sin índice (o con la BD cerrada) no hay copia local
+  /// verificable, así que `missing` es el único estado honesto.
+  static Future<LocalTrackStatusFacts> _readFacts(String trackId) async {
+    if (trackId.isEmpty) return LocalTrackStatusFacts(trackId: trackId);
+    try {
+      return await LocalLibrary().statusFacts(trackId);
+    } catch (_) {
+      return LocalTrackStatusFacts(trackId: trackId);
+    }
+  }
+
+  Future<void> _refresh() async {
+    final id = widget.trackId;
+    final facts = await _readFacts(id);
+    if (!mounted || id != widget.trackId) return;
+    setState(() => _facts = facts);
+  }
+
+  Future<void> _subscribe() async {
+    try {
+      final index = await LocalLibraryIndex.instance();
+      if (!mounted) return;
+      _subscription = index.statusChanges.listen((event) {
+        if (event.trackId == widget.trackId) unawaited(_refresh());
+      });
+    } catch (_) {
+      // Sin índice disponible el punto permanece en `missing`.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = context.metrics;
+    return SizedBox(
+      width: m.sm,
+      height: m.sm,
+      child: Align(
+        alignment: widget.alignment,
+        child: LocalStatusDot(
+          status: localTrackStatus(_facts),
+          trackId: widget.trackId,
+          size: widget.size,
+          tooltip: false,
+        ),
+      ),
+    );
+  }
 }
 
 class HomeSectionHeader extends StatelessWidget {
@@ -279,68 +364,6 @@ class HomeTrackBadge extends StatelessWidget {
   }
 }
 
-/// Indicador de estado local con hueco fijo al final de la fila: icono único,
-/// misma anchura para los tres estados y alineado con el menú. Al no compartir
-/// la línea de metadatos, `artista · reproducciones` conserva todo su espacio
-/// y la fila no se parte en dos. La etiqueta semántica sale de
-/// [LocalStatusChip.labelOf], la única fuente de los textos de estado.
-class HomeLocalStatusIndicator extends StatelessWidget {
-  const HomeLocalStatusIndicator({
-    super.key,
-    required this.trackId,
-    required this.status,
-  });
-
-  final String trackId;
-  final LocalTrackStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final m = context.metrics;
-    final scheme = context.colors;
-    final size = m.sm + m.grid;
-    final color = switch (status) {
-      LocalTrackStatus.missing => scheme.onSurfaceVariant,
-      LocalTrackStatus.importing => scheme.primary,
-      LocalTrackStatus.available => scheme.primary,
-    };
-    final icon = switch (status) {
-      LocalTrackStatus.missing => Icon(
-          Icons.cloud_off_rounded,
-          size: m.sm,
-          color: color,
-        ),
-      LocalTrackStatus.importing => SizedBox.square(
-          dimension: m.sm,
-          child: CircularProgressIndicator(
-            strokeWidth: m.grid / 4,
-            color: color,
-          ),
-        ),
-      LocalTrackStatus.available => Icon(
-          Icons.check_circle_rounded,
-          size: m.sm,
-          color: color,
-        ),
-    };
-    return KeyedSubtree(
-      key: ValueKey<String>('home-status-$trackId'),
-      child: Semantics(
-        container: true,
-        liveRegion: status == LocalTrackStatus.importing,
-        label: 'Estado local: ${LocalStatusChip.labelOf(status)}',
-        child: ExcludeSemantics(
-          child: SizedBox(
-            width: size,
-            height: size,
-            child: Center(child: icon),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Lista vertical de pistas de «Song mixes»: miniatura pequeña, título,
 /// badge + artista + reproducciones y menú de tres puntos. La primera fila
 /// queda resaltada, como en la captura de referencia.
@@ -436,9 +459,8 @@ class HomeTrackList extends StatelessWidget {
                           ],
                         ),
                       ),
-                      HomeLocalStatusIndicator(
+                      LocalStatusDotSlot(
                         trackId: track['id']?.toString() ?? '',
-                        status: homeLocalStatus(track),
                       ),
                       SizedBox(
                         width: m.touchTarget - m.grid,
@@ -655,6 +677,7 @@ class HomeMixCard extends StatelessWidget {
         (item['tracks'] is List ? homeMixViewsLabel(item) : null);
     final subtitle = <String>[artist, ?views].join(' · ');
     final radius = BorderRadius.circular(m.cardRadius);
+    final trackId = item['id']?.toString() ?? '';
 
     return SizedBox(
       width: width,
@@ -678,11 +701,22 @@ class HomeMixCard extends StatelessWidget {
               children: <Widget>[
                 AspectRatio(
                   aspectRatio: 1,
-                  child: JuicyArtwork(
-                    url: homeArtworkUrl(item),
-                    size: width,
-                    borderRadius: BorderRadius.zero,
-                    seed: title,
+                  child: Stack(
+                    children: <Widget>[
+                      JuicyArtwork(
+                        url: homeArtworkUrl(item),
+                        size: width,
+                        borderRadius: BorderRadius.zero,
+                        seed: title,
+                      ),
+                      Align(
+                        alignment: Alignment.topRight,
+                        child: Padding(
+                          padding: EdgeInsets.all(m.grid),
+                          child: LocalStatusDotSlot(trackId: trackId),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Padding(
@@ -780,6 +814,7 @@ class HomeSpeedDialCard extends StatelessWidget {
     final title = homeTitle(item);
     final artist = homeArtist(item);
     final radius = BorderRadius.circular(m.cardRadius);
+    final trackId = item['id']?.toString() ?? '';
 
     return SizedBox(
       width: width,
@@ -850,6 +885,13 @@ class HomeSpeedDialCard extends StatelessWidget {
                         ],
                       ],
                     ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.topRight,
+                  child: Padding(
+                    padding: EdgeInsets.all(m.grid),
+                    child: LocalStatusDotSlot(trackId: trackId),
                   ),
                 ),
               ],

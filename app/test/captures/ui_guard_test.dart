@@ -87,6 +87,14 @@ void main() {
     expect(chip, contains('En el dispositivo'));
   });
 
+  test('Punto de estado persistente en el reproductor, sin literales ni Wrap', () {
+    expect(_read('lib/screens/now_playing_screen.dart'),
+        contains('LocalStatusDot'));
+    final dot = _read('lib/widgets/local_status_dot.dart');
+    expect(dot, isNot(contains('Color(0x')));
+    expect(dot, isNot(contains('Wrap(')));
+  });
+
   test('Modal de opciones ofrece etiquetas, metadata e importar/exportar', () {
     final sheet = _read('lib/widgets/track_options_sheet.dart');
     expect(sheet, contains('Editar etiquetas'));

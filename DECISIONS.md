@@ -211,3 +211,15 @@ Nota: desarrollar el servicio propio de adquisición **no elimina** las restricc
 aplicables a YouTube (ADR-00Y). H-5 (facturación/GitHub Actions) y H-6 (QA en
 dispositivo) siguen **BLOQUEADO_HUMANO**; H-7 (dictamen legal de licencias) sigue
 abierta como `D-F0-16`.
+
+## Decisiones de producto — Music Lake y estado de audio (2026-12-09)
+
+| ID | Decisión | Estado |
+|----|----------|--------|
+| D-LAKE-01 | Carpeta común `MusicLake` para todos los audios; playlists por referencia a Track ID; dedup por SHA-256 | **APROBADO_HUMANO 2026-12-09** (petición explícita del usuario) |
+| D-LAKE-02 | Indicador mínimo de estado (punto de color) persistente en toda la interfaz: sin descargar / importando / en el dispositivo | **APROBADO_HUMANO 2026-12-09** |
+| D-LAKE-03 | Búsqueda avanzada por metadata y nombre de canción, extensible a letra | **APROBADO_HUMANO 2026-12-09** |
+| D-LAKE-04 | La descarga de audio desde YouTube sigue retirada; Music Lake no la habilita (ADR-00Y) | **VIGENTE** |
+
+Ningún agente aprobó estas decisiones: las planteó el usuario y se registran
+aquí para trazabilidad.

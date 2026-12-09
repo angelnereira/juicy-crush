@@ -11,6 +11,7 @@ pub mod http;
 pub mod integrity;
 pub mod metrics;
 pub mod model;
+pub mod music_lake;
 pub mod output;
 pub mod pacing;
 pub mod store;

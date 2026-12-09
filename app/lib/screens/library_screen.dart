@@ -15,7 +15,7 @@ import '../widgets/juicy_artwork.dart';
 import '../widgets/juicy_chip_rail.dart';
 import '../widgets/appearance.dart';
 import '../widgets/filter_sheet.dart';
-import '../widgets/local_status_chip.dart';
+import '../widgets/home_cards.dart' show LocalStatusDotSlot;
 import '../widgets/open_settings.dart';
 import '../widgets/selected_track.dart';
 import '../widgets/track_options_sheet.dart';
@@ -2090,9 +2090,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } else if (_trackMeta[id]?.hasCues == true) {
       chips.add(_metaChip('cues'));
     }
-    if (track['downloaded'] == true || _trackMeta[id]?.downloaded == true) {
-      chips.add(_metaChip('Descargada'));
-    }
     final m = context.metrics;
     final tagGroups = splitTagEntries(
       tagEntries(track['tags'], track['auto_tags']),
@@ -2235,6 +2232,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             icon: Icon(Icons.play_circle_outline, color: scheme.primary),
             onPressed: () => selectTrack(track),
           ),
+          // Hueco fijo justo antes del menú: sustituye al chip «Descargada»
+          // del rail de metadatos para no repetir el mismo estado dos veces.
+          LocalStatusDotSlot(trackId: id),
           PopupMenuButton<_TrackAction>(
             tooltip: 'Acciones de la pista',
             onSelected: (action) => _openTrackSheet(action, track),
@@ -3127,39 +3127,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
     itemBuilder: (context, index) => _activityRow(entries[index]),
   );
 
-  /// Hueco fijo y alineado al final de la fila, antes del menú: el estado de
-  /// persistencia local sale de la línea de metadatos para no partir el
-  /// subtítulo ni añadir una segunda fila. Se reserva aunque la entrada no
-  /// sea una pista, para que todas las filas queden alineadas.
-  /// «Importando…» es importación autorizada local (ADR-00Y), nunca descarga
-  /// desde YouTube.
-  Widget _localStatusChip(_LibraryEntry entry) {
-    final m = context.metrics;
+  /// Punto de estado en un hueco fijo y alineado al final de la fila, antes
+  /// del menú: las señales reales del índice (`LocalLibrary.statusFacts` →
+  /// `LocalLibraryIndex.factsOf` → `localTrackStatus`) deciden el color, con
+  /// degradación a `missing` si la BD no abre. Se reserva aunque la entrada
+  /// no sea una pista, para que todas las filas queden alineadas; el punto
+  /// nunca comparte la línea de metadatos ni parte el subtítulo.
+  Widget? _entryStatusDot(_LibraryEntry entry) {
     final track = entry.track;
-    Widget? chip;
-    if (track != null) {
-      final id = track['id']?.toString() ?? entry.id;
-      final importing = _progress?.label.startsWith('Importando') ?? false;
-      final status =
-          entry.kind == _LibraryEntryKind.download ||
-              track['downloaded'] == true ||
-              _trackMeta[id]?.downloaded == true
-          ? LocalTrackStatus.available
-          : importing
-          ? LocalTrackStatus.importing
-          : LocalTrackStatus.missing;
-      chip = FittedBox(
-        fit: BoxFit.scaleDown,
-        alignment: Alignment.centerRight,
-        child: LocalStatusChip(trackId: id, status: status, compact: true),
-      );
-    }
+    if (track == null) return null;
+    return LocalStatusDotSlot(
+      trackId: track['id']?.toString() ?? entry.id,
+    );
+  }
+
+  Widget _localStatusDot(_LibraryEntry entry) {
+    final m = context.metrics;
     return SizedBox(
       width: m.touchTarget * 2,
       height: m.touchTarget,
-      child: chip == null
-          ? null
-          : Align(alignment: Alignment.centerRight, child: chip),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: _entryStatusDot(entry),
+      ),
     );
   }
 
@@ -3276,7 +3266,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ],
                   ),
                 ),
-                _localStatusChip(entry),
+                _localStatusDot(entry),
                 _entryMenu(entry),
               ],
             ),
@@ -3335,14 +3325,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
           children: [
             AspectRatio(
               aspectRatio: 1,
-              child: LayoutBuilder(
-                builder: (context, constraints) => JuicyArtwork(
-                  url: entry.artworkUrl,
-                  size: constraints.maxWidth,
-                  borderRadius: BorderRadius.circular(
-                    context.metrics.cardRadius,
+              child: Stack(
+                children: <Widget>[
+                  LayoutBuilder(
+                    builder: (context, constraints) => JuicyArtwork(
+                      url: entry.artworkUrl,
+                      size: constraints.maxWidth,
+                      borderRadius: BorderRadius.circular(
+                        context.metrics.cardRadius,
+                      ),
+                    ),
                   ),
-                ),
+                  // Esquina fija de la carátula: mismo tamaño y posición que
+                  // en las tarjetas del Inicio, sin recortar el subtítulo.
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: Padding(
+                      padding: EdgeInsets.all(context.metrics.grid),
+                      child: _entryStatusDot(entry),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 8),
@@ -3385,8 +3388,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   ),
                 ),
-                // El estado local no va aquí: en la vista de lista ocupa un
-                // hueco fijo antes del menú, nunca la línea del subtítulo.
+                // El dot va en la esquina de la carátula: la línea del
+                // subtítulo conserva todo su espacio en la cuadrícula.
               ],
             ),
           ],

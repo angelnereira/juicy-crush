@@ -143,3 +143,17 @@ canónico y manifiesto versionado reutilizando `app/lib/data/export.dart` (lote 
   adquisición/YouTube, fases y decisiones pendientes), con apoyo de §§1, 4, 5, 9,
   12 y 14.
 - `docs/architecture/ADR/ADR-00Y-adquisicion-youtube.md` — decisión de separación.
+
+## 8. Music Lake y estado persistente (2026-12-09)
+
+- **Music Lake** (`ADR-00W`): carpeta común `<raíz>/MusicLake` donde vive cada
+  audio una sola vez, con nombre canónico y dedup por SHA-256. Las playlists
+  guardan referencias por Track ID; nunca copias físicas. La importación
+  autorizada (`src/acquisition.rs`, grants) es el único camino de entrada; la
+  descarga desde YouTube sigue retirada (`ADR-00Y`).
+- **Estado del archivo**: `LocalTrackStatus {missing, importing, available}`
+  en Drift con stream de cambios, fachada en `LocalLibrary` y punto de color
+  `LocalStatusDot` visible en las 9 superficies. Señales reales
+  (`LocalTrackStatusFacts`), sin valores inventados.
+- **Búsqueda**: FTS5 sobre título, artista, tags, notas y ruta relativa;
+  extensible a letra cuando esté disponible, sin migración de esquema.

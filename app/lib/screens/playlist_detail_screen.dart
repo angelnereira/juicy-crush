@@ -6,16 +6,21 @@
 // `JuicyArtwork`, `context.colors`, `context.type` y `context.metrics`.
 library;
 
+import 'dart:async' show StreamSubscription, unawaited;
+
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../data/library_index.dart';
 import '../design/design.dart' hide JuicyMetrics;
+import '../local_library.dart' show LocalLibrary;
 import '../theme.dart';
 import '../widgets/dj_mini_player.dart';
 import '../widgets/dj_nav.dart';
 import '../widgets/home_cards.dart';
 import '../widgets/juicy_artwork.dart';
 import '../widgets/juicy_chip_rail.dart';
+import '../widgets/local_status_dot.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
 
@@ -57,6 +62,92 @@ String _viewsLabel(Map<String, dynamic> playlist) {
   final raw = playlist['view_count'] ?? playlist['views'];
   final count = raw is num ? raw.toInt() : int.tryParse(raw?.toString() ?? '');
   return count == null ? '34 views' : '${count.abs()} views';
+}
+
+/// Señal que ya trae el manifiesto cuando el índice no responde (offline).
+LocalTrackStatus _derivedStatus(Map<String, dynamic> track) {
+  final files = track['files'] as List? ?? const <dynamic>[];
+  return files.isNotEmpty || track['downloaded'] == true
+      ? LocalTrackStatus.available
+      : LocalTrackStatus.missing;
+}
+
+/// Punto de estado con el estado real de la pista: consulta `factsOf` del
+/// índice local y sigue sus cambios publicados, sin sondeo ni red.
+class _TrackStatusDot extends StatefulWidget {
+  const _TrackStatusDot({required this.trackId, required this.fallback});
+
+  final String trackId;
+  final LocalTrackStatus fallback;
+
+  @override
+  State<_TrackStatusDot> createState() => _TrackStatusDotState();
+}
+
+class _TrackStatusDotState extends State<_TrackStatusDot> {
+  late LocalTrackStatus _status = widget.fallback;
+  StreamSubscription<LocalTrackStatusEvent>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    if (widget.trackId.isNotEmpty) {
+      try {
+        final facts = await LocalLibrary().statusFacts(widget.trackId);
+        if (mounted) setState(() => _status = localTrackStatus(facts));
+      } catch (_) {
+        // Sin índice: se conserva la señal del manifiesto.
+      }
+    }
+    try {
+      final index = await LocalLibraryIndex.instance();
+      if (!mounted) return;
+      _sub = index.statusChanges.listen((event) {
+        if (event.trackId != widget.trackId || !mounted) return;
+        setState(() => _status = event.status);
+      });
+    } catch (_) {
+      // Sin índice Drift: no hay flujo de cambios que escuchar.
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_sub?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    child: LocalStatusDot(status: _status, trackId: widget.trackId),
+  );
+}
+
+/// Hueco fijo y alineado, del mismo tamaño que el de la cola del reproductor.
+/// Va en la esquina de la miniatura: no resta ancho a `artista · duración`.
+Widget _statusSlot(BuildContext context, Map<String, dynamic> track) {
+  final m = context.metrics;
+  return SizedBox.square(
+    dimension: m.sm,
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: context.colors.surfaceContainerHigh,
+        shape: BoxShape.circle,
+        border: Border.all(color: context.colors.outlineVariant),
+      ),
+      child: Center(
+        child: _TrackStatusDot(
+          trackId: track['id']?.toString() ?? '',
+          fallback: _derivedStatus(track),
+        ),
+      ),
+    ),
+  );
 }
 
 class PlaylistDetailScreen extends StatelessWidget {
@@ -514,11 +605,20 @@ class PlaylistDetailScreen extends StatelessWidget {
     return ListTile(
       contentPadding: EdgeInsets.symmetric(horizontal: m.md, vertical: m.xxs),
       minTileHeight: m.touchTarget + m.sm,
-      leading: JuicyArtwork(
-        url: homeArtworkUrl(track),
-        size: m.touchTarget,
-        seed: seed,
-        borderRadius: BorderRadius.circular(m.cardRadius),
+      leading: SizedBox.square(
+        dimension: m.touchTarget,
+        child: Stack(
+          children: <Widget>[
+            JuicyArtwork(
+              url: homeArtworkUrl(track),
+              size: m.touchTarget,
+              seed: seed,
+              borderRadius: BorderRadius.circular(m.cardRadius),
+            ),
+            // Un punto por pista, siempre en el mismo hueco alineado.
+            Positioned(right: 0, bottom: 0, child: _statusSlot(context, track)),
+          ],
+        ),
       ),
       title: Text(
         title,

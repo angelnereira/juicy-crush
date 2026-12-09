@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/library_index.dart';
+import 'data/search.dart' show MetadataHit;
+import 'music_lake.dart';
 
 // Las pantallas consultan el estado desde la fachada de la biblioteca.
 export 'data/library_index.dart'
@@ -12,17 +14,14 @@ export 'data/library_index.dart'
         LocalTrackStatusEvent,
         localTrackStatus;
 
-/// Nombre de archivo canónico y estable por identificador de vídeo.
+/// Nombre de archivo canónico y estable en el MusicLake (ADR-00W).
 /// No depende de la posición en la playlist: evita duplicados al reordenar.
+/// Delegamos en la regla única del lake para que `file_name` y `path_rel`
+/// describan siempre el mismo archivo físico.
 String canonicalAudioFileName(Map<String, dynamic> track) {
   final id = track['id']?.toString() ?? 'unknown';
-  final rawTitle = track['title']?.toString() ?? id;
-  final safe = rawTitle
-      .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
-      .trim()
-      .replaceAll(RegExp(r'\s+'), ' ');
-  final trimmed = safe.length > 90 ? safe.substring(0, 90) : safe;
-  return '$id - $trimmed.mp3';
+  final title = track['title']?.toString() ?? id;
+  return MusicLake.canonicalFileName(id, title);
 }
 
 /// Biblioteca persistida en el dispositivo, sin servidor central.
@@ -137,9 +136,11 @@ class LocalLibrary {
     data['playlists'] = list;
     await _write(data);
     // Índice Drift: consultas avanzadas sin cambiar el formato JSON.
+    // Se usa el índice inyectado (tests/offline) o el singleton de la app;
+    // `importPlaylist` registra las referencias por ID dentro del lake.
     try {
-      final index = await LocalLibraryIndex.instance();
-      await index.importPlaylist(playlist);
+      final index = await _index();
+      if (index != null) await index.importPlaylist(playlist);
     } catch (_) {}
   }
 
@@ -212,6 +213,28 @@ class LocalLibrary {
       await upsertPlaylist(existing);
     }
     return added;
+  }
+
+  // ---------------------------------------------------------------------
+  // Búsqueda por metadata del lake (índice FTS5, sin backend remoto)
+  // ---------------------------------------------------------------------
+
+  /// Título/artista/tags/notas con límite y paginación; extensible a letra.
+  /// Falla de forma aislada: sin índice devuelve una lista vacía.
+  Future<List<MetadataHit>> searchMetadata(
+    String query, {
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    final index = await _index();
+    if (index == null) return const <MetadataHit>[];
+    return index.searchMetadata(query, limit: limit, offset: offset);
+  }
+
+  /// Refresca el índice de búsqueda cuando cambia la metadata local.
+  Future<int> reindexMetadataSearch() async {
+    final index = await _index();
+    return index == null ? 0 : index.reindexMetadataSearch();
   }
 
   // ---------------------------------------------------------------------

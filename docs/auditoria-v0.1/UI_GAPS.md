@@ -138,3 +138,46 @@ visual. Solución estructural, no parche por pantalla:
 - **Guardas**: `app/test/widgets/chip_rail_test.dart` (3 pruebas de
   comportamiento) y `chip_rail_guard_test.dart` (4 guardas estáticas que
   prohíben `Wrap` en pantallas principales y exigen `JuicyChipRail`).
+
+## Punto de estado persistente (2026-12-09)
+
+Indicador mínimo del **archivo de audio** de una pista:
+`app/lib/widgets/local_status_dot.dart` (`LocalStatusDot`, también `fromFacts`).
+
+- **Regla**: un dot por pista y en TODAS las superficies donde aparece una
+  canción: Inicio y sus tarjetas, Biblioteca, Búsqueda, Reproductor, detalle de
+  playlist, Novedades y modal de opciones. Excepción justificada:
+  `now_playing_hero.dart` no lista pistas ni conoce el estado; pinta la carátula
+  de la pista actual y expone el slot `status`, que la pantalla rellena con el dot.
+- **Tres estados**: gris «Sin descargar» (`outlineVariant`), ámbar/terciario
+  «Importando…» (`tertiary`), violeta/primario «En el dispositivo» (`primary`).
+  Sin colores literales (todo del `ColorScheme`), sin `Wrap` ni animaciones;
+  diámetro por defecto = unidad de rejilla (`JuicyMetrics.grid`); semántica
+  «Estado del archivo de audio: …» y tooltip con la misma etiqueta.
+- **Guardas**: `app/test/widgets/local_status_dot_test.dart` (6 pruebas de
+  widget/literales), `app/test/widgets/status_dot_guard_test.dart` (3 guardas
+  estáticas sobre las 9 superficies) y la prueba «Punto de estado persistente»
+  en `app/test/captures/ui_guard_test.dart` (exige el dot en el reproductor y
+  prohíbe `Color(0x` y `Wrap(` en el componente).
+- **Integración en curso**: las escuadras están añadiendo el dot ahora; las
+  guardas pueden fallar temporalmente hasta que todas las superficies lo usen.
+  ADR-00Y sigue vigente: `importing` es importación autorizada de archivos del
+  usuario, no descarga de audio desde YouTube.
+
+## Cierre de la ronda Music Lake / dot (2026-12-09)
+
+- **`LocalStatusDot`** en las 9 superficies, con hueco fijo y alineado, tres
+  estados derivados de `LocalTrackStatusFacts` y refresco por `statusChanges`.
+  Sin tooltip en filas con pulsación larga para no robar el gesto. Se retiraron
+  el `LocalStatusChip` y el chip «Descargada» de las filas allí donde el dot ya
+  daba la información: menos ruido, mismo significado.
+- **Music Lake**: `src/music_lake.rs` (dedup SHA-256, `place()` idempotente,
+  referencias por Track ID, `GET /library/lake`, import cableada) y
+  `app/lib/music_lake.dart` + reconciliación idempotente en Drift.
+- **Búsqueda por metadata**: `searchMetadata` sobre FTS5 con `highlight()`,
+  `field_effective(lyrics)` y plegado de diacríticos; grupo «Metadata local»
+  en Búsqueda, sin migrar el esquema.
+- **ADR-00W** y decisiones `D-LAKE-01..04` registradas.
+
+**Validación:** `flutter analyze` limpio, **246/246 tests Flutter**,
+**102 Rust**, 9 capturas regeneradas y guardas de dot/chips en verde.

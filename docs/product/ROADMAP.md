@@ -79,3 +79,13 @@ rollback en la tabla anterior; ninguno se da por cerrado por un agente sin revis
 humana cuando hay una puerta H-* implicada.
 
 **Retirada del descargador yt-dlp (2026-12-07):** `download_all` falla explícitamente, `/download`, `/retry` y `/resume` responden 410, el subcomando CLI `download` no consulta YouTube y Flutter retiró `startDownload`, el interruptor «Descarga automática» y la rama de descarga del reproductor. Ver `docs/architecture/ADR/ADR-00Y-adquisicion-youtube.md`.
+
+## Ronda Music Lake y estado persistente (2026-12-09)
+
+- **Music Lake**: carpeta común con todos los audios una sola vez; dedup por
+  SHA-256; playlists por referencia a Track ID. ADR-00W.
+- **Punto de estado**: `LocalStatusDot` en las 9 superficies, tres estados
+  derivados de señales reales, sin colores literales. Guardas en
+  `status_dot_guard_test.dart` y `ui_guard_test.dart`.
+- **Búsqueda por metadata**: título, artista, tags, notas y extensible a letra
+  sobre FTS5, sin migrar el esquema.

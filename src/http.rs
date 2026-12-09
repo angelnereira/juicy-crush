@@ -50,6 +50,7 @@ use crate::export;
 use crate::extractor::{dedupe, extract, merge, ExtractOptions};
 use crate::metrics;
 use crate::model::{Playlist, Track};
+use crate::music_lake;
 use crate::store::{self, Job, Provenance, Store, StoredPlaylist, StoredTrack, WatchEntry};
 use crate::util::normalize_url;
 use music_source::MusicSource;
@@ -466,6 +467,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(export_playlist_text).post(export_playlist_files),
         )
         .route("/library/grants", post(issue_import_grant))
+        .route("/library/lake", get(library_lake))
         .route("/library/import", post(import_local_file))
         .route("/metrics/refresh", post(refresh_metrics_handler))
         .route("/tracks/{id}/metrics", get(track_metrics))
@@ -1971,39 +1973,53 @@ async fn import_local_core(
     } else {
         st.default_out_dir.clone()
     };
-    let mut destination = base.join(format!("{stem}.mp3"));
-    let same_hash =
-        |p: &PathBuf| export::sha256_file(p).ok().as_deref() == Some(source_hash.as_str());
-    if destination.exists() && !same_hash(&destination) {
-        destination = base.join(format!("{stem}-{}.mp3", &source_hash[..8]));
+    // Music Lake: el destino es la ruta canónica por contenido, no la carpeta
+    // de la playlist. El lago deduplica por SHA-256 y no copia dos veces.
+    if stopped() {
+        return Err(human_error(
+            StatusCode::BAD_REQUEST,
+            "La importación se canceló",
+            "Vuelve a iniciarla cuando quieras.",
+        ));
     }
-    if !destination.exists() || !same_hash(&destination) {
-        if stopped() {
-            return Err(human_error(
-                StatusCode::BAD_REQUEST,
-                "La importación se canceló",
-                "Vuelve a iniciarla cuando quieras.",
-            ));
-        }
-        report(35, "copiando archivo");
-        // Revalidación justo antes de escribir (cierra la ventana TOCTOU).
-        let destination = paths::ensure_writable(&st.library_root, &destination)
-            .map_err(|_| path_error(paths::PathError::OutsideLibrary))?;
-        let verified = export::copy_verified(&source, &destination).map_err(|_| {
-            human_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "No pudimos guardar el archivo en tu biblioteca",
-                "Comprueba que haya espacio libre y vuelve a intentarlo.",
-            )
-        })?;
-        if verified != source_hash {
-            return Err(human_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "La copia no coincide con el archivo original",
-                "Vuelve a importarlo; no se ha modificado tu biblioteca.",
-            ));
-        }
+    report(35, "copiando archivo");
+    let lake = music_lake::MusicLake::new(&st.default_out_dir);
+    let expected = lake
+        .canonical_path(
+            &source_hash,
+            source.extension().and_then(|e| e.to_str()).unwrap_or("mp3"),
+        )
+        .map_err(|_| path_error(paths::PathError::Invalid))?;
+    // Revalidación justo antes de escribir (cierra la ventana TOCTOU).
+    paths::ensure_writable(&st.library_root, &expected)
+        .map_err(|_| path_error(paths::PathError::OutsideLibrary))?;
+    let entry = lake.place(&source).map_err(|_| {
+        human_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "No pudimos guardar el archivo en tu biblioteca",
+            "Comprueba que haya espacio libre y vuelve a intentarlo.",
+        )
+    })?;
+    if entry.sha256 != source_hash {
+        return Err(human_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "La copia no coincide con el archivo original",
+            "Vuelve a importarlo; no se ha modificado tu biblioteca.",
+        ));
     }
+    let destination = st.default_out_dir.join(&entry.path_rel);
+    let destination = st
+        .library_root
+        .revalidate(&destination)
+        .map_err(path_error)?;
+    // La playlist referencia por Track ID; el audio sigue en la carpeta común.
+    lake.add_reference(&id, &entry).map_err(|_| {
+        human_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "No pudimos guardar la referencia a la canción",
+            "Vuelve a intentarlo; tu biblioteca no se ha borrado.",
+        )
+    })?;
     if stopped() {
         return Err(human_error(
             StatusCode::BAD_REQUEST,
@@ -2088,7 +2104,9 @@ async fn import_local_core(
     let mut info = find_info_sidecar(&st.default_out_dir, &id).unwrap_or_else(|| json!({}));
     info["id"] = json!(id);
     info["title"] = json!(title);
-    info["file"] = json!(export::portable_relative(&destination, &base));
+    // Ruta portable relativa a la raíz de la biblioteca: el lake no depende
+    // de la carpeta de la playlist y nunca se exporta una ruta absoluta.
+    info["file"] = json!(export::portable_relative(&destination, &st.default_out_dir));
     info["sha256"] = json!(source_hash);
     info["source_refs"] = json!(refs);
     info["metadata_assertions"] = json!(assertions);
@@ -2199,6 +2217,25 @@ async fn import_local_core(
             "El MP3 se ha copiado a tu biblioteca y sus metadatos se han importado."
         },
     }))
+}
+
+/// Sólo lectura: informa de la carpeta común, sus copias únicas y los hashes
+/// canónicos. No expone rutas absolutas, IPs, tokens ni datos del usuario.
+async fn library_lake(State(st): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> {
+    let lake = music_lake::MusicLake::new(&st.default_out_dir);
+    let entries = lake.entries().unwrap_or_default();
+    let mut hashes: Vec<String> = entries.iter().map(|e| e.sha256.clone()).collect();
+    hashes.sort();
+    Ok(Json(json!({
+        "ok": true,
+        "folder": music_lake::LAKE_DIR,
+        "unique_files": entries.len(),
+        "references": lake.references().len(),
+        "canonical_hashes": hashes,
+        "dedup": "sha256",
+        "kind": acquisition::ORIGIN_USER_FILE,
+        "youtube_download": false,
+    })))
 }
 
 /// G4: el selector local emite un grant de un solo uso con la ruta ya

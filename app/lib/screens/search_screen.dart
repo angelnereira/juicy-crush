@@ -7,10 +7,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import 'new_releases_screen.dart';
 import '../app_state.dart';
+import '../data/library_index.dart' show LocalLibraryIndex, LocalTrackStatusEvent;
+import '../data/search.dart' show MetadataField, MetadataHit, searchMetadata;
+import '../data/db/database.dart' show LocalDatabase;
+import '../local_library.dart' show LocalLibrary, LocalTrackStatus;
 import '../theme.dart';
 import '../widgets/appearance.dart';
 import '../widgets/juicy_artwork.dart';
 import '../widgets/juicy_chip_rail.dart';
+import '../widgets/local_status_dot.dart';
 import '../widgets/selected_track.dart';
 
 num? _asNum(dynamic value) =>
@@ -24,6 +29,19 @@ String _formatDuration(dynamic value) {
 
 String _artworkOf(Map<String, dynamic> item) =>
     (item['thumbnail'] ?? item['artwork'] ?? item['cover'])?.toString() ?? '';
+
+/// Identificador con el que el índice local reconoce la pista (si lo tiene).
+String _trackIdOf(Map<String, dynamic> item) =>
+    (item['id'] ?? item['track_id'] ?? item['video_id'])?.toString().trim() ?? '';
+
+String _metadataFieldLabel(MetadataField field) => switch (field) {
+      MetadataField.title => 'Título',
+      MetadataField.artist => 'Artista',
+      MetadataField.tags => 'Etiquetas',
+      MetadataField.notes => 'Notas',
+      MetadataField.path => 'Ruta',
+      MetadataField.lyrics => 'Letra',
+    };
 
 String _artistOf(Map<String, dynamic> item) {
   for (final key in const [
@@ -93,6 +111,7 @@ class _SearchScreenState extends State<SearchScreen> {
   List<Map<String, dynamic>> _videos = const [];
   List<Map<String, dynamic>> _recent = const [];
   List<Map<String, dynamic>> _localTracks = const [];
+  List<MetadataHit> _metadataHits = const [];
 
   String get _query => _controller.text.trim();
 
@@ -117,6 +136,13 @@ class _SearchScreenState extends State<SearchScreen> {
   List<Map<String, dynamic>> get _videoItems => _localTracks.isNotEmpty
       ? _localTracks.reversed.take(6).toList()
       : _videos;
+
+  /// Metadatos que aún no están en «Mi biblioteca»: fuente local adicional,
+  /// nunca un sustituto de la búsqueda online ni de los fallbacks offline.
+  List<MetadataHit> get _metadataItems {
+    final known = _tracks.map(_trackIdOf).where((id) => id.isNotEmpty).toSet();
+    return _metadataHits.where((hit) => !known.contains(hit.trackId)).toList();
+  }
 
   @override
   void initState() {
@@ -170,6 +196,7 @@ class _SearchScreenState extends State<SearchScreen> {
         _playlists = const [];
         _tracks = const [];
         _tags = const [];
+        _metadataHits = const [];
       });
       return;
     }
@@ -183,6 +210,7 @@ class _SearchScreenState extends State<SearchScreen> {
     Map<String, dynamic> local = const {};
     Map<String, dynamic> online = const {};
     Map<String, dynamic> tagData = const {};
+    List<MetadataHit> metadata = const [];
     Object? localFailure;
     Object? onlineFailure;
 
@@ -203,6 +231,9 @@ class _SearchScreenState extends State<SearchScreen> {
           .tags()
           .then<void>((value) => tagData = value)
           .catchError((Object _) {}),
+      _metadataSearch(query)
+          .then<void>((value) => metadata = value)
+          .catchError((Object _) {}),
     ]);
 
     if (!mounted || generation != _searchGeneration) return;
@@ -218,6 +249,7 @@ class _SearchScreenState extends State<SearchScreen> {
       _onlineResults = _maps(online['results']);
       _playlists = _maps(local['playlists']);
       _tracks = _maps(local['tracks']);
+      _metadataHits = metadata;
       _tags = resultTags.values.toList();
       _localError = localFailure == null ? null : _friendlyError(localFailure!);
       _onlineError = onlineFailure == null
@@ -259,6 +291,25 @@ class _SearchScreenState extends State<SearchScreen> {
       setState(() => _localTracks = _maps(data['tracks']));
     } catch (_) {
       // Sin biblioteca local se mantienen los fallbacks online/offline.
+    }
+  }
+
+  /// Fuente local adicional: `searchMetadata` sobre los índices FTS y la letra
+  /// efectiva. Falla de forma aislada (sin BD, sin índice o sin FTS activo):
+  /// la búsqueda online y los fallbacks offline siguen igual que antes.
+  Future<List<MetadataHit>> _metadataSearch(String query) async {
+    LocalDatabase? db = widget.settings.data?.db;
+    if (db == null) {
+      try {
+        db = (await LocalLibraryIndex.instance()).db;
+      } catch (_) {
+        return const <MetadataHit>[];
+      }
+    }
+    try {
+      return await searchMetadata(db, query);
+    } catch (_) {
+      return const <MetadataHit>[];
     }
   }
 
@@ -746,13 +797,20 @@ class _SearchScreenState extends State<SearchScreen> {
               borderRadius: BorderRadius.circular(m.cardRadius),
             ),
             SizedBox(height: m.xxs),
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: context.type.labelMedium?.copyWith(
-                color: context.colors.onSurfaceVariant,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.type.labelMedium?.copyWith(
+                      color: context.colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                _LocalStatusSlot(trackId: _trackIdOf(item)),
+              ],
             ),
           ],
         ),
@@ -808,18 +866,25 @@ class _SearchScreenState extends State<SearchScreen> {
           overflow: TextOverflow.ellipsis,
           style: context.type.bodyLarge,
         ),
-        trailing: Semantics(
-          button: true,
-          label: 'Completar la búsqueda $title',
-          child: IconButton(
-            tooltip: 'Completar la búsqueda',
-            onPressed: () => _fillQuery(item),
-            icon: const Icon(Icons.north_east_rounded),
-            color: context.colors.onSurfaceVariant,
-            style: IconButton.styleFrom(
-              minimumSize: Size(m.touchTarget, m.touchTarget),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Hueco fijo alineado: el punto no parte el título ni añade fila.
+            _LocalStatusSlot(trackId: _trackIdOf(item)),
+            Semantics(
+              button: true,
+              label: 'Completar la búsqueda $title',
+              child: IconButton(
+                tooltip: 'Completar la búsqueda',
+                onPressed: () => _fillQuery(item),
+                icon: const Icon(Icons.north_east_rounded),
+                color: context.colors.onSurfaceVariant,
+                style: IconButton.styleFrom(
+                  minimumSize: Size(m.touchTarget, m.touchTarget),
+                ),
+              ),
             ),
-          ),
+          ],
         ),
         onLongPress: removable ? () => _removeRecent(item) : null,
         onTap: () => _openRecent(item),
@@ -926,13 +991,20 @@ class _SearchScreenState extends State<SearchScreen> {
                 ],
               ),
               SizedBox(height: m.xs),
-              Text(
-                title,
-                maxLines: scale > 1.3 ? 3 : 2,
-                overflow: TextOverflow.ellipsis,
-                style: context.type.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: scale > 1.3 ? 3 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.type.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  _LocalStatusSlot(trackId: _trackIdOf(item)),
+                ],
               ),
               Text(
                 _artistOf(item),
@@ -954,6 +1026,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final count =
         _onlineResults.length +
         _tracks.length +
+        _metadataItems.length +
         _playlists.length +
         _tags.length;
     final hasFailure = _localError != null || _onlineError != null;
@@ -989,6 +1062,11 @@ class _SearchScreenState extends State<SearchScreen> {
         if (_tracks.isNotEmpty) ...[
           _groupHeading('Mi biblioteca', _tracks.length),
           for (final track in _tracks) _trackTile(track),
+          SizedBox(height: m.md),
+        ],
+        if (_metadataItems.isNotEmpty) ...[
+          _groupHeading('Metadata local', _metadataItems.length),
+          for (final hit in _metadataItems) _metadataTile(hit),
           SizedBox(height: m.md),
         ],
         if (_playlists.isNotEmpty) ...[
@@ -1081,6 +1159,30 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
+  Widget _metadataTile(MetadataHit hit) {
+    final track = <String, dynamic>{
+      'id': hit.trackId,
+      'title': hit.title,
+      'channel': hit.channel,
+    };
+    final where = hit.fields.map(_metadataFieldLabel).join(' · ');
+    return _resultTile(
+      item: track,
+      title: hit.title,
+      subtitle: 'Coincide en $where',
+      onTap: () {
+        selectTrack(track);
+        unawaited(_rememberTrack(track));
+      },
+      actionLabel: 'Reproducir ${hit.title}',
+      actionIcon: Icons.play_circle_outline,
+      onAction: () {
+        selectTrack(track);
+        unawaited(_rememberTrack(track));
+      },
+    );
+  }
+
   Widget _playlistTile(Map<String, dynamic> playlist) {
     final title = playlist['title']?.toString() ?? 'Playlist';
     return _resultTile(
@@ -1129,18 +1231,25 @@ class _SearchScreenState extends State<SearchScreen> {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: context.colors.onSurfaceVariant),
           ),
-          trailing: Semantics(
-            button: true,
-            label: actionLabel,
-            child: IconButton(
-              tooltip: actionLabel,
-              onPressed: onAction,
-              icon: Icon(actionIcon),
-              color: context.colors.primary,
-              style: IconButton.styleFrom(
-                minimumSize: Size(m.touchTarget, m.touchTarget),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Espacio reservado y alineado en todas las filas de resultados.
+              _LocalStatusSlot(trackId: _trackIdOf(item)),
+              Semantics(
+                button: true,
+                label: actionLabel,
+                child: IconButton(
+                  tooltip: actionLabel,
+                  onPressed: onAction,
+                  icon: Icon(actionIcon),
+                  color: context.colors.primary,
+                  style: IconButton.styleFrom(
+                    minimumSize: Size(m.touchTarget, m.touchTarget),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
           onTap: onTap,
         ),
@@ -1252,7 +1361,13 @@ class _TrackCollectionSheet extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                             ),
                             subtitle: Text(_artistOf(track)),
-                            trailing: const Icon(Icons.play_arrow),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _LocalStatusSlot(trackId: _trackIdOf(track)),
+                                const Icon(Icons.play_arrow),
+                              ],
+                            ),
                             onTap: () {
                               onSelected(track);
                               Navigator.of(context).pop();
@@ -1265,6 +1380,80 @@ class _TrackCollectionSheet extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Hueco fijo para el punto de estado: el espacio se reserva aunque el índice
+/// no esté disponible, para que todos los dots queden en la misma columna.
+class _LocalStatusSlot extends StatefulWidget {
+  const _LocalStatusSlot({required this.trackId});
+
+  final String trackId;
+
+  @override
+  State<_LocalStatusSlot> createState() => _LocalStatusSlotState();
+}
+
+class _LocalStatusSlotState extends State<_LocalStatusSlot> {
+  final LocalLibrary _library = LocalLibrary();
+  StreamSubscription<LocalTrackStatusEvent>? _subscription;
+  Future<LocalTrackStatus>? _status;
+
+  @override
+  void initState() {
+    super.initState();
+    _status = _readStatus();
+    unawaited(_listen());
+  }
+
+  /// `LocalLibrary.statusOf` deriva de `LocalLibraryIndex.factsOf`
+  /// (`downloaded_file`, `source_ref`, `jobs`). Ante cualquier fallo: `missing`.
+  Future<LocalTrackStatus> _readStatus() async {
+    if (widget.trackId.isEmpty) return LocalTrackStatus.missing;
+    try {
+      return await _library.statusOf(widget.trackId);
+    } catch (_) {
+      return LocalTrackStatus.missing;
+    }
+  }
+
+  /// El punto se actualiza cuando cambia el estado de ESA pista, sin sondeo.
+  Future<void> _listen() async {
+    try {
+      final index = await LocalLibraryIndex.instance();
+      _subscription = index.statusChanges.listen((event) {
+        if (!mounted || event.trackId != widget.trackId) return;
+        setState(() => _status = _readStatus());
+      });
+    } catch (_) {
+      // Sin índice el punto permanece en `missing`.
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_subscription?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = context.metrics;
+    return SizedBox(
+      width: m.sm,
+      height: m.sm,
+      child: Center(
+        child: FutureBuilder<LocalTrackStatus>(
+          future: _status,
+          initialData: LocalTrackStatus.missing,
+          builder: (context, snapshot) => LocalStatusDot(
+            status: snapshot.data ?? LocalTrackStatus.missing,
+            trackId: widget.trackId,
+            size: m.grid,
           ),
         ),
       ),

@@ -8,7 +8,7 @@
 // playlist, Go to album/artist, etc.) se omiten: nunca se muestran inertes.
 library;
 
-import 'dart:async' show unawaited;
+import 'dart:async' show StreamSubscription, unawaited;
 
 import 'package:flutter/material.dart';
 
@@ -20,6 +20,7 @@ import '../track_edits.dart';
 import 'juicy_artwork.dart';
 import 'juicy_chip_rail.dart';
 import 'local_status_chip.dart';
+import 'local_status_dot.dart';
 
 /// Hook de selección de archivo que aporta el integrador (depende de plataforma).
 ///
@@ -140,6 +141,7 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
   late final TextEditingController _notes;
   late final TextEditingController _tagInput;
   late Future<LocalTrackStatus> _statusFuture;
+  StreamSubscription<LocalTrackStatusEvent>? _statusChangesSub;
 
   List<String> _tags = <String>[];
   List<String> _knownTags = <String>[];
@@ -165,10 +167,12 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
     _resetForm();
     _statusFuture = _readLocalStatus();
     unawaited(_loadInitial());
+    unawaited(_subscribeStatusChanges());
   }
 
   @override
   void dispose() {
+    unawaited(_statusChangesSub?.cancel());
     _title.dispose();
     _artist.dispose();
     _genre.dispose();
@@ -227,9 +231,26 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
     if (_id.isEmpty) return _derivedLocalStatus();
     try {
       final index = await LocalLibraryIndex.instance();
-      return await index.statusOf(_id);
+      // `factsOf` + la función pura: las mismas señales que el punto.
+      return localTrackStatus(await index.factsOf(_id));
     } catch (_) {
       return _derivedLocalStatus();
+    }
+  }
+
+  /// El punto y el chip siguen los cambios del índice mientras la hoja vive.
+  Future<void> _subscribeStatusChanges() async {
+    try {
+      final index = await LocalLibraryIndex.instance();
+      if (!mounted) return;
+      _statusChangesSub = index.statusChanges.listen((event) {
+        if (event.trackId != _id || !mounted) return;
+        setState(
+          () => _statusFuture = Future<LocalTrackStatus>.value(event.status),
+        );
+      });
+    } catch (_) {
+      // Sin índice Drift: el estado derivado sigue siendo honesto.
     }
   }
 
@@ -584,50 +605,75 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
           ),
           SizedBox(width: m.sm),
           Expanded(
-            child: ExcludeSemantics(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.type.titleMedium,
-                  ),
-                  if (artist.isNotEmpty)
-                    Text(
-                      artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.type.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ExcludeSemantics(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.type.titleMedium,
                       ),
-                    ),
-                  // El estado local comparte el borde izquierdo de título y
-                  // artista y una altura fija: no abre una tercera línea
-                  // desalineada en la cabecera. Un solo chip en un rail
-                  // deslizable, con barra invisible.
-                  FutureBuilder<LocalTrackStatus>(
-                    key: const Key('track-options-status'),
-                    future: _statusFuture,
-                    initialData: _derivedLocalStatus(),
-                    builder: (context, snapshot) => JuicyChipRail(
+                      if (artist.isNotEmpty)
+                        Text(
+                          artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.type.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                // Punto + chip comparten el borde izquierdo de título y artista
+                // y una altura fija: el rail nunca abre otra línea desalineada.
+                // Sólo el texto queda excluido de la semántica, para que el
+                // estado del archivo de audio siga siendo accesible.
+                FutureBuilder<LocalTrackStatus>(
+                  key: const Key('track-options-status'),
+                  future: _statusFuture,
+                  initialData: _derivedLocalStatus(),
+                  builder: (context, snapshot) {
+                    final status = snapshot.data ?? _derivedLocalStatus();
+                    return JuicyChipRail(
                       // La columna de texto ya está alineada tras la carátula.
                       padding: EdgeInsets.zero,
+                      spacing: m.grid / 2,
                       semanticsLabel: 'Estado local de la pista',
                       children: <Widget>[
                         JuicyRailItem(
+                          child: Semantics(
+                            container: true,
+                            child: SizedBox.square(
+                              dimension: m.sm,
+                              child: Center(
+                                child: LocalStatusDot(
+                                  status: status,
+                                  trackId: _id,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        JuicyRailItem(
                           child: LocalStatusChip(
-                            status: snapshot.data ?? _derivedLocalStatus(),
+                            status: status,
+                            trackId: _id,
                             compact: true,
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                ],
-              ),
+                    );
+                  },
+                ),
+              ],
             ),
           ),
           Semantics(

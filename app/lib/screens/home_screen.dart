@@ -315,6 +315,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         itemBuilder: (context, index) {
                           final track = tracks[index];
                           final trackTitle = homeTitle(track);
+                          final trackId = track['id']?.toString() ?? '';
                           final artist = homeArtist(
                             track,
                             fallback: 'Artista desconocido',
@@ -341,8 +342,14 @@ class _HomeScreenState extends State<HomeScreen> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            trailing: const ExcludeSemantics(
-                              child: Icon(Icons.play_circle_outline_rounded),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                LocalStatusDotSlot(trackId: trackId),
+                                const ExcludeSemantics(
+                                  child: Icon(Icons.play_circle_outline_rounded),
+                                ),
+                              ],
                             ),
                             onTap: () {
                               Navigator.of(sheetContext).pop();

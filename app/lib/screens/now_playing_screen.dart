@@ -8,11 +8,14 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../audio_handler.dart';
+import '../data/library_index.dart';
 import '../local_audio.dart';
+import '../local_library.dart' show LocalLibrary;
 import '../theme.dart';
 import '../widgets/juicy_artwork.dart';
 import '../widgets/juicy_chip_rail.dart';
-import '../widgets/local_status_chip.dart';
+import '../widgets/local_status_chip.dart' show LocalStatusChip;
+import '../widgets/local_status_dot.dart';
 import '../widgets/spectrogram_painter.dart';
 import '../track_edits.dart';
 import '../widgets/cue_pad.dart';
@@ -112,7 +115,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   StreamSubscription<String>? _errorSub;
   StreamSubscription<AudioPlaybackState>? _statusSub;
   StreamSubscription<PlaybackRequest>? _playbackSub;
+  StreamSubscription<LocalTrackStatusEvent>? _libraryStatusSub;
   AudioPlaybackState _status = AudioPlaybackState.idle;
+
+  /// Fachada única de la biblioteca local: `statusFacts`/`statusOf` consultan
+  /// las señales reales del índice, sin descargas ni datos inventados.
+  final LocalLibrary _library = LocalLibrary();
+
+  /// Estado leído del índice por `trackId`, para el punto de cada pista.
+  final Map<String, LocalTrackStatus> _localStatuses =
+      <String, LocalTrackStatus>{};
 
   /// Dedupe del arranque: un mismo toque emite selección y petición.
   String? _startingTrackId;
@@ -171,6 +183,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       if (value == AudioPlaybackState.ready ||
           value == AudioPlaybackState.playing) {
         unawaited(_loadSpectrogram());
+        unawaited(_loadStatuses());
       }
     });
     _positionSub = _audio.position.listen((value) {
@@ -202,6 +215,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     _seedQueueFromSelection();
     _loadLibraryQueue();
     _loadMetrics();
+    unawaited(_loadStatuses());
+    unawaited(_subscribeStatusChanges());
     _publishSession();
     // Contrato de un solo toque: la pantalla, dueña de `LocalAudio`, atiende
     // las peticiones de `requestPlayback` y también la última emitida antes
@@ -285,6 +300,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     _errorSub?.cancel();
     _statusSub?.cancel();
     _playbackSub?.cancel();
+    unawaited(_libraryStatusSub?.cancel());
     miniPlayerToggle.value = null;
     miniPlayerNext.value = null;
     miniPlayerPlaying.value = false;
@@ -435,6 +451,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     _audio.setQueue(tracks);
     _suppressQueueSelection = false;
     _publishQueue(tracks);
+    unawaited(_loadStatuses());
   }
 
   void _seedQueueFromSelection() {
@@ -535,6 +552,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     _seedQueueFromSelection();
     _loadCoverScheme();
     if (changed) _loadMetrics();
+    if (changed) unawaited(_loadStatuses());
     _publishSession();
     if (changed) unawaited(_playSelectedTrack());
   }
@@ -990,19 +1008,106 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     unawaited(Navigator.of(context).maybePop());
   }
 
-  /// Estado de persistencia local honesto, derivado del único `LocalAudio`:
-  /// «En el dispositivo» sólo cuando hay un archivo local cargado.
-  LocalTrackStatus _localStatus(String trackId) {
+  /// Estado real del archivo de audio de [trackId], compartido por el punto y
+  /// el chip: señales del índice Drift (vía `LocalLibrary`) y del único
+  /// `LocalAudio`. Nunca un valor constante: cada `setState` lo vuelve a leer.
+  LocalTrackStatus _statusOf(String trackId) {
     if (trackId.isEmpty) return LocalTrackStatus.missing;
+    // Un archivo local cargado por el reproductor es evidencia directa.
     if (_audio.hasSource &&
         (_audio.currentTrack?['id']?.toString() ?? '') == trackId) {
       return LocalTrackStatus.available;
     }
-    if (_status == AudioPlaybackState.preparing ||
-        _status == AudioPlaybackState.resolving) {
+    final indexed = _localStatuses[trackId];
+    if (indexed != null) return indexed;
+    if ((_status == AudioPlaybackState.preparing ||
+            _status == AudioPlaybackState.resolving) &&
+        (_audio.currentTrack?['id']?.toString() ?? '') == trackId) {
       return LocalTrackStatus.importing;
     }
     return LocalTrackStatus.missing;
+  }
+
+  /// El chip de la cabecera y el punto consultan la misma señal.
+  LocalTrackStatus _localStatus(String trackId) => _statusOf(trackId);
+
+  /// Punto de estado con el identificador real de la pista. El nodo propio
+  /// conserva su etiqueta accesible dentro de filas y cabeceras con semántica.
+  Widget _statusDot(String trackId) => Semantics(
+    container: true,
+    child: LocalStatusDot(status: _statusOf(trackId), trackId: trackId),
+  );
+
+  /// Hueco fijo y alineado en la esquina de la miniatura: no cambia el ancho
+  /// de `artista · duración` ni la altura de ninguna fila de la cola.
+  Widget _statusSlot(String trackId) {
+    final m = context.metrics;
+    final colors = context.colors;
+    return SizedBox.square(
+      dimension: m.sm,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHigh,
+          shape: BoxShape.circle,
+          border: Border.all(color: colors.outlineVariant),
+        ),
+        child: Center(child: _statusDot(trackId)),
+      ),
+    );
+  }
+
+  /// Señal honesta que ya trae el mapa de la pista cuando el índice no está
+  /// disponible (offline/pruebas): `files` o `downloaded` verdaderos.
+  LocalTrackStatus _derivedStatus(Map<String, dynamic>? track) {
+    if (track == null) return LocalTrackStatus.missing;
+    final files = track['files'] as List? ?? const <dynamic>[];
+    if (files.isNotEmpty || track['downloaded'] == true) {
+      return LocalTrackStatus.available;
+    }
+    return LocalTrackStatus.missing;
+  }
+
+  /// Lee el estado de la pista actual y de TODA la cola desde el índice local.
+  /// `statusFacts` -> `factsOf` -> `localTrackStatus`: sin descargas ni red.
+  Future<void> _loadStatuses() async {
+    final byId = <String, Map<String, dynamic>>{
+      for (final track in _queue)
+        if ((track['id']?.toString() ?? '').isNotEmpty)
+          track['id']!.toString(): track,
+    };
+    final track = _track;
+    if (_id.isNotEmpty && track != null) byId[_id] = track;
+    if (byId.isEmpty) return;
+    final next = <String, LocalTrackStatus>{};
+    for (final id in byId.keys) {
+      var status = LocalTrackStatus.missing;
+      try {
+        status = localTrackStatus(await _library.statusFacts(id));
+      } catch (_) {
+        // Sin índice local: el estado lo sostienen el mapa y `_audio`.
+      }
+      if (status == LocalTrackStatus.missing) {
+        status = _derivedStatus(byId[id]);
+      }
+      next[id] = status;
+    }
+    if (!mounted) return;
+    setState(() => _localStatuses.addAll(next));
+  }
+
+  /// El punto sigue los cambios publicados por el índice, sin sondeo.
+  Future<void> _subscribeStatusChanges() async {
+    try {
+      final index = await LocalLibraryIndex.instance();
+      if (!mounted) return;
+      unawaited(_libraryStatusSub?.cancel());
+      _libraryStatusSub = index.statusChanges.listen((event) {
+        if (!mounted) return;
+        setState(() => _localStatuses[event.trackId] = event.status);
+      });
+    } catch (_) {
+      // Sin índice Drift: el reproductor sigue siendo la fuente del estado.
+    }
   }
 
   /// Modal de opciones por pista (lo implementa la escuadra de opciones).
@@ -1222,9 +1327,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     alignment: Alignment.centerLeft,
                     child: LocalStatusChip(
                       status: _localStatus(_id),
+                      trackId: _id,
                       compact: true,
                     ),
                   ),
+                  statusDot: _statusDot(_id),
                   menuActions: _heroActions(),
                 ),
                 Expanded(
@@ -2126,6 +2233,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final id = track['id']?.toString() ?? '';
     final artwork = (track['thumbnail'] ?? track['artwork'] ?? track['cover'])
         ?.toString();
+    final artSize = m.touchTarget + m.xs;
 
     return Container(
       key: ValueKey('queue-$id-$position-$title'),
@@ -2144,10 +2252,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           type: MaterialType.transparency,
           child: ListTile(
             contentPadding: EdgeInsets.only(left: m.xs),
-            leading: JuicyArtwork(
-              url: artwork,
-              size: m.touchTarget + m.xs,
-              borderRadius: BorderRadius.circular(m.xs),
+            leading: SizedBox(
+              width: artSize,
+              height: artSize,
+              child: Stack(
+                children: <Widget>[
+                  JuicyArtwork(
+                    url: artwork,
+                    size: artSize,
+                    borderRadius: BorderRadius.circular(m.xs),
+                  ),
+                  // Un punto por pista de la cola, en hueco fijo y alineado:
+                  // el subtítulo `artista · duración` conserva todo su ancho.
+                  Positioned(right: 0, bottom: 0, child: _statusSlot(id)),
+                ],
+              ),
             ),
             title: Text(
               title,
