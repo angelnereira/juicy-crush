@@ -230,3 +230,12 @@ no la amplía, no ejecuta la migración y no consigna resultados de ejecución.
 (97 MP3 → 92 únicos, 5 duplicados evitados, 92 referencias, 34 manifiestos
 reescritos, 0 errores). Rollback real probado y revertido con nueva aplicación.
 Resultados completos en `docs/architecture/ADR/ADR-00W-music-lake.md`.
+
+## Ambigüedad detectada en el contraste de capacidades (2026-12-09)
+
+- **A-ADAPT-01**: la UI de Ajustes ofrece la opción de calidad `WAV`
+  (`app/lib/screens/settings_screen.dart:379-397`), pero `JuicyAppearance.load()`
+  (`app/lib/widgets/appearance.dart:56-60`) sólo acepta `max`/`optimized`/`both`.
+  Detectado en `ADAPTACION_FLUTTER.md` B-9. Se registra como **pregunta/ADR**, no
+  la decide un agente: ¿WAV es perfil de exportación, de importación o se retira
+  del selector? Estado: **PENDIENTE_HUMANO**.
