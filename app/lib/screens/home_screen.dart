@@ -14,6 +14,7 @@ class _Mood {
 }
 
 const _moods = <_Mood>[
+  _Mood('Podcasts', Icons.podcasts_rounded),
   _Mood('Energize', Icons.bolt_rounded),
   _Mood('Relax', Icons.spa_outlined),
   _Mood('Feel good', Icons.sentiment_satisfied_alt_rounded),
@@ -432,7 +433,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       horizontal: 20,
                                     ),
                                     child: HomeSectionHeader(
-                                      title: 'Song mixes',
+                                      title: 'Quick picks',
                                       action: FilledButton.icon(
                                         onPressed:
                                             _playAllBusy || _mixes.isEmpty
@@ -517,17 +518,29 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Row(
         children: <Widget>[
           ExcludeSemantics(
-            child: Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: scheme.primary,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                Icons.play_arrow_rounded,
-                color: scheme.onPrimary,
-                size: 32,
+            child: ClipOval(
+              child: Container(
+                width: 48,
+                height: 48,
+                color: scheme.primaryContainer,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    Center(
+                      child: Icon(
+                        Icons.music_note_rounded,
+                        color: scheme.onPrimaryContainer,
+                      ),
+                    ),
+                    Image.asset(
+                      'assets/images/logo.png',
+                      width: 48,
+                      height: 48,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -541,6 +554,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   color: scheme.onSurface,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.6,
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Semantics(
+              label: 'Notificaciones',
+              child: Badge(
+                backgroundColor: scheme.primary,
+                child: Icon(
+                  Icons.notifications_none_rounded,
+                  color: scheme.onSurfaceVariant,
                 ),
               ),
             ),
@@ -564,9 +590,13 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Row(
         children: <Widget>[
-          for (final mood in _moods)
+          for (final (index, mood) in _moods.indexed)
             Padding(
-              padding: const EdgeInsets.only(right: 10),
+              // El último chip no arrastra separador: al desplazar hasta el
+              // final queda totalmente visible tras el padding de la fila.
+              padding: EdgeInsets.only(
+                right: index == _moods.length - 1 ? 0 : 10,
+              ),
               child: SizedBox(
                 height: 48,
                 child: ChoiceChip(

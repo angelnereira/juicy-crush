@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
-/// Carátula real cuando hay URL; si no, el logo de la app como fallback.
+/// Carátula real cuando hay URL; si no hay (o la carga falla), una carátula
+/// generada: degradado de dos tonos derivado de un seed estable y un icono
+/// musical tenue encima. No depende de que el asset del logo se decodifique.
 class JuicyArtwork extends StatelessWidget {
   const JuicyArtwork({
     super.key,
@@ -8,6 +10,7 @@ class JuicyArtwork extends StatelessWidget {
     this.size = 48,
     this.borderRadius,
     this.fit = BoxFit.cover,
+    this.seed,
   });
 
   final String? url;
@@ -15,39 +18,55 @@ class JuicyArtwork extends StatelessWidget {
   final BorderRadius? borderRadius;
   final BoxFit fit;
 
+  /// Valor estable del que se deriva el degradado. Por defecto se usa [url],
+  /// de modo que la misma carátula conserva siempre los mismos tonos.
+  final String? seed;
+
+  int get _seedValue =>
+      (seed ?? url?.trim() ?? '').hashCode ^ size.round().hashCode;
+
+  Widget _generatedCover(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final baseHue = HSVColor.fromColor(scheme.primary).hue;
+    final hue = (baseHue + (_seedValue % 360).abs()) % 360;
+    final companionHue = (hue + 46) % 360;
+    final first = HSVColor.fromAHSV(1.0, hue, 0.66, 0.60).toColor();
+    final second = HSVColor.fromAHSV(1.0, companionHue, 0.72, 0.28).toColor();
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[first, second],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.music_note_rounded,
+        size: size * 0.42,
+        color: scheme.onPrimary.withValues(alpha: 0.30),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final radius = borderRadius ?? BorderRadius.circular(8);
-    final fallback = Image.asset(
-      'assets/images/logo.png',
-      width: size,
-      height: size,
-      fit: fit,
-    );
     final source = url?.trim() ?? '';
-    Widget image = fallback;
+    // La carátula generada se pinta siempre como capa base: así no depende de
+    // que el asset/red haya terminado de decodificar. La imagen real, cuando
+    // llega, la tapa; si nunca llega o falla, sigue viéndose el degradado.
+    final cover = _generatedCover(context);
+    Widget? image;
     if (source.startsWith('http://') || source.startsWith('https://')) {
       image = Image.network(
         source,
         width: size,
         height: size,
         fit: fit,
-        loadingBuilder: (context, child, progress) {
-          if (progress == null) return child;
-          return Container(
-            width: size,
-            height: size,
-            color: Theme.of(context).colorScheme.surfaceContainerHigh,
-            child: Center(
-              child: SizedBox(
-                width: size / 3,
-                height: size / 3,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            ),
-          );
-        },
-        errorBuilder: (_, _, _) => fallback,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
       );
     } else if (source.isNotEmpty) {
       image = Image.asset(
@@ -55,9 +74,22 @@ class JuicyArtwork extends StatelessWidget {
         width: size,
         height: size,
         fit: fit,
-        errorBuilder: (_, _, _) => fallback,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
       );
     }
-    return ClipRRect(borderRadius: radius, child: image);
+    return ClipRRect(
+      borderRadius: radius,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            cover,
+            ?image,
+          ],
+        ),
+      ),
+    );
   }
 }

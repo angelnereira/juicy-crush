@@ -15,11 +15,26 @@ import '../widgets/spectrogram_painter.dart';
 import '../track_edits.dart';
 import '../widgets/cue_pad.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/now_playing_hero.dart';
 import '../widgets/selected_track.dart';
 import '../widgets/track_details_sheet.dart';
 import '../widgets/track_editor_sheet.dart';
 
 enum _SheetKind { lyrics, tags, metrics }
+
+/// Fracción máxima del alto visible que ocupa el arte a sangre completa: el
+/// transporte y la barra de progreso deben quedar en el primer viewport.
+const double _heroHeightRatio = 0.46;
+
+/// Chips de modo de la cola, como en la referencia de YouTube Music. Son una
+/// preferencia visual local: no alteran la cola real ni inventan datos.
+const List<String> _mixModes = <String>[
+  'Familiar',
+  'Discover',
+  'Popular',
+  'Deep cuts',
+  'Romance',
+];
 
 /// Puente entre la sesión multimedia (`audio_service`) y el único
 /// `LocalAudio` real, que sigue siendo propiedad de esta pantalla.
@@ -107,6 +122,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   double _volume = 1.0;
   bool _cueAssignMode = false;
 
+  /// Instantánea de métricas (con `fetched_at`) leída del API local-first.
+  Map<String, dynamic> _metrics = <String, dynamic>{};
+  String _mixMode = _mixModes.first;
+
   /// Evita que un `setQueue` (que emite un índice) sobrescriba la selección
   /// que el usuario acaba de hacer en Biblioteca/Búsqueda.
   bool _suppressQueueSelection = false;
@@ -161,6 +180,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     _bpm = _initialBpm();
     _seedQueueFromSelection();
     _loadLibraryQueue();
+    _loadMetrics();
     _publishSession();
   }
 
@@ -424,6 +444,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       }
     });
     _seedQueueFromSelection();
+    if (changed) _loadMetrics();
     _publishSession();
   }
 
@@ -761,156 +782,205 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final m = context.metrics;
-    final colors = context.colors;
+  /// Lee la instantánea de métricas del API local-first. Sin red, el API
+  /// devuelve `current: null` y los chips muestran sólo las cifras que ya
+  /// existen en la biblioteca local; nunca se inventan valores.
+  Future<void> _loadMetrics() async {
+    final id = _id;
+    if (id.isEmpty) {
+      if (mounted) setState(() => _metrics = <String, dynamic>{});
+      return;
+    }
+    try {
+      final data = await widget.settings.api.trackMetrics(id);
+      if (!mounted || id != _id) return;
+      final current = data['current'];
+      setState(() {
+        _metrics = current is Map
+            ? Map<String, dynamic>.from(current)
+            : <String, dynamic>{};
+      });
+    } catch (_) {
+      // Sin métricas remotas se conservan las cifras locales, si las hay.
+    }
+  }
 
-    return Scaffold(
-      body: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: const [0, 0.48, 1],
-            colors: [
-              colors.primaryContainer.withValues(alpha: 0.72),
-              colors.surface,
-              colors.surface,
-            ],
-          ),
+  dynamic _metric(String key) {
+    final current = _metrics[key];
+    if (current != null) return current;
+    return _track?[key];
+  }
+
+  /// Compacta una cifra real (46M, 447K, 2.3K). Devuelve `null` si el dato no
+  /// existe: el chip se muestra entonces sin número.
+  String? _compactCount(dynamic value) {
+    final number = value is num
+        ? value
+        : num.tryParse(value?.toString().replaceAll(',', '').trim() ?? '');
+    if (number == null || number <= 0) return null;
+    String one(double scalar) {
+      final text = scalar.toStringAsFixed(1);
+      return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
+    }
+
+    if (number >= 1000000000) return '${one(number / 1000000000)}B';
+    if (number >= 1000000) return '${one(number / 1000000)}M';
+    if (number >= 1000) return '${one(number / 1000)}K';
+    return number.round().toString();
+  }
+
+  /// `fetched_at` puede venir como epoch (segundos/milisegundos) o ISO.
+  String? _formatFetchedAt(dynamic value) {
+    if (value == null) return null;
+    DateTime? date;
+    if (value is num) {
+      date = DateTime.fromMillisecondsSinceEpoch(
+        (value >= 1000000000000 ? value : value * 1000).round(),
+      );
+    } else {
+      final text = value.toString().trim();
+      if (text.isEmpty) return null;
+      final asNumber = num.tryParse(text);
+      if (asNumber != null) {
+        date = DateTime.fromMillisecondsSinceEpoch(
+          (asNumber >= 1000000000000 ? asNumber : asNumber * 1000).round(),
+        );
+      } else {
+        date = DateTime.tryParse(text);
+      }
+    }
+    if (date == null) return null;
+    final local = date.toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(local.day)}/${two(local.month)}/${local.year} '
+        '${two(local.hour)}:${two(local.minute)}';
+  }
+
+  /// Etiqueta honesta: procedencia y fecha de corte, sin «tiempo real».
+  String get _metricsCaption {
+    final date = _formatFetchedAt(
+      _metrics['fetched_at'] ?? _track?['fetched_at'],
+    );
+    // Sólo etiquetas conocidas: ninguna URL, host, puerto o token del motor
+    // llega nunca a la interfaz.
+    final rawSource = (_metrics['source'] ?? _track?['source'])
+            ?.toString()
+            .trim()
+            .toLowerCase() ??
+        '';
+    final source = rawSource == 'youtube'
+        ? 'YouTube (sólo metadatos)'
+        : 'biblioteca local';
+    return date == null
+        ? 'Procedencia: $source · sin fecha de consulta · sin sincronizar'
+        : 'Procedencia: $source · consultado el $date · '
+            'sin sincronización automática';
+  }
+
+  /// Procedencia del archivo que suena: siempre local/offline-first.
+  String get _sourceLabel {
+    final source = _audio.currentSource;
+    if (source == null) return 'Sin fuente cargada';
+    return switch (source) {
+      AudioSourceKind.localPath => 'Archivo del usuario (copia local)',
+      AudioSourceKind.cache => 'Caché local del dispositivo',
+      AudioSourceKind.title => 'Coincidencia local por título',
+      AudioSourceKind.server => 'Archivo del motor local',
+      AudioSourceKind.youtube => 'Enlace sin audio descargado',
+    };
+  }
+
+  String get _queueTitle => _id.isEmpty ? 'Tu Mix' : '$_title Mix';
+
+  void _collapse() {
+    // En la app, `PopScope` de main.dart cierra la capa «Ahora suena»; como
+    // pantalla independiente no hay ruta que cerrar y `maybePop` es inocuo.
+    unawaited(Navigator.of(context).maybePop());
+  }
+
+  List<NowPlayingHeroAction> _heroActions() => <NowPlayingHeroAction>[
+        NowPlayingHeroAction(
+          icon: Icons.info_outline,
+          label: 'Detalles (BPM / key)',
+          onTap: () => unawaited(_openDetails()),
         ),
-        child: SafeArea(
-          child: SingleChildScrollView(
+        NowPlayingHeroAction(
+          icon: Icons.edit_outlined,
+          label: 'Editar pista',
+          onTap: () => unawaited(_openEditor()),
+        ),
+        NowPlayingHeroAction(
+          icon: Icons.lyrics_outlined,
+          label: 'Letra',
+          onTap: () => unawaited(_openSheet(_SheetKind.lyrics)),
+        ),
+        NowPlayingHeroAction(
+          icon: Icons.label_outline,
+          label: 'Etiquetas',
+          onTap: () => unawaited(_openSheet(_SheetKind.tags)),
+        ),
+        NowPlayingHeroAction(
+          icon: Icons.query_stats,
+          label: 'Métricas',
+          onTap: () => unawaited(_openSheet(_SheetKind.metrics)),
+        ),
+        NowPlayingHeroAction(
+          icon: Icons.grid_view,
+          label: 'Stems (aprox.)',
+          onTap: () => unawaited(_separateStems()),
+        ),
+      ];
+
+  /// Auriculares/cast: explican la salida y la procedencia sin fingir un
+  /// dispositivo remoto ni exponer ajustes de red.
+  Future<void> _openOutputSheet() async {
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final m = sheetContext.metrics;
+        final colors = sheetContext.colors;
+        return SafeArea(
+          child: Padding(
             padding: EdgeInsets.fromLTRB(m.margin, m.xs, m.margin, m.xl),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    ExcludeSemantics(
-                      child: Icon(
-                        Icons.graphic_eq,
-                        color: colors.primary,
-                        size: m.xl,
-                      ),
-                    ),
-                    SizedBox(width: m.xs),
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Text(
-                          'Ahora suena',
-                          style: context.type.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                    Semantics(
-                      button: true,
-                      label: 'Editar pista actual',
-                      child: IconButton(
-                        tooltip: 'Editar pista',
-                        onPressed: _openEditor,
-                        icon: const Icon(Icons.more_vert),
-                        style: IconButton.styleFrom(
-                          minimumSize: Size(m.touchTarget, m.touchTarget),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                SizedBox(height: m.xs),
-                _artworkHero(m, colors),
-                SizedBox(height: m.md),
+              children: <Widget>[
                 Text(
-                  _title,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.type.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  'Salida y procedencia',
+                  style: sheetContext.type.titleLarge,
                 ),
-                SizedBox(height: m.xxs),
+                SizedBox(height: m.sm),
+                _outputRow(
+                  sheetContext,
+                  Icons.folder_outlined,
+                  'Fuente de audio',
+                  _sourceLabel,
+                ),
+                _outputRow(
+                  sheetContext,
+                  Icons.headphones,
+                  'Dispositivos',
+                  'Sólo este dispositivo · sin transmisión remota',
+                ),
+                _outputRow(
+                  sheetContext,
+                  Icons.cloud_off_outlined,
+                  'Sincronización',
+                  'sin sincronizar · la música local no depende de la red',
+                ),
+                SizedBox(height: m.sm),
                 Text(
-                  _artist,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.type.titleMedium?.copyWith(
+                  'El audio se reproduce desde archivos de tu biblioteca. '
+                  'YouTube sólo aporta metadatos y descubrimiento; no se '
+                  'descarga audio desde YouTube.',
+                  style: sheetContext.type.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
                 ),
-                SizedBox(height: m.sm),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: m.xs,
-                  runSpacing: m.xs,
-                  children: [
-                    _statusChip(),
-                    _infoChip(Icons.speed, '$_bpm BPM'),
-                    _infoChip(Icons.music_note, _key),
-                    _infoChip(Icons.schedule, _duration),
-                  ],
-                ),
-                SizedBox(height: m.sm),
-                _progressAndSpectrum(m),
-                SizedBox(height: m.xs),
-                _transportControls(m),
-                SizedBox(height: m.sm),
-                _metadataActions(m),
-                SizedBox(height: m.sm),
-                _queueCard(m),
-                SizedBox(height: m.sm),
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: EdgeInsets.all(m.sm),
-                    child: Column(
-                      children: [
-                        _volumeControl(m),
-                        SizedBox(height: m.sm),
-                        _speedControl(m),
-                      ],
-                    ),
-                  ),
-                ),
-                SizedBox(height: m.sm),
-                _cueCard(m),
               ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _artworkHero(JuicyMetrics m, ColorScheme colors) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.maxWidth < 380 ? constraints.maxWidth : 380.0;
-        return Center(
-          child: Semantics(
-            image: true,
-            label: 'Carátula de $_title, $_artist',
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(m.cardRadius + m.xs),
-                boxShadow: [
-                  BoxShadow(
-                    color: colors.primary.withValues(alpha: 0.24),
-                    blurRadius: m.xl,
-                    offset: Offset(0, m.sm),
-                  ),
-                ],
-              ),
-              child: JuicyArtwork(
-                url: _artworkUrl,
-                size: size,
-                borderRadius: BorderRadius.circular(m.cardRadius + m.xs),
-              ),
             ),
           ),
         );
@@ -918,7 +988,305 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     );
   }
 
-  Widget _progressAndSpectrum(JuicyMetrics m) {
+  Widget _outputRow(
+    BuildContext context,
+    IconData icon,
+    String label,
+    String value,
+  ) {
+    final m = context.metrics;
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: m.xxs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(icon, size: m.lg, color: context.colors.primary),
+          SizedBox(width: m.xs),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(label, style: context.type.labelLarge),
+                Text(
+                  value,
+                  style: context.type.bodySmall?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = context.metrics;
+    final colors = context.colors;
+    final size = MediaQuery.sizeOf(context);
+    // El arte es cuadrado a lo ancho de la pantalla, pero nunca come más de la
+    // mitad del alto: así el transporte siempre entra en el primer viewport.
+    final heroHeight = size.width < size.height * _heroHeightRatio
+        ? size.width
+        : size.height * _heroHeightRatio;
+
+    return Scaffold(
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: const [0, 0.5, 1],
+            colors: [
+              colors.primaryContainer.withValues(alpha: 0.55),
+              colors.surface,
+              colors.surface,
+            ],
+          ),
+        ),
+        child: Column(
+          children: <Widget>[
+            SizedBox(
+              height: heroHeight,
+              width: double.infinity,
+              child: NowPlayingHero(
+                url: _artworkUrl,
+                title: _title,
+                artist: _artist,
+                onCollapse: _collapse,
+                onOutput: _openOutputSheet,
+                onCast: _openOutputSheet,
+                onDetails: () => unawaited(_openDetails()),
+                menuActions: _heroActions(),
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  m.margin,
+                  m.sm,
+                  m.margin,
+                  m.xl + MediaQuery.paddingOf(context).bottom,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _metricsRow(m),
+                    SizedBox(height: m.sm),
+                    _progressBar(m),
+                    SizedBox(height: m.xs),
+                    _transportControls(m),
+                    SizedBox(height: m.sm),
+                    _queueCard(m),
+                    SizedBox(height: m.sm),
+                    _djSection(m),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Métricas como información de primera clase: cifras reales cuando existen
+  /// y chips sin número cuando no. La fecha de consulta nunca finge tiempo real.
+  Widget _metricsRow(JuicyMetrics m) {
+    final colors = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Wrap(
+          spacing: m.xs,
+          runSpacing: m.xs,
+          children: <Widget>[
+            _metricChip(
+              Icons.thumb_up_outlined,
+              'Me gusta',
+              _compactCount(_metric('like_count')),
+              () => unawaited(_openSheet(_SheetKind.metrics)),
+            ),
+            _metricChip(
+              Icons.visibility_outlined,
+              'Visualizaciones',
+              _compactCount(_metric('view_count')),
+              () => unawaited(_openSheet(_SheetKind.metrics)),
+            ),
+            _metricChip(
+              Icons.lyrics_outlined,
+              'Lyrics',
+              null,
+              () => unawaited(_openSheet(_SheetKind.lyrics)),
+            ),
+            _metricChip(
+              Icons.chat_bubble_outline,
+              'Comentarios',
+              _compactCount(_metric('comment_count')),
+              () => unawaited(_openSheet(_SheetKind.metrics)),
+            ),
+            _metricChip(
+              Icons.bookmark_add_outlined,
+              'Guardar',
+              null,
+              () => unawaited(_openEditor()),
+            ),
+          ],
+        ),
+        SizedBox(height: m.xxs),
+        Text(
+          _metricsCaption,
+          style: context.type.labelSmall?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _metricChip(
+    IconData icon,
+    String label,
+    String? count,
+    VoidCallback onPressed,
+  ) {
+    final m = context.metrics;
+    return Semantics(
+      button: true,
+      label: count == null ? label : '$label: $count',
+      child: ActionChip(
+        avatar: ExcludeSemantics(
+          child: Icon(icon, size: m.lg, color: context.colors.primary),
+        ),
+        label: Text(count == null ? label : '$label · $count'),
+        backgroundColor: context.colors.surfaceContainerHighest,
+        side: BorderSide(color: context.colors.outlineVariant),
+        labelStyle: context.type.labelLarge?.copyWith(
+          color: context.colors.onSurface,
+        ),
+        visualDensity: VisualDensity.compact,
+        onPressed: onPressed,
+      ),
+    );
+  }
+
+  /// Barra de progreso fina con tiempos, separada del espectrograma real.
+  Widget _progressBar(JuicyMetrics m) {
+    final colors = context.colors;
+    final total = _effectiveDuration;
+    final canSeek = _audio.hasSource && total > Duration.zero;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: m.xxs / 4,
+            thumbShape: RoundSliderThumbShape(
+              enabledThumbRadius: m.xs / 2,
+            ),
+            overlayShape: RoundSliderOverlayShape(overlayRadius: m.xs),
+          ),
+          child: Semantics(
+            slider: true,
+            label: 'Progreso de $_title',
+            value:
+                '${_clock(_position.inMilliseconds / 1000)} de '
+                '${_clock(total.inMilliseconds / 1000)}',
+            enabled: canSeek,
+            child: Slider(
+              value: _progress,
+              onChanged: canSeek
+                  ? (value) => unawaited(_seekTo(value))
+                  : null,
+              activeColor: colors.primary,
+              inactiveColor: colors.surfaceContainerHighest,
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: m.xs),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              Text(
+                _clock(_position.inMilliseconds / 1000),
+                style: context.type.labelLarge,
+              ),
+              Text(
+                _clock(total.inMilliseconds / 1000),
+                style: context.type.labelLarge?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// BPM/key, cues, espectrograma real, stems, edición y procedencia: todo lo
+  /// que ya existía, reubicado debajo del primer scroll.
+  Widget _djSection(JuicyMetrics m) {
+    final colors = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Semantics(
+          header: true,
+          child: Text(
+            'Preparación DJ y procedencia',
+            style: context.type.titleMedium,
+          ),
+        ),
+        SizedBox(height: m.xs),
+        Wrap(
+          spacing: m.xs,
+          runSpacing: m.xs,
+          children: <Widget>[
+            _statusChip(),
+            _infoChip(Icons.speed, '$_bpm BPM'),
+            _infoChip(Icons.music_note, _key),
+            _infoChip(Icons.schedule, _duration),
+            _infoChip(Icons.folder_outlined, _sourceLabel),
+          ],
+        ),
+        SizedBox(height: m.sm),
+        _spectrumCard(m),
+        SizedBox(height: m.sm),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: EdgeInsets.all(m.sm),
+            child: Column(
+              children: <Widget>[
+                _volumeControl(m),
+                SizedBox(height: m.sm),
+                _speedControl(m),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(height: m.sm),
+        _metadataActions(m),
+        SizedBox(height: m.sm),
+        _cueCard(m),
+        SizedBox(height: m.xxs),
+        Text(
+          'Stems aproximados por bandas · espectrograma del archivo real · '
+          'edición y cues en esta misma pantalla.',
+          style: context.type.bodySmall?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Espectrograma calculado del archivo de audio real (no una simulación).
+  Widget _spectrumCard(JuicyMetrics m) {
     final colors = context.colors;
     final total = _effectiveDuration;
     final canSeek = _audio.hasSource && total > Duration.zero;
@@ -931,41 +1299,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Semantics(
-              slider: true,
-              label: 'Progreso de $_title',
-              value:
-                  '${_clock(_position.inMilliseconds / 1000)} de '
-                  '${_clock(total.inMilliseconds / 1000)}',
-              enabled: canSeek,
-              child: Slider(
-                value: _progress,
-                onChanged: canSeek
-                    ? (value) => unawaited(_seekTo(value))
-                    : null,
-                activeColor: colors.primary,
-                inactiveColor: colors.surfaceContainerHighest,
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: m.xs),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    _clock(_position.inMilliseconds / 1000),
-                    style: context.type.labelLarge,
-                  ),
-                  Text(
-                    _clock(total.inMilliseconds / 1000),
-                    style: context.type.labelLarge?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(height: m.xs),
             Row(
               children: [
                 ExcludeSemantics(
@@ -1235,13 +1568,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               child: Icon(
                 _playing ? Icons.pause : Icons.play_arrow,
                 key: ValueKey<bool>(_playing),
-                size: m.xl * 1.35,
+                size: m.xl * 1.6,
               ),
             ),
             color: colors.onPrimary,
             style: IconButton.styleFrom(
               backgroundColor: colors.primary,
-              minimumSize: Size(m.touchTarget * 1.5, m.touchTarget * 1.5),
+              minimumSize: Size(m.touchTarget * 1.8, m.touchTarget * 1.8),
             ),
           ),
         ),
@@ -1346,6 +1679,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         label: Text('${speed}x'),
                         selected: _speed == speed,
                         onSelected: (_) => _setSpeed(speed),
+                        backgroundColor: context.colors.surfaceContainerHighest,
+                        selectedColor: context.colors.primaryContainer,
+                        side: BorderSide(color: context.colors.outlineVariant),
+                        labelStyle: context.type.labelLarge?.copyWith(
+                          color: context.colors.onSurface,
+                        ),
                         visualDensity: VisualDensity.compact,
                         materialTapTargetSize: MaterialTapTargetSize.padded,
                       ),
@@ -1372,11 +1711,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               padding: EdgeInsets.symmetric(horizontal: m.sm),
               child: Row(
                 children: [
+                  ExcludeSemantics(
+                    child: Icon(
+                      Icons.queue_music,
+                      color: colors.primary,
+                      size: m.xl,
+                    ),
+                  ),
+                  SizedBox(width: m.xs),
                   Expanded(
                     child: Semantics(
                       header: true,
                       child: Text(
-                        'Top2026',
+                        _queueTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: context.type.headlineSmall?.copyWith(
                           fontWeight: FontWeight.w800,
                         ),
@@ -1396,6 +1745,48 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               padding: EdgeInsets.fromLTRB(m.sm, m.xxs, m.sm, m.xs),
               child: Text(
                 'Tu cola real · toca para reproducir o arrastra para ordenar',
+                style: context.type.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.symmetric(horizontal: m.sm),
+              child: Row(
+                children: <Widget>[
+                  for (final mode in _mixModes)
+                    Padding(
+                      padding: EdgeInsets.only(right: m.xs),
+                      child: Semantics(
+                        button: true,
+                        selected: _mixMode == mode,
+                        label: 'Modo de mezcla $mode',
+                        child: ChoiceChip(
+                          label: Text(mode),
+                          selected: _mixMode == mode,
+                          onSelected: (_) =>
+                              setState(() => _mixMode = mode),
+                          backgroundColor:
+                              colors.surfaceContainerHighest,
+                          selectedColor: colors.primaryContainer,
+                          side: BorderSide(color: colors.outlineVariant),
+                          labelStyle: context.type.labelLarge?.copyWith(
+                            color: colors.onSurface,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.padded,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(m.sm, m.xxs, m.sm, m.xs),
+              child: Text(
+                'Modos de mezcla · preferencia visual, no alteran tu cola local',
                 style: context.type.bodySmall?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),
@@ -1450,7 +1841,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         selected: active,
         label: '${position + 1}. $title, ${_artistOf(track)}',
         hint: 'Toca para reproducir; usa el tirador para cambiar el orden',
-        child: ListTile(
+        child: Material(
+          type: MaterialType.transparency,
+          child: ListTile(
           contentPadding: EdgeInsets.only(left: m.xs),
           leading: JuicyArtwork(
             url: artwork,
@@ -1485,6 +1878,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             ),
           ),
           onTap: () => _jumpTo(position),
+          ),
         ),
       ),
     );
@@ -1545,21 +1939,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       AudioPlaybackState.degradedLocal => 'Modo local',
       AudioPlaybackState.error => 'Error',
     };
+    final colors = context.colors;
     final color = _status == AudioPlaybackState.error
-        ? Theme.of(context).colorScheme.error
-        : Theme.of(context).colorScheme.primary;
+        ? colors.error
+        : colors.primary;
     return Chip(
-      avatar: Icon(Icons.circle, size: 8, color: color),
+      avatar: Icon(Icons.circle, size: context.metrics.xxs, color: color),
       label: Text(label),
+      backgroundColor: colors.surfaceContainerHighest,
+      side: BorderSide(color: colors.outlineVariant),
+      labelStyle: context.type.labelLarge?.copyWith(color: colors.onSurface),
       visualDensity: VisualDensity.compact,
     );
   }
 
   Widget _infoChip(IconData icon, String label) {
     final m = context.metrics;
+    final colors = context.colors;
     return Chip(
-      avatar: ExcludeSemantics(child: Icon(icon, size: m.lg)),
+      avatar: ExcludeSemantics(
+        child: Icon(icon, size: m.lg, color: colors.primary),
+      ),
       label: Text(label),
+      backgroundColor: colors.surfaceContainerHighest,
+      side: BorderSide(color: colors.outlineVariant),
+      labelStyle: context.type.labelLarge?.copyWith(color: colors.onSurface),
       visualDensity: VisualDensity.compact,
     );
   }

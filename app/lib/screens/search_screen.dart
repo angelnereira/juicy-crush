@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import 'new_releases_screen.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import '../widgets/appearance.dart';
@@ -79,8 +80,23 @@ class _SearchScreenState extends State<SearchScreen> {
   List<Map<String, dynamic>> _tags = const [];
   List<Map<String, dynamic>> _videos = const [];
   List<Map<String, dynamic>> _recent = const [];
+  List<Map<String, dynamic>> _localTracks = const [];
+  bool _localTracksLoaded = false;
 
   String get _query => _controller.text.trim();
+
+  bool get _hasRecentHistory => _recent.isNotEmpty;
+
+  /// Con historial se muestran las consultas guardadas; sin él, unas pistas
+  /// de la biblioteca local para que la sección nunca aparezca vacía en vano.
+  List<Map<String, dynamic>> get _recentItems =>
+      _hasRecentHistory ? _recent : _recentSuggestions;
+
+  bool get _showRecentEmpty => _recentItems.isEmpty && _localTracksLoaded;
+
+  List<Map<String, dynamic>> get _videoItems => _videos.isNotEmpty
+      ? _videos
+      : _localTracks.reversed.take(6).toList();
 
   @override
   void initState() {
@@ -88,6 +104,7 @@ class _SearchScreenState extends State<SearchScreen> {
     widget.settings.addListener(_onSettingsChanged);
     _loadRecent();
     _loadVideos();
+    _loadLocalTracks();
   }
 
   @override
@@ -103,6 +120,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (!mounted) return;
     if (_query.isEmpty) {
       _loadVideos();
+      _loadLocalTracks();
     } else {
       _search();
     }
@@ -211,6 +229,31 @@ class _SearchScreenState extends State<SearchScreen> {
       if (mounted) setState(() => _videosLoading = false);
     }
   }
+
+  /// Pistas de la biblioteca local para «Recent searches» y «New music videos»
+  /// cuando no hay historial ni resultados online. No toca la búsqueda online.
+  Future<void> _loadLocalTracks() async {
+    try {
+      final data = await widget.settings.api.search('');
+      if (!mounted) return;
+      setState(() {
+        _localTracks = _maps(data['tracks']);
+        _localTracksLoaded = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _localTracksLoaded = true);
+    }
+  }
+
+  List<Map<String, dynamic>> get _recentSuggestions => _localTracks
+      .take(4)
+      .map(
+        (track) => <String, dynamic>{
+          ...track,
+          'artist': _artistOf(track),
+        },
+      )
+      .toList();
 
   Future<void> _loadRecent() async {
     try {
@@ -453,8 +496,14 @@ class _SearchScreenState extends State<SearchScreen> {
                 onSubmitted: (_) => _search(remember: true),
                 textInputAction: TextInputAction.search,
                 textCapitalization: TextCapitalization.none,
+                style: context.type.bodyLarge?.copyWith(
+                  color: context.colors.onSurface,
+                ),
                 decoration: InputDecoration(
                   hintText: 'Type to search',
+                  hintStyle: context.type.bodyLarge?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -503,6 +552,27 @@ class _SearchScreenState extends State<SearchScreen> {
                 ),
               ),
             ),
+            Semantics(
+              button: true,
+              label: 'Filtros de búsqueda',
+              child: IconButton(
+                tooltip: 'Filtros de búsqueda',
+                onPressed: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Los filtros de búsqueda aún no están disponibles.',
+                      ),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.tune),
+                color: colors.primary,
+                style: IconButton.styleFrom(
+                  minimumSize: Size(m.touchTarget, m.touchTarget),
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -518,7 +588,7 @@ class _SearchScreenState extends State<SearchScreen> {
       children: [
         _heading('Recent searches'),
         SizedBox(height: m.xs),
-        if (_recent.isEmpty)
+        if (_showRecentEmpty)
           Padding(
             padding: EdgeInsets.symmetric(vertical: m.xs),
             child: Text(
@@ -529,14 +599,17 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           )
         else
-          for (final item in _recent) _recentTile(item),
+          for (final item in _recentItems)
+            _recentTile(item, removable: _hasRecentHistory),
         SizedBox(height: m.md),
         SizedBox(
           height: 112 * scale.clamp(1.0, 1.6),
           child: LayoutBuilder(
             builder: (context, constraints) {
+              // Las tres tarjetas caben completas: se elimina el mínimo que
+              // recortaba la tercera y se deja que el ancho se ajuste al viewport.
               final cardWidth = ((constraints.maxWidth - 2 * m.xs) / 3)
-                  .clamp(132.0, 184.0)
+                  .clamp(0.0, 184.0)
                   .toDouble();
               return ListView(
                 scrollDirection: Axis.horizontal,
@@ -544,7 +617,13 @@ class _SearchScreenState extends State<SearchScreen> {
                   _shortcut(
                     'New releases',
                     Icons.new_releases_outlined,
-                    () => _searchShortcut('new releases 2026'),
+                    () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => NewReleasesScreen(
+                          settings: widget.settings,
+                        ),
+                      ),
+                    ),
                     cardWidth,
                   ),
                   SizedBox(width: m.xs),
@@ -570,7 +649,7 @@ class _SearchScreenState extends State<SearchScreen> {
         Row(
           children: [
             Expanded(child: _heading('New music videos')),
-            if (_videosLoading)
+            if (_videosLoading && _videoItems.isEmpty)
               const SizedBox(
                 width: 20,
                 height: 20,
@@ -579,35 +658,35 @@ class _SearchScreenState extends State<SearchScreen> {
           ],
         ),
         SizedBox(height: m.xs),
-        if (_videosError != null)
-          Text(
-            _videosError!,
-            style: context.type.bodyMedium?.copyWith(
-              color: context.colors.onSurfaceVariant,
-            ),
-          )
-        else if (!_videosLoading && _videos.isEmpty)
-          Text(
-            'No hay vídeos nuevos disponibles.',
-            style: context.type.bodyMedium?.copyWith(
-              color: context.colors.onSurfaceVariant,
-            ),
-          )
-        else
-          SizedBox(
-            height: 224 * scale.clamp(1.0, 1.35),
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _videos.length,
-              separatorBuilder: (_, _) => SizedBox(width: m.sm),
-              itemBuilder: (context, index) => _videoCard(_videos[index]),
-            ),
-          ),
+        _videosBody(),
       ],
     );
   }
 
-  Widget _recentTile(Map<String, dynamic> item) {
+  Widget _videosBody() {
+    final m = context.metrics;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0);
+    final items = _videoItems;
+    if (items.isEmpty) {
+      return Text(
+        _videosError ?? 'No hay vídeos nuevos disponibles.',
+        style: context.type.bodyMedium?.copyWith(
+          color: context.colors.onSurfaceVariant,
+        ),
+      );
+    }
+    return SizedBox(
+      height: 224 * scale.clamp(1.0, 1.35),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        separatorBuilder: (_, _) => SizedBox(width: m.sm),
+        itemBuilder: (context, index) => _videoCard(items[index]),
+      ),
+    );
+  }
+
+  Widget _recentTile(Map<String, dynamic> item, {bool removable = true}) {
     final m = context.metrics;
     final scale = MediaQuery.textScalerOf(context).scale(1.0);
     final title = item['title']?.toString() ?? 'Búsqueda reciente';
@@ -632,18 +711,20 @@ class _SearchScreenState extends State<SearchScreen> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-        trailing: Semantics(
-          button: true,
-          label: 'Quitar $title de búsquedas recientes',
-          child: IconButton(
-            tooltip: 'Quitar de recientes',
-            onPressed: () => _removeRecent(item),
-            icon: const Icon(Icons.close),
-            style: IconButton.styleFrom(
-              minimumSize: Size(m.touchTarget, m.touchTarget),
-            ),
-          ),
-        ),
+        trailing: removable
+            ? Semantics(
+                button: true,
+                label: 'Quitar $title de búsquedas recientes',
+                child: IconButton(
+                  tooltip: 'Quitar de recientes',
+                  onPressed: () => _removeRecent(item),
+                  icon: const Icon(Icons.close),
+                  style: IconButton.styleFrom(
+                    minimumSize: Size(m.touchTarget, m.touchTarget),
+                  ),
+                ),
+              )
+            : null,
         onTap: () => _openRecent(item),
       ),
     );

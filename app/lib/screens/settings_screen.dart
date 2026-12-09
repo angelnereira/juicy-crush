@@ -430,7 +430,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text('Automático', style: context.type.titleMedium),
           SizedBox(height: m.xs),
           Text(
-            'Estas acciones ocurren al descargar, sin que tengas que hacer nada.',
+            'Estas acciones ocurren al importar archivos autorizados, sin que tengas que hacer nada.',
             style: context.type.bodySmall?.copyWith(
               color: context.colors.onSurfaceVariant,
             ),

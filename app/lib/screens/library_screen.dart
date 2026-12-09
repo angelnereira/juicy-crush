@@ -2824,12 +2824,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       (LibraryTab.albums, 'Albums'),
       (LibraryTab.artists, 'Artists'),
     ];
-    final scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       height: 56,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        padding: const EdgeInsets.fromLTRB(16, 4, 24, 4),
         itemCount: tabs.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
@@ -2842,13 +2842,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
               selected: selected,
               showCheckmark: false,
               onSelected: (value) => setState(() => _tab = value ? tab : null),
-              backgroundColor: Colors.transparent,
-              selectedColor: scheme.inverseSurface,
-              side: BorderSide(
-                color: selected ? Colors.transparent : scheme.outlineVariant,
-              ),
+              backgroundColor: scheme.surfaceContainerHigh,
+              selectedColor: scheme.primaryContainer,
+              side: BorderSide(color: scheme.outlineVariant),
               labelStyle: theme.textTheme.labelLarge?.copyWith(
-                color: selected ? scheme.onInverseSurface : scheme.onSurface,
+                color: selected
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurface,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               ),
               padding: const EdgeInsets.symmetric(horizontal: 12),

@@ -31,7 +31,28 @@ Descripción de la captura recibida 2026-12-01:
 - La hoja «Métricas» debe pasar al único menú de herramientas con texto
   explicativo, o mostrar datos derivados de la BD local.
 
-## Después
+## Después — capturas reales de la UI (2026-12-09)
 
-Pendiente: se capturará en F4 con el mismo guion (Android y Linux, red normal,
-lenta y sin red) tras la integración de la wave 2. No se inventarán capturas.
+Ya no son pendientes: se generan con un arnés de widget tests que renderiza
+las pantallas de verdad, no mockups.
+
+```bash
+cd app
+flutter test --update-goldens test/captures/captures_test.dart
+```
+
+Salida en `app/test/captures/capturas/`: `01_home`, `02_search`,
+`03_library`, `04_settings`, `05_home_miniplayer`, `06_now_playing`,
+`07_new_releases`. El arnés carga fuentes Roboto/MaterialIcons reales, aplica
+`AmbientBackground`, aísla `flutter_secure_storage`/`path_provider` y siembra
+una biblioteca local de ejemplo, de modo que las capturas no dependen de red.
+
+Comparación contra `docs/REFERENCIA_VISUAL_YTMUSIC_2026-11-29.md` y matriz de
+brechas en `docs/auditoria-v0.1/UI_GAPS.md`. Las 5 capturas originales del
+usuario no están en esta sesión; para una comparación píxel a píxel habría
+que volver a subirlas. Se trabajó con su descripción documentada.
+
+Guardas de regresión: `app/test/captures/ui_guard_test.dart`.
+
+**Pendiente de F4:** el mismo guion en dispositivo real (Android y Linux), con
+red normal, lenta y sin red. Las capturas de widget test no sustituyen esa QA.

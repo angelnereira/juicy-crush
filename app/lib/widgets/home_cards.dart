@@ -80,6 +80,21 @@ String? homeViewsLabel(Map<String, dynamic> item) {
   return '${count.round()} reproducciones';
 }
 
+/// Los mixes no traen `view_count` propio: se toma el de su primera pista
+/// para que «Quick picks» muestre el conteo formateado por [homeViewsLabel].
+String? homeMixViewsLabel(Map<String, dynamic> mix) {
+  final direct = homeViewsLabel(mix);
+  if (direct != null) return direct;
+  final tracks = mix['tracks'];
+  if (tracks is List) {
+    for (final track in tracks.whereType<Map>()) {
+      final views = homeViewsLabel(Map<String, dynamic>.from(track));
+      if (views != null) return views;
+    }
+  }
+  return null;
+}
+
 class HomeSectionHeader extends StatelessWidget {
   const HomeSectionHeader({super.key, required this.title, this.action});
 
@@ -158,7 +173,7 @@ class HomeMixCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final title = homeTitle(mix, fallback: 'Mix sin título');
     final artist = homeArtist(mix, fallback: 'Mix para ti');
-    final views = homeViewsLabel(mix);
+    final views = homeMixViewsLabel(mix);
     final subtitle = <String>[artist, ?views].join(' · ');
     final radius = BorderRadius.circular(18);
 
@@ -182,10 +197,14 @@ class HomeMixCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                JuicyArtwork(
-                  url: homeArtworkUrl(mix),
-                  size: width,
-                  borderRadius: BorderRadius.zero,
+                AspectRatio(
+                  aspectRatio: 1,
+                  child: JuicyArtwork(
+                    url: homeArtworkUrl(mix),
+                    size: width,
+                    borderRadius: BorderRadius.zero,
+                    seed: title,
+                  ),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
@@ -278,6 +297,7 @@ class HomeSpeedDialCard extends StatelessWidget {
 
     return SizedBox(
       width: width,
+      height: width,
       child: Semantics(
         button: true,
         label: 'Reproducir $title${artist.isEmpty ? '' : ', $artist'}',
@@ -293,24 +313,65 @@ class HomeSpeedDialCard extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             borderRadius: radius,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Stack(
+              fit: StackFit.expand,
               children: <Widget>[
                 JuicyArtwork(
                   url: homeArtworkUrl(item),
                   size: width,
                   borderRadius: BorderRadius.zero,
+                  seed: title,
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 11, 12, 13),
-                  child: Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: scheme.onSurface,
-                      fontWeight: FontWeight.w600,
-                      height: 1.25,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[
+                        scheme.surface.withValues(alpha: 0),
+                        scheme.surface.withValues(alpha: 0.78),
+                      ],
+                      stops: const <double>[0.5, 1.0],
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 11, 12, 13),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(
+                                color: scheme.onSurface,
+                                fontWeight: FontWeight.w600,
+                                height: 1.25,
+                              ),
+                        ),
+                        if (artist.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 3),
+                          Text(
+                            artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: scheme.onSurface
+                                      .withValues(alpha: 0.85),
+                                ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ),
