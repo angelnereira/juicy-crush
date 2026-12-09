@@ -1,9 +1,10 @@
 # Brechas de UI frente a la referencia de YouTube Music
 
-Fecha: 2026-12-09. Fuente de la referencia: `docs/REFERENCIA_VISUAL_YTMUSIC_2026-11-29.md`
-(descripción de las 5 capturas aportadas por el usuario). Las capturas originales
-**no están en esta sesión**; para una comparación píxel a píxel hay que
-volver a subirlas. Esta auditoría se hizo renderizando las pantallas reales:
+Fecha: 2026-12-09 (actualizada con las capturas reales adjuntadas).
+Fuentes: `docs/auditoria-v0.1/UI_REFERENCIA_2026-12-09.md` (transcripción exacta
+de las 8 capturas reales, manda sobre la descripción anterior) y
+`docs/REFERENCIA_VISUAL_YTMUSIC_2026-11-29.md`. Esta auditoría se hizo
+renderizando las pantallas reales:
 
 ```bash
 cd app && flutter test --update-goldens test/captures/captures_test.dart
@@ -69,6 +70,48 @@ Verificación final: `flutter analyze` limpio, **173/173 tests Flutter** y
 8 PNG regenerados. Las capturas se revisaron una por una; no quedan tarjetas
 grandes vacías, textos invisibles ni chips de bajo contraste.
 
-**Límite:** las capturas originales del usuario no están disponibles en esta
-sesión. La comparación se hizo contra su descripción documentada; para exigir
-«casi exactamente igual» a nivel de píxel hay que volver a adjuntarlas.
+**Actualización 2026-12-09:** el usuario adjuntó las capturas reales (7 de
+pantallas + 1 del modal de opciones). La transcripción está en
+`UI_REFERENCIA_2026-12-09.md`; el trabajo de ajuste se ejecuta en escuadras
+paralelas y se consolida al final de la ronda.
+
+## Cierre de la ronda con capturas reales (2026-12-09)
+
+El usuario adjuntó 7 capturas de pantalla + 1 del modal de opciones. La
+transcripción exacta está en `UI_REFERENCIA_2026-12-09.md`. Se ejecutó en
+escuadras paralelas con archivos disjuntos:
+
+- **Armazón**: nav de 3 destinos (`Home`/`Search`/`Library`, bookmark), ajustes
+  por avatar, mini-player gris con cast y pausa plana, y `main.dart` usando
+  `initJuicyAudioService()` (`androidStopForegroundOnPause: false`).
+- **Inicio**: círculo rojo + Music, campana con badge, sparkle, avatar, chips,
+  «Song mixes» con «Play all» contorneado y **lista vertical** de pistas con
+  carátulas, badges ✓/E, reproducciones y menú; «Forgotten favorites» y
+  «Covers and remixes».
+- **Búsqueda**: filtro separado, tiles de recientes, consultas con historial y
+  `↗`, categorías pequeñas, «New music videos» con chevron.
+- **Biblioteca**: cabecera con historial/lupa/sparkle/avatar, «Recent activity»
+  con chevron, «New» blanco, subtítulos con propietario y conteos, detalle de
+  playlist por ruta.
+- **Detalle de playlist**: collage de dos carátulas, metadatos, botones
+  circulares, «Add a song»/«Refine», lista de pistas, mini-player y nav.
+- **Reproductor**: fondo granate derivado de la portada, carátula cuadrada
+  centrada, pill de auriculares/vídeo, chips like/dislike/Lyrics/comentarios/
+  Save, transporte blanco grande, «Destiny Mix» y cola con chips de modo.
+
+### Requisitos de audio añadidos en la misma ronda
+
+- **Reproducción**: `playing` sólo con confirmación del stream real de
+  `just_audio`, generaciones/cancelaciones protegidas en saltos, pausa y
+  reanudación sin re-resolver ni usar red, `requestPlayback()` en
+  `selected_track.dart` y sesión nativa estable con la app minimizada.
+- **Estado de persistencia local**: `LocalTrackStatus {missing, importing,
+  available}` en Drift con stream de cambios, fachada en `LocalLibrary` y
+  `LocalStatusChip` visible en Inicio, Biblioteca, Reproductor y modal.
+- **Modal de opciones**: hoja inferior según la captura 8, con «Editar
+  metadata», «Editar etiquetas», «Exportar audio», «Importar audio» (grants,
+  sin YouTube), me gusta persistente, acciones de cola reales y borrado con
+  confirmación reforzada que no toca el archivo.
+
+**Validación final:** `flutter analyze` limpio, **217/217 tests Flutter**,
+**98 Rust**, 9 PNG regenerados y 11 guardas estáticas en verde.

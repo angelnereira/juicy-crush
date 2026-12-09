@@ -43,14 +43,14 @@ flutter test --update-goldens test/captures/captures_test.dart
 
 Salida en `app/test/captures/capturas/`: `01_home`, `02_search`,
 `03_library`, `04_settings`, `05_home_miniplayer`, `06_now_playing`,
-`07_new_releases`. El arnés carga fuentes Roboto/MaterialIcons reales, aplica
+`07_new_releases`, `08_playlist_detail`. El arnés carga fuentes Roboto/MaterialIcons reales, aplica
 `AmbientBackground`, aísla `flutter_secure_storage`/`path_provider` y siembra
 una biblioteca local de ejemplo, de modo que las capturas no dependen de red.
 
-Comparación contra `docs/REFERENCIA_VISUAL_YTMUSIC_2026-11-29.md` y matriz de
-brechas en `docs/auditoria-v0.1/UI_GAPS.md`. Las 5 capturas originales del
-usuario no están en esta sesión; para una comparación píxel a píxel habría
-que volver a subirlas. Se trabajó con su descripción documentada.
+Comparación contra `docs/auditoria-v0.1/UI_REFERENCIA_2026-12-09.md`
+(transcripción de las 8 capturas reales adjuntadas por el usuario el
+2026-12-09), `docs/REFERENCIA_VISUAL_YTMUSIC_2026-11-29.md` y la matriz de
+brechas en `docs/auditoria-v0.1/UI_GAPS.md`.
 
 Guardas de regresión: `app/test/captures/ui_guard_test.dart`.
 

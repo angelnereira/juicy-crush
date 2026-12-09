@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../design/design.dart';
 
-/// Navegación principal de cuatro destinos. «Ahora suena» se abre desde el
-/// mini-player y no ocupa una pestaña.
+/// Navegación principal de tres destinos, como la referencia de YouTube Music.
+/// «Ahora suena» se abre desde el mini-player y no ocupa una pestaña; Ajustes
+/// se abre por ruta desde el avatar de la cabecera.
 class JuicyNav extends StatelessWidget {
   const JuicyNav({
     super.key,
@@ -15,7 +16,6 @@ class JuicyNav extends StatelessWidget {
     'Home',
     'Search',
     'Library',
-    'Ajustes',
   ];
 
   final int selectedIndex;
@@ -77,14 +77,9 @@ class JuicyNav extends StatelessWidget {
                 label: 'Search',
               ),
               NavigationDestination(
-                icon: Icon(Icons.library_music_outlined),
-                selectedIcon: Icon(Icons.library_music_rounded),
+                icon: Icon(Icons.bookmark_border_rounded),
+                selectedIcon: Icon(Icons.bookmark_rounded),
                 label: 'Library',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings_rounded),
-                label: 'Ajustes',
               ),
             ],
           ),

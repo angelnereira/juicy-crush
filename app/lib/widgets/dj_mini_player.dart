@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../design/design.dart';
 import 'juicy_artwork.dart';
 
-/// Mini-player global compacto: carátula, metadata, play/pausa y siguiente.
+/// Mini-player global compacto: carátula pequeña, metadata, icono cast y
+/// pausa/play plano sobre barra gris oscura. La referencia no incluye
+/// «siguiente» ni botón circular relleno de color.
 class JuicyMiniPlayer extends StatelessWidget {
   const JuicyMiniPlayer({
     super.key,
@@ -12,6 +14,7 @@ class JuicyMiniPlayer extends StatelessWidget {
     required this.progress,
     this.onToggle,
     this.onExpand,
+    this.onCast,
     this.onNext,
     this.loading = false,
     this.offline = false,
@@ -22,6 +25,9 @@ class JuicyMiniPlayer extends StatelessWidget {
   final double progress;
   final VoidCallback? onToggle;
   final VoidCallback? onExpand;
+  final VoidCallback? onCast;
+
+  /// Se conserva por compatibilidad de la API pública; la UI ya no lo muestra.
   final VoidCallback? onNext;
   final bool loading;
   final bool offline;
@@ -82,8 +88,8 @@ class JuicyMiniPlayer extends StatelessWidget {
                           child: InkWell(
                             onTap: onExpand,
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
+                              padding: EdgeInsets.symmetric(
+                                horizontal: context.juicy.metrics.s1,
                               ),
                               child: Row(
                                 children: <Widget>[
@@ -138,6 +144,24 @@ class JuicyMiniPlayer extends StatelessWidget {
                       ),
                       Semantics(
                         button: true,
+                        label: 'Dispositivos de salida',
+                        child: IconButton(
+                          key: const ValueKey('miniplayer-cast'),
+                          tooltip: 'Dispositivos de salida',
+                          onPressed: onCast,
+                          icon: Icon(
+                            Icons.cast_rounded,
+                            size: context.juicy.metrics.icon,
+                          ),
+                          color: scheme.onSurface,
+                          style: IconButton.styleFrom(
+                            minimumSize: context.juicy.metrics.touchSize,
+                            disabledForegroundColor: scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                      Semantics(
+                        button: true,
                         label: playLabel,
                         child: IconButton(
                           key: const ValueKey('miniplayer-toggle'),
@@ -149,28 +173,12 @@ class JuicyMiniPlayer extends StatelessWidget {
                                 : Icons.play_arrow_rounded,
                             size: context.juicy.metrics.icon,
                           ),
-                          color: scheme.onPrimary,
+                          color: scheme.onSurface,
                           style: IconButton.styleFrom(
-                            backgroundColor: scheme.primary,
                             minimumSize: context.juicy.metrics.touchSize,
                           ),
                         ),
                       ),
-                      if (onNext != null)
-                        Semantics(
-                          button: true,
-                          label: 'Siguiente pista',
-                          child: IconButton(
-                            key: const ValueKey('miniplayer-next'),
-                            tooltip: 'Siguiente pista',
-                            onPressed: onNext,
-                            icon: Icon(Icons.skip_next_rounded, size: context.juicy.metrics.icon),
-                            color: scheme.onSurface,
-                            style: IconButton.styleFrom(
-                              minimumSize: context.juicy.metrics.touchSize,
-                            ),
-                          ),
-                        ),
                       SizedBox(width: context.juicy.metrics.s1),
                     ],
                   ),

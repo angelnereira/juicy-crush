@@ -14,6 +14,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:juicy_crush_app/app_state.dart';
 import 'package:juicy_crush_app/main.dart';
+import 'package:juicy_crush_app/screens/playlist_detail_screen.dart';
+import 'package:juicy_crush_app/screens/settings_screen.dart';
 import 'package:juicy_crush_app/screens/now_playing_screen.dart';
 import 'package:juicy_crush_app/widgets/mini_player.dart';
 import 'package:juicy_crush_app/widgets/selected_track.dart';
@@ -42,60 +44,114 @@ Future<void> _loadFonts() async {
   await loader.load();
 }
 
-Map<String, dynamic> _track(String id, String title, String artist, int secs,
-        {int views = 0, String? bpm, String? key}) =>
+Map<String, dynamic> _track(
+  String id,
+  String title,
+  String artist,
+  int secs, {
+  int views = 0,
+  int likes = 0,
+  int comments = 0,
+  bool verified = false,
+  bool explicit = false,
+  String? bpm,
+  String? key,
+}) =>
     <String, dynamic>{
       'id': id,
       'title': title,
       'channel': artist,
       'duration_secs': secs,
       'view_count': views,
+      'like_count': likes,
+      'comment_count': comments,
+      'verified': verified,
+      'explicit': explicit,
+      'published_at': '2026-03-14',
       'bpm': ?bpm,
       'musical_key': ?key,
-      'published_at': '2026-03-14',
+    };
+
+Map<String, dynamic> _playlist(
+  String id,
+  String title,
+  List<Map<String, dynamic>> tracks, {
+  String owner = 'Ángel Nereira',
+  String kind = 'Playlist',
+}) =>
+    <String, dynamic>{
+      'id': id,
+      'title': title,
+      'url': 'https://music.youtube.com/playlist?list=$id',
+      'owner': owner,
+      'kind': kind,
+      'track_count': tracks.length,
+      'tracks': tracks,
     };
 
 String _seed() {
-  final dance = <String, dynamic>{
-    'id': 'PLdance01',
-    'title': 'Fiesta en casa',
-    'url': 'https://music.youtube.com/playlist?list=PLdance01',
-    'tracks': <Map<String, dynamic>>[
-      _track('v01', 'Medianoche', 'Akim', 214, views: 46000000, bpm: '124', key: 'Am'),
-      _track('v02', 'Si tu cama hablara', 'Akim', 199, views: 38000),
-      _track('v03', 'Peli de terror', 'DJ Flow', 163, views: 4800000, bpm: '128', key: 'F'),
-      _track('v04', 'Luces de neón', 'Marina', 233, views: 182000),
-      _track('v05', 'Baila conmigo', 'El Kan', 201, views: 1200000),
-      _track('v06', 'Ritmo del barrio', 'Los del Sur', 187, views: 940000),
-      _track('v07', 'Fuego lento', 'Sofía Reyes', 244, views: 63000000),
-      _track('v08', 'Después de medianoche', 'Nébula', 210, views: 72000),
-    ],
-  };
-  final relax = <String, dynamic>{
-    'id': 'PLrelax01',
-    'title': 'Relajado',
-    'url': 'https://music.youtube.com/playlist?list=PLrelax01',
-    'tracks': <Map<String, dynamic>>[
-      _track('r01', 'Café y lluvia', 'Ana Paz', 251, views: 8800000),
-      _track('r02', 'Domingo lento', 'Banda Azul', 262, views: 410000),
-      _track('r03', 'Hasta el amanecer', 'Marta', 229, views: 1500000),
-      _track('r04', 'Viento suave', 'Ciro', 275, views: 330000),
-      _track('r05', 'Bruma', 'Lía', 240, views: 560000),
-    ],
-  };
-  final workout = <String, dynamic>{
-    'id': 'PLwork01',
-    'title': 'Entrenamiento',
-    'url': 'https://music.youtube.com/playlist?list=PLwork01',
-    'tracks': <Map<String, dynamic>>[
-      _track('w01', 'A toda máquina', 'Kilo', 182, views: 23000000, bpm: '140'),
-      _track('w02', 'Sin frenos', 'Danna', 176, views: 3100000),
-      _track('w03', 'Empuja', 'Metró', 191, views: 99000),
-      _track('w04', 'Adrenalina', 'Vox', 168, views: 5400000),
-    ],
-  };
+  final dancehall = _playlist('PLdance', 'Dancehall Planet', [
+    _track('v01', 'Destiny', 'Buju Banton', 237,
+        views: 41000000, likes: 86000, comments: 1000, verified: true),
+    _track('v02', 'Wrong Way', 'El Kid', 214, views: 94000),
+    _track('v03', 'Es Épico', 'Canserbero', 233,
+        views: 738000000, explicit: true),
+    _track('v04', 'ElloXX (feat. Don Pablo Mures & Real Boss)',
+        'Yemil, Gared, Eiby & Valentino GRM', 221,
+        views: 724000000, explicit: true),
+    _track('v05', 'Boi Listen', 'She Rasta', 153, verified: true),
+    _track('v06', 'BAD & BBC RICH', 'Mavado, DJ MAC & CrashDummy', 145,
+        verified: true, explicit: true),
+    _track('v07', 'General', 'Skillibeng', 119, verified: true),
+    _track('v08', 'W.Y.F.L.', 'Remy Ma, DJ MAC & CrashDummy', 139,
+        explicit: true),
+    _track('v09', 'Clarks Again', 'Vybz Kartel', 149, verified: true),
+    _track('v10', 'Come Breed Me', 'Vybz Kartel', 200, explicit: true),
+    _track('v11', 'Mad at Night', 'Valiant', 145, explicit: true),
+    _track('v12', 'Champion (feat. Jigsy King, Capleton, Buju Banton & Shabba Ranks)',
+        'Yellow Man', 251),
+    _track('v13', 'Dying (feat. Serani)', 'Mavado', 210),
+    _track('v14', 'Colouring Book', 'Vybz Kartel & Notnice', 182),
+    _track('v15', 'Like Glue', 'Sean Paul', 213),
+  ]);
+  final forgotten = _playlist('PLforgotten', 'Forgotten favorites', [
+    _track('f01', 'Hiucker Francis (El Panda) - No Va A Volver (Ft Cheka)',
+        'Dangelo Producer', 232, views: 1400),
+    _track('f02', 'Archive Mix', 'YouTube Music', 3600, views: 98000),
+    _track('f03', 'Peli De Terror Mix', 'DJ Flow', 2900, views: 45000),
+  ], kind: 'Mix');
+  final covers = _playlist('PLcovers', 'Covers and remixes', [
+    _track('c01', 'No Va A Volver (Remix)', 'Hiucker Francis', 245),
+    _track('c02', 'Destiny (Cover)', 'Buju Banton Tribute', 231),
+  ], kind: 'Mix');
+  final others = <Map<String, dynamic>>[
+    _playlist('PLliked', 'Liked Music', [], kind: 'Auto playlist'),
+    _playlist('PLepisodes', 'New Episodes', [], kind: 'Auto playlist'),
+    _playlist('PLbeat', 'Beat', [
+      _track('b01', 'Mad Cry', 'Skillibeng', 178),
+      _track('b02', 'Beat de la casa', 'Ángel Nereira', 190),
+    ]),
+    _playlist('PLelkid', 'El Kid: Colección Completa por Tempo (Oficiales y Clásicos)', [
+      _track('e01', 'Wrong Way', 'El Kid', 214),
+      _track('e02', 'Straight', 'El Kid', 201),
+    ]),
+    _playlist('PLtop', 'Top2026', [
+      _track('t01', 'Happy', 'Varios', 198),
+    ]),
+    _playlist('PL507', '507-Outta-Control-Plena-2026', [
+      _track('p01', 'Spontanitr', 'Plena 507', 205),
+    ]),
+    _playlist('PLcrush', 'Crush-2026', [
+      _track('cr01', 'Peli De Terror', 'DJ Flow', 163),
+    ]),
+  ];
   return jsonEncode(<String, dynamic>{
-    'playlists': <Map<String, dynamic>>[dance, relax, workout],
+    'playlists': <Map<String, dynamic>>[
+      dancehall,
+      forgotten,
+      covers,
+      ...others,
+    ],
   });
 }
 
@@ -191,16 +247,44 @@ void main() {
     await _shot(tester, '07_new_releases');
   });
 
+  testWidgets('08 detalle de playlist', (tester) async {
+    final settings = await boot(tester);
+    final seed = jsonDecode(_seed()) as Map<String, dynamic>;
+    final playlist = (seed['playlists'] as List).first as Map<String, dynamic>;
+    await tester.pumpWidget(
+      JuicyAppearanceScope(
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: JuicyAppearance.instance.themeData,
+          builder: (context, child) => AmbientBackground(child: child),
+          home: PlaylistDetailScreen(settings: settings, playlist: playlist),
+        ),
+      ),
+    );
+    await _settle(tester);
+    await _shot(tester, '08_playlist_detail');
+  });
+
   testWidgets('04 ajustes', (tester) async {
-    await boot(tester);
-    await tester.tap(find.text('Ajustes'));
+    final settings = await boot(tester);
+    // La referencia no tiene pestaña «Ajustes»: se abre desde el avatar.
+    await tester.pumpWidget(
+      JuicyAppearanceScope(
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: JuicyAppearance.instance.themeData,
+          builder: (context, child) => AmbientBackground(child: child),
+          home: SettingsScreen(settings: settings),
+        ),
+      ),
+    );
     await _settle(tester);
     await _shot(tester, '04_settings');
   });
 
   testWidgets('05 ahora suena', (tester) async {
     final settings = await boot(tester);
-    selectedTrack.value = _track('v01', 'Medianoche', 'Akim', 214, views: 46000000);
+    selectedTrack.value = _track('v01', 'Destiny', 'Buju Banton', 237, views: 41000000, likes: 86000, comments: 1000);
     miniPlayerPlaying.value = true;
     miniPlayerProgress.value = 0.12;
     await _settle(tester);

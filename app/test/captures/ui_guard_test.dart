@@ -1,5 +1,6 @@
-// Guardas estáticas de la fidelidad visual: evitan que un refactor posterior
-// devuelva las pantallas a los defectos detectados en UI_GAPS.md.
+// Guardas estáticas de la fidelidad visual y del comportamiento de audio.
+// Evitan que un refactor devuelva las pantallas a los defectos detectados en
+// UI_GAPS.md / UI_REFERENCIA_2026-12-09.md.
 library;
 
 import 'dart:io';
@@ -11,9 +12,11 @@ String _read(String path) => File(path).readAsStringSync();
 void main() {
   test('Inicio conserva la jerarquía de la referencia', () {
     final home = _read('lib/screens/home_screen.dart');
+    expect(home, contains('Song mixes'));
+    expect(home, contains('Forgotten favorites'));
+    expect(home, contains('Covers and remixes'));
     expect(home, contains('Podcasts'));
-    expect(home, contains('Quick picks'));
-    expect(home, contains('Speed dial'));
+    expect(home, contains('Play all'));
   });
 
   test('Búsqueda conserva placeholder, filtros y Novedades', () {
@@ -22,20 +25,43 @@ void main() {
     expect(search, contains('Icons.tune'));
     expect(search, contains('NewReleasesScreen'));
     expect(search, contains('New music videos'));
+    expect(search, contains('Recent searches'));
   });
 
-  test('Biblioteca usa chips oscuros de alto contraste', () {
+  test('Biblioteca usa chips oscuros y abre el detalle', () {
     final library = _read('lib/screens/library_screen.dart');
     expect(library, contains('backgroundColor: scheme.surfaceContainerHigh'));
-    expect(library, contains('selectedColor: scheme.primaryContainer'));
-    expect(library, isNot(contains('selectedColor: scheme.inverseSurface')));
+    expect(library, contains('PlaylistDetailScreen'));
   });
 
-  test('Reproductor usa el hero a sangre completa y métricas', () {
-    final player = _read('lib/screens/now_playing_screen.dart');
-    expect(player, contains('NowPlayingHero'));
-    expect(player, contains('Lyrics'));
-    expect(player, contains('fetched_at'));
+  test('Novedades existe y no descarga audio', () {
+    final releases = _read('lib/screens/new_releases_screen.dart');
+    expect(releases, contains('Novedades'));
+    expect(releases, contains('Albums & singles'));
+    expect(releases, isNot(contains('downloadAudio')));
+  });
+
+  test('Detalle de playlist reproduce la captura 4', () {
+    final detail = _read('lib/screens/playlist_detail_screen.dart');
+    expect(detail, contains('Add a song'));
+    expect(detail, contains('Refine'));
+  });
+
+  test('Navegación de 3 destinos y ajustes por avatar', () {
+    final nav = _read('lib/widgets/dj_nav.dart');
+    expect(nav, contains("'Home'"));
+    expect(nav, contains("'Search'"));
+    expect(nav, contains("'Library'"));
+    expect(nav, isNot(contains("'Ajustes'")));
+    expect(nav, contains('Icons.bookmark_rounded'));
+  });
+
+  test('Reproducción en segundo plano usa la config canónica', () {
+    final main = _read('lib/main.dart');
+    expect(main, contains('initJuicyAudioService'));
+    expect(main, isNot(contains('androidStopForegroundOnPause: true')));
+    final handler = _read('lib/audio_handler.dart');
+    expect(handler, contains('androidStopForegroundOnPause: false'));
   });
 
   test('Las carátulas sin URL no quedan vacías', () {
@@ -44,10 +70,30 @@ void main() {
     expect(artwork, isNot(contains('Color(0x')));
   });
 
-  test('Novedades existe y no descarga audio', () {
-    final releases = _read('lib/screens/new_releases_screen.dart');
-    expect(releases, contains('Novedades'));
-    expect(releases, contains('Albums & singles'));
-    expect(releases, isNot(contains('downloadAudio')));
+  test('Reproductor integra opciones y estado local', () {
+    final player = _read('lib/screens/now_playing_screen.dart');
+    expect(player, contains('TrackOptionsSheet'));
+    expect(player, contains('LocalStatusChip'));
+    expect(player, contains('Lyrics'));
+    expect(player, contains('fetched_at'));
+  });
+
+  test('Estado de persistencia local con tres valores', () {
+    final chip = _read('lib/widgets/local_status_chip.dart');
+    expect(chip, contains('LocalTrackStatus.missing'));
+    expect(chip, contains('LocalTrackStatus.importing'));
+    expect(chip, contains('LocalTrackStatus.available'));
+    expect(chip, contains('Sin descargar'));
+    expect(chip, contains('En el dispositivo'));
+  });
+
+  test('Modal de opciones ofrece etiquetas, metadata e importar/exportar', () {
+    final sheet = _read('lib/widgets/track_options_sheet.dart');
+    expect(sheet, contains('Editar etiquetas'));
+    expect(sheet, contains('Editar metadata'));
+    expect(sheet, contains('Importar audio'));
+    expect(sheet, contains('Exportar audio'));
+    expect(sheet, contains('LocalStatusChip'));
+    expect(sheet, isNot(contains('downloadAudio')));
   });
 }

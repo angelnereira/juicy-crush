@@ -1,4 +1,3 @@
-import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 
 import 'app_state.dart';
@@ -10,7 +9,6 @@ import 'screens/library_screen.dart';
 import 'screens/now_playing_screen.dart';
 import 'screens/onboarding.dart';
 import 'screens/search_screen.dart';
-import 'screens/settings_screen.dart';
 import 'widgets/ambient_background.dart';
 import 'widgets/appearance.dart';
 import 'widgets/dj_mini_player.dart';
@@ -28,28 +26,11 @@ Future<void> main() async {
   // Arte local: se materializa el asset incluido, sin peticiones de red.
   await prepareLocalArtwork();
 
-  // Sesión nativa (notificación, auriculares, Bluetooth, lock screen). Si la
-  // plataforma no la ofrece, la reproducción en primer plano sigue activa.
-  try {
-    await AudioService.init(
-      builder: () => juicyAudioHandler,
-      config: AudioServiceConfig(
-        androidNotificationChannelId: 'com.juicycrush.juicy_crush_app.audio',
-        androidNotificationChannelName: 'Reproducción',
-        androidNotificationChannelDescription:
-            'Controles de la pista que está sonando',
-        androidNotificationIcon: 'mipmap/ic_launcher',
-        androidNotificationOngoing: false,
-        androidStopForegroundOnPause: true,
-        androidResumeOnClick: true,
-        preloadArtwork: false,
-        artDownscaleWidth: 256,
-        artDownscaleHeight: 256,
-      ),
-    );
-  } catch (_) {
-    // Sin notificación nativa: no es una razón para no abrir la app.
-  }
+  // Sesión nativa (notificación, auriculares, Bluetooth, lock screen) con la
+  // configuración canónica: conserva el servicio en primer plano al pausar.
+  // Si la plataforma la rechaza, se publica `notification.denied` y la
+  // reproducción en primer plano sigue activa.
+  await initJuicyAudioService();
 
   runApp(const JuicyApp());
 }
@@ -119,7 +100,8 @@ class _JuicyAppState extends State<JuicyApp> {
   }
 }
 
-/// Navegación principal con cuatro pestañas y un reproductor persistente.
+/// Navegación principal con tres destinos y un reproductor persistente.
+/// Ajustes se abre por ruta desde el avatar (`openSettings`), no desde el stack.
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.settings});
 
@@ -230,7 +212,7 @@ class _HomePageState extends State<HomePage> {
         body: Stack(
           children: <Widget>[
             IndexedStack(
-              index: _showNowPlaying ? 4 : _index,
+              index: _showNowPlaying ? 3 : _index,
               children: <Widget>[
                 HomeScreen(
                   settings: widget.settings,
@@ -238,7 +220,6 @@ class _HomePageState extends State<HomePage> {
                 ),
                 SearchScreen(settings: widget.settings),
                 LibraryScreen(settings: widget.settings),
-                SettingsScreen(settings: widget.settings),
                 NowPlayingScreen(settings: widget.settings),
               ],
             ),

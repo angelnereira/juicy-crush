@@ -537,6 +537,64 @@ class JustAudioPreviewPlayer implements PreviewPlayerPort {
   Future<void> dispose() => _player.dispose();
 }
 
+/// Puerto del reproductor principal. Se inyecta en pruebas para poder
+/// observar el stream real de `just_audio` sin plataforma nativa y reproducir
+/// fallos de `play()` de forma determinista.
+abstract class MainPlayerPort {
+  Stream<PlayerState> get playerStateStream;
+  Stream<Duration> get positionStream;
+  Stream<Duration?> get durationStream;
+  Duration? get duration;
+  Duration get position;
+  bool get playing;
+
+  Future<void> setFilePath(String path);
+  Future<void> play();
+  Future<void> pause();
+  Future<void> seek(Duration position);
+  Future<void> setVolume(double volume);
+  Future<void> setSpeed(double speed);
+  Future<void> dispose();
+}
+
+/// Adaptador real sobre `just_audio`; no añade lógica de estado.
+class JustAudioMainPlayer implements MainPlayerPort {
+  JustAudioMainPlayer(this._player);
+
+  final AudioPlayer _player;
+
+  @override
+  Stream<PlayerState> get playerStateStream => _player.playerStateStream;
+  @override
+  Stream<Duration> get positionStream => _player.positionStream;
+  @override
+  Stream<Duration?> get durationStream => _player.durationStream;
+  @override
+  Duration? get duration => _player.duration;
+  @override
+  Duration get position => _player.position;
+  @override
+  bool get playing => _player.playing;
+
+  @override
+  Future<void> setFilePath(String path) async {
+    await _player.setFilePath(path);
+  }
+
+  @override
+  Future<void> play() => _player.play();
+  @override
+  Future<void> pause() => _player.pause();
+  @override
+  Future<void> seek(Duration position) => _player.seek(position);
+  @override
+  Future<void> setVolume(double volume) => _player.setVolume(volume);
+  @override
+  Future<void> setSpeed(double speed) => _player.setSpeed(speed);
+  @override
+  Future<void> dispose() => _player.dispose();
+}
+
 /// Segundo `AudioPlayer` para preescuchar el empalme sin tocar la pista
 /// principal ni la cola. Baja el volumen principal a 0,3 y lo restaura.
 class AudioPreviewController {
@@ -708,8 +766,10 @@ class LocalAudio {
     AudioPersistence? persistence,
     AudioSourceResolver? resolver,
     PreviewPlayerPort Function()? previewPlayerFactory,
+    MainPlayerPort? player,
   })  : _persistence = persistence ?? SharedPrefsAudioPersistence(),
-        _resolverOverride = resolver {
+        _resolverOverride = resolver,
+        _player = player ?? JustAudioMainPlayer(AudioPlayer()) {
     _playerStateSub = _player.playerStateStream.listen(_onPlayerState);
     preview = AudioPreviewController(
       playerFactory: previewPlayerFactory ??
@@ -730,7 +790,7 @@ class LocalAudio {
   static const String resumeKey = 'juicy_audio_resume_v1';
 
   final AppSettings settings;
-  final AudioPlayer _player = AudioPlayer();
+  final MainPlayerPort _player;
 
   StreamSubscription<PlayerState>? _playerStateSub;
   StreamSubscription<PlayerState>? _subscription;
@@ -761,8 +821,11 @@ class LocalAudio {
   int _index = -1;
   int _generation = 0;
   bool _disposed = false;
-  bool _starting = false;
   File? _current;
+
+  /// Última instantánea del stream real de `just_audio`: es la única fuente
+  /// de verdad para publicar `playing` (nunca se publica de forma optimista).
+  PlayerState? _playerState;
 
   AudioPlaybackState _status = AudioPlaybackState.idle;
   AudioSourceKind? _currentSource;
@@ -778,14 +841,20 @@ class LocalAudio {
 
   /// Posición real del archivo en reproducción.
   Stream<Duration> get position => _player.positionStream;
+
+  /// Posición real y actual, sin suscribirse (para la sesión nativa).
+  Duration get currentPosition => _player.position;
   Stream<Duration> get positionStream => position;
 
   /// Duración del archivo cargado (nullable mientras no hay fuente).
   Stream<Duration?> get durationStream => _player.durationStream;
   Duration? get duration => _player.duration;
 
-  /// Estado del reproductor de `just_audio`.
-  Stream<PlayerState> get playerState => _player.playerStateStream;
+  /// Estado del reproductor de `just_audio`, normalizado: `playing` sólo es
+  /// `true` cuando el stream confirma `ProcessingState.ready`. Así `ready`
+  /// (o `buffering`) nunca aparece como «reproduciendo» en la interfaz.
+  Stream<PlayerState> get playerState =>
+      _player.playerStateStream.map(_publicPlayerState);
   Stream<PlayerState> get playerStateStream => playerState;
 
   /// Alias histórico usado por la pantalla «Ahora suena».
@@ -826,7 +895,9 @@ class LocalAudio {
   bool get shuffle => _shuffle;
   double get volume => _volume;
   double get speed => _speed;
-  bool get isPlaying => _player.playing;
+
+  /// Sólo es cierto cuando el stream real confirma reproducción en `ready`.
+  bool get isPlaying => _confirmedPlaying;
 
   /// Estado actual de la máquina (sin el subestado de preescucha).
   AudioPlaybackState get status => _status;
@@ -869,7 +940,9 @@ class LocalAudio {
 
   /// Tap = sonar. Publica `selected` de forma síncrona (≤100 ms) y resuelve
   /// la fuente en segundo plano; un archivo local nunca espera a la red.
-  Future<void> playIndex(int index) => _startAt(index);
+  /// Un índice fuera de rango se sujeta a la cola, nunca lanza.
+  Future<void> playIndex(int index) =>
+      _guarded(() => _startAt(index), 'queue');
 
   /// Compatibilidad: si la pista ya está en la cola salta a ella; si no,
   /// crea una cola con esa única pista.
@@ -888,7 +961,10 @@ class LocalAudio {
   }
 
   /// Siguiente pista, respetando aleatorio y repetición de toda la cola.
-  Future<void> next() async {
+  /// Cola vacía, generación obsoleta y cancelaciones se absorben con aviso.
+  Future<void> next() => _guarded(_next, 'queue');
+
+  Future<void> _next() async {
     if (_disposed) return;
     if (_queue.isEmpty) {
       _emitFailure(AudioFailure.queueEmpty());
@@ -897,7 +973,13 @@ class LocalAudio {
     final target = _nextIndex(_index < 0 ? -1 : _index);
     if (target < 0) {
       // Fin de la cola sin repetición: se detiene, con aviso visible.
-      await _player.pause();
+      try {
+        await _player.pause();
+      } catch (error) {
+        _emitNotice(AudioFailure.openFailed(
+          trackId: currentTrack?['id']?.toString(),
+        ));
+      }
       await seek(Duration.zero);
       _emitState(AudioPlaybackState.completed);
       return;
@@ -906,7 +988,9 @@ class LocalAudio {
   }
 
   /// Pista anterior (o reinicio de la actual si lleva más de 3 segundos).
-  Future<void> previous() async {
+  Future<void> previous() => _guarded(_previous, 'queue');
+
+  Future<void> _previous() async {
     if (_disposed) return;
     if (_queue.isEmpty) {
       _emitFailure(AudioFailure.queueEmpty());
@@ -920,6 +1004,34 @@ class LocalAudio {
     final target = base <= 0 ? _queue.length - 1 : base - 1;
     await _startAt(target);
   }
+
+  /// Ningún control de transporte propaga excepciones de plataforma: el fallo
+  /// se publica con código y el reproductor queda en un estado consistente.
+  Future<void> _guarded(Future<void> Function() body, String source) async {
+    try {
+      await body();
+    } catch (error) {
+      if (_disposed) return;
+      _emitNotice(AudioFailure(
+        AudioErrorCode.audioOpenFailed,
+        'No pudimos cambiar de pista. Puedes reintentar.',
+        source: source,
+        trackId: currentTrack?['id']?.toString(),
+      ));
+    }
+  }
+
+  bool _isStale(int generation) => _disposed || generation != _generation;
+
+  /// El stream real de `just_audio` es la única fuente de verdad de `playing`.
+  bool get _confirmedPlaying =>
+      _playerState?.playing == true &&
+      _playerState?.processingState == ProcessingState.ready;
+
+  PlayerState _publicPlayerState(PlayerState state) => PlayerState(
+        state.playing && state.processingState == ProcessingState.ready,
+        state.processingState,
+      );
 
   /// Índice siguiente calculado con las reglas de shuffle / repeat.
   int _nextIndex(int from) {
@@ -955,55 +1067,60 @@ class LocalAudio {
       return;
     }
 
-    _starting = true;
-    try {
-      // Pausa → play sin re-resolver si el archivo sigue siendo válido.
-      if (target == _index && _current != null && _fileValid(_current!)) {
-        await _openAndPlay(_current!, target, _currentSource, id, generation);
-        return;
-      }
-
-      _emitState(AudioPlaybackState.resolving, trackId: id);
-      final resolver = await _getResolver();
-      if (_disposed || generation != _generation) return;
-
-      late final AudioSourceResolution resolution;
-      try {
-        resolution = await resolver
-            .resolve(
-          track,
-          onPreparing: () => _emitState(
-            AudioPlaybackState.preparing,
-            trackId: id,
-          ),
-        )
-            .timeout(preparingTimeout);
-      } on TimeoutException {
-        _emitFailure(AudioFailure.timeout(trackId: id, source: 'resolve'));
-        return;
-      } on AudioFailure catch (failure) {
-        _emitFailure(failure.withTrackId(id));
-        return;
-      } catch (error) {
-        _emitFailure(AudioFailure(
-          AudioErrorCode.sourceTimeout,
-          'No pudimos preparar esta canción. Puedes reintentar.',
-          source: 'resolve',
-          trackId: id,
-        ));
-        return;
-      }
-      if (_disposed || generation != _generation) return;
-
-      final file = File(resolution.path);
-      if (!_fileValid(file)) {
-        _emitFailure(AudioFailure.corrupt(trackId: id, source: resolution.kind.name));
-        return;
-      }
-      await _openAndPlay(file, target, resolution.kind, id, generation);
-    } finally {
-      _starting = false;
+    // Pausa → play sin re-resolver si el archivo sigue siendo válido.
+    if (target == _index && _current != null && _fileValid(_current!)) {
+      await _openAndPlay(_current!, target, _currentSource, id, generation);
+      return;
     }
+
+    _emitState(AudioPlaybackState.resolving, trackId: id);
+    final AudioSourceResolver resolver;
+    try {
+      resolver = await _getResolver();
+    } catch (error) {
+      if (_isStale(generation)) return;
+      _emitFailure(AudioFailure.timeout(trackId: id, source: 'resolve'));
+      return;
+    }
+    if (_isStale(generation)) return;
+
+    late final AudioSourceResolution resolution;
+    try {
+      resolution = await resolver
+          .resolve(
+        track,
+        onPreparing: () => _emitState(
+          AudioPlaybackState.preparing,
+          trackId: id,
+        ),
+      )
+          .timeout(preparingTimeout);
+    } on TimeoutException {
+      if (_isStale(generation)) return;
+      _emitFailure(AudioFailure.timeout(trackId: id, source: 'resolve'));
+      return;
+    } on AudioFailure catch (failure) {
+      if (_isStale(generation)) return;
+      _emitFailure(failure.withTrackId(id));
+      return;
+    } catch (error) {
+      if (_isStale(generation)) return;
+      _emitFailure(AudioFailure(
+        AudioErrorCode.sourceTimeout,
+        'No pudimos preparar esta canción. Puedes reintentar.',
+        source: 'resolve',
+        trackId: id,
+      ));
+      return;
+    }
+    if (_isStale(generation)) return;
+
+    final file = File(resolution.path);
+    if (!_fileValid(file)) {
+      _emitFailure(AudioFailure.corrupt(trackId: id, source: resolution.kind.name));
+      return;
+    }
+    await _openAndPlay(file, target, resolution.kind, id, generation);
   }
 
   Future<void> _openAndPlay(
@@ -1016,13 +1133,13 @@ class LocalAudio {
     try {
       await _player.setFilePath(file.path).timeout(openTimeout);
     } on TimeoutException {
-      _emitFailure(AudioFailure.openFailed(trackId: id));
+      if (!_isStale(generation)) _emitFailure(AudioFailure.openFailed(trackId: id));
       return;
     } catch (error) {
-      _emitFailure(AudioFailure.openFailed(trackId: id));
+      if (!_isStale(generation)) _emitFailure(AudioFailure.openFailed(trackId: id));
       return;
     }
-    if (_disposed || generation != _generation) return;
+    if (_isStale(generation)) return;
 
     _current = file;
     _downloaded[id] = file;
@@ -1039,14 +1156,19 @@ class LocalAudio {
     try {
       await _player.play().timeout(openTimeout);
     } on TimeoutException {
-      _emitFailure(AudioFailure.openFailed(trackId: id));
+      if (!_isStale(generation)) _emitFailure(AudioFailure.openFailed(trackId: id));
       return;
     } catch (error) {
-      _emitFailure(AudioFailure.openFailed(trackId: id));
+      // `play()` puede fallar: no se publica `playing` bajo ningún concepto.
+      if (!_isStale(generation)) _emitFailure(AudioFailure.openFailed(trackId: id));
       return;
     }
-    if (_disposed || generation != _generation) return;
-    _emitState(AudioPlaybackState.playing, trackId: id, source: kind);
+    if (_isStale(generation)) return;
+    // Sólo el stream real de `just_audio` confirma la reproducción; `ready`
+    // sigue siendo el estado honesto hasta que ese evento llegue.
+    if (_confirmedPlaying) {
+      _emitState(AudioPlaybackState.playing, trackId: id, source: kind);
+    }
     await _persistResume();
   }
 
@@ -1113,26 +1235,30 @@ class LocalAudio {
   }
 
   void _onPlayerState(PlayerState state) {
-    if (_disposed || _starting) return;
+    if (_disposed) return;
+    // Fuente de verdad: se guarda el evento real antes de cualquier decisión.
+    _playerState = state;
     if (state.processingState == ProcessingState.completed) {
       _emitState(AudioPlaybackState.completed);
       unawaited(_handleCompletion(_generation));
       return;
     }
-    if (state.processingState == ProcessingState.ready ||
-        state.processingState == ProcessingState.buffering) {
-      if (_current == null) return;
-      _emitState(state.playing ? AudioPlaybackState.playing : AudioPlaybackState.paused);
-      if (!state.playing) unawaited(_persistResume());
+    // `loading`/`buffering` no son reproducción: ni `playing` ni `paused`.
+    if (state.processingState != ProcessingState.ready || _current == null) return;
+    if (state.playing) {
+      _emitState(AudioPlaybackState.playing);
+    } else {
+      _emitState(AudioPlaybackState.paused);
+      unawaited(_persistResume());
     }
   }
 
   Future<void> _handleCompletion(int generation) async {
     if (_repeat == AudioRepeatMode.one) {
       await seek(Duration.zero);
-      if (!_disposed && generation == _generation) {
+      if (!_isStale(generation)) {
         await _player.play();
-        _emitState(AudioPlaybackState.playing);
+        if (_confirmedPlaying) _emitState(AudioPlaybackState.playing);
       }
       return;
     }
@@ -1222,7 +1348,10 @@ class LocalAudio {
     if (autoplay) {
       try {
         await _player.play().timeout(openTimeout);
-        _emitState(AudioPlaybackState.playing, trackId: id, source: local.kind);
+        // Sin confirmación del stream real no se anuncia reproducción.
+        if (_confirmedPlaying) {
+          _emitState(AudioPlaybackState.playing, trackId: id, source: local.kind);
+        }
       } catch (error) {
         _emitFailure(AudioFailure.openFailed(trackId: id));
       }
@@ -1268,10 +1397,40 @@ class LocalAudio {
     }
   }
 
-  /// Play/pausa. Si aún no hay fuente pero hay cola, arranca la pista actual.
+  /// Play/pausa. Reanuda con el archivo ya cargado, sin red ni resolución.
   Future<void> toggle() async {
     if (_disposed) return;
-    if (_current == null) {
+    if (isPlaying) {
+      await pausePlayback();
+    } else {
+      await resume();
+    }
+  }
+
+  /// Pausa el archivo cargado: no resuelve, no descarga, no toca la red.
+  Future<void> pausePlayback() async {
+    if (_disposed || !isPlaying) return;
+    try {
+      await _player.pause();
+    } catch (error) {
+      _emitFailure(AudioFailure.openFailed(
+        trackId: currentTrack?['id']?.toString(),
+      ));
+      return;
+    }
+    // `paused` nunca afirma reproducción; el stream real lo confirma después.
+    _emitState(AudioPlaybackState.paused);
+    await _persistResume();
+  }
+
+  /// Reanuda **sin re-resolver** el archivo mientras siga siendo válido.
+  /// Sólo si el archivo desapareció (o nunca se cargó) se vuelve a la cola;
+  /// la propia resolución es local-first y no depende de la red para un
+  /// archivo local. `playing` se publica únicamente si el stream lo confirma.
+  Future<void> resume() async {
+    if (_disposed || isPlaying) return;
+    final current = _current;
+    if (current == null || !_fileValid(current)) {
       if (_queue.isEmpty) {
         _emitFailure(AudioFailure.queueEmpty());
         return;
@@ -1280,19 +1439,14 @@ class LocalAudio {
       return;
     }
     try {
-      if (_player.playing) {
-        await _player.pause();
-        _emitState(AudioPlaybackState.paused);
-      } else {
-        await _player.play();
-        _emitState(AudioPlaybackState.playing);
-      }
+      await _player.play();
     } catch (error) {
       _emitFailure(AudioFailure.openFailed(
         trackId: currentTrack?['id']?.toString(),
       ));
       return;
     }
+    if (_confirmedPlaying) _emitState(AudioPlaybackState.playing);
     await _persistResume();
   }
 
@@ -1346,13 +1500,20 @@ class LocalAudio {
     AudioErrorCode? code,
   }) {
     if (_disposed || _stateController.isClosed) return;
+    // Nunca se publica `playing` sin confirmación del stream real: en ese
+    // caso el estado honesto es `ready` (o `idle` si no hay archivo cargado).
+    final effective = next == AudioPlaybackState.playing && !_confirmedPlaying
+        ? (_current != null
+            ? AudioPlaybackState.ready
+            : AudioPlaybackState.idle)
+        : next;
     // Los eventos derivados del reproductor no se repiten; los explícitos
     // (selected/resolving/preparing/ready/playing) sí marcan la transición.
-    if (next == _status && code == null) return;
-    _status = next;
+    if (effective == _status && code == null) return;
+    _status = effective;
     _currentSource = source ?? _currentSource;
     _stateController.add(AudioStateEvent(
-      next,
+      effective,
       trackId: trackId ?? currentTrack?['id']?.toString(),
       source: source,
       code: code,

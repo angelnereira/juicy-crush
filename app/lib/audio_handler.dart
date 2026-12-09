@@ -10,10 +10,28 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:just_audio/just_audio.dart' show AudioSource, ConcatenatingAudioSource;
+import 'package:just_audio/just_audio.dart'
+    show AudioSource, ConcatenatingAudioSource, ProcessingState;
 import 'package:path_provider/path_provider.dart';
 
 import 'local_audio.dart';
+
+/// Instantánea del estado real del reproductor que el handler publica en la
+/// sesión nativa. Viaja por stream: con la app minimizada no hay widgets
+/// montados que llamen a `publishTrack`.
+class JuicyTransportSnapshot {
+  const JuicyTransportSnapshot({
+    required this.playing,
+    this.processingState = AudioProcessingState.ready,
+    this.position = Duration.zero,
+    this.queueIndex,
+  });
+
+  final bool playing;
+  final AudioProcessingState processingState;
+  final Duration position;
+  final int? queueIndex;
+}
 
 /// Contrato mínimo que el reproductor local (`LocalAudio`, propiedad de la
 /// pantalla «Ahora suena») expone al handler de la sesión multimedia.
@@ -22,6 +40,11 @@ import 'local_audio.dart';
 /// crear un segundo reproductor. Tampoco hace red ni consulta la DB.
 abstract class JuicyTransport {
   const JuicyTransport();
+
+  /// Estado real del transporte. El handler se suscribe al acoplarlo para que
+  /// `play`/`pause`/`skip` de la notificación sigan respondiendo sin widgets.
+  /// `null` en transportes que sólo aceptan comandos.
+  Stream<JuicyTransportSnapshot>? get snapshots => null;
 
   Future<void> play();
   Future<void> pause();
@@ -59,12 +82,24 @@ AudioServiceConfig juicyAudioServiceConfig() => AudioServiceConfig(
 /// Inicializa la sesión de forma explícita: si la plataforma la rechaza se
 /// publica `notification.denied` y el audio en primer plano sigue funcionando.
 /// Devuelve `true` cuando la sesión nativa quedó registrada.
-Future<bool> initJuicyAudioService({AudioServiceConfig? config}) async {
+///
+/// [sessionTransport] es opcional y **persistente**: se acopla antes del
+/// registro para que los controles de la notificación funcionen con la app
+/// minimizada o con la pantalla «Ahora suena» desmontada. La fábrica canónica
+/// [juicyAudioServiceConfig] conserva `androidStopForegroundOnPause: false`.
+Future<bool> initJuicyAudioService({
+  AudioServiceConfig? config,
+  JuicyTransport? sessionTransport,
+}) async {
+  if (sessionTransport != null) {
+    juicyAudioHandler.attachSessionTransport(sessionTransport);
+  }
   try {
     await AudioService.init(
       builder: () => juicyAudioHandler,
       config: config ?? juicyAudioServiceConfig(),
     );
+    juicyAudioHandler.publishIdle();
     return true;
   } catch (error) {
     juicyAudioHandler.publishFailure(AudioFailure.notificationDenied());
@@ -79,24 +114,32 @@ class LocalAudioTransport extends JuicyTransport {
 
   final LocalAudio audio;
 
+  /// Estado real del reproductor: `audio.playerState` ya normaliza `playing`
+  /// para que sólo sea `true` en `ProcessingState.ready`.
   @override
-  Future<void> play() async {
-    if (audio.isPlaying) return;
-    if (audio.hasSource) {
-      await audio.toggle();
-    } else {
-      await audio.playIndex(audio.index < 0 ? 0 : audio.index);
-    }
-  }
+  Stream<JuicyTransportSnapshot>? get snapshots =>
+      audio.playerState.map((state) => JuicyTransportSnapshot(
+            playing: state.playing,
+            processingState: switch (state.processingState) {
+              ProcessingState.idle => AudioProcessingState.idle,
+              ProcessingState.loading => AudioProcessingState.loading,
+              ProcessingState.buffering => AudioProcessingState.buffering,
+              ProcessingState.ready => AudioProcessingState.ready,
+              ProcessingState.completed => AudioProcessingState.completed,
+            },
+            position: audio.currentPosition,
+            queueIndex: audio.index >= 0 ? audio.index : null,
+          ));
 
   @override
-  Future<void> pause() async {
-    if (audio.isPlaying) await audio.toggle();
-  }
+  Future<void> play() => audio.resume();
+
+  @override
+  Future<void> pause() => audio.pausePlayback();
 
   @override
   Future<void> stop() async {
-    if (audio.isPlaying) await audio.toggle();
+    await audio.pausePlayback();
     await audio.seek(Duration.zero);
   }
 
@@ -197,7 +240,17 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   /// acoplar, cola vacía). Nunca se silencia una acción del sistema.
   Stream<AudioFailure> get failures => _failures.stream;
 
-  JuicyTransport? _transport;
+  /// Transporte acoplado por la pantalla (tiene prioridad mientras esté viva).
+  JuicyTransport? _attachedTransport;
+
+  /// Transporte de sesión, persistente aunque se desmonten los widgets.
+  JuicyTransport? _sessionTransport;
+
+  /// El handler observa el stream real del transporte efectivo, nunca la UI.
+  StreamSubscription<JuicyTransportSnapshot>? _snapshotSub;
+  Stream<JuicyTransportSnapshot>? _observedStream;
+
+  JuicyTransport? get _transport => _attachedTransport ?? _sessionTransport;
 
   /// Fuente concatenada preparada a partir **sólo** de rutas locales ya
   /// resueltas. `null` significa que el reproductor resuelve cada pista bajo
@@ -207,14 +260,75 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
 
   bool get hasTransport => _transport != null;
 
-  /// Acopla el transporte real. Sólo puede haber uno: el reproductor sigue
-  /// siendo propiedad de la pantalla «Ahora suena».
-  void attach(JuicyTransport transport) => _transport = transport;
+  /// Acopla el transporte de la pantalla. Sólo puede haber uno y tiene
+  /// prioridad sobre el de sesión; reemplazarlo cancela la suscripción previa.
+  void attach(JuicyTransport transport) {
+    _attachedTransport = transport;
+    _observe(_transport);
+  }
 
+  /// Acopla el transporte persistente de sesión (background). No sustituye
+  /// al de la pantalla: se usa cuando éste se desacopla o nunca se montó.
+  void attachSessionTransport(JuicyTransport transport) {
+    _sessionTransport = transport;
+    _observe(_transport);
+  }
+
+  /// Desacopla sin dejar suscripciones huérfanas ni `PlaybackState` engañoso.
+  /// Sin argumento se retira el transporte de la pantalla y se conserva el de
+  /// sesión (background); con [transport] se retira sólo ese, por identidad.
   void detach([JuicyTransport? transport]) {
-    if (transport == null || identical(transport, _transport)) {
-      _transport = null;
+    if (transport != null &&
+        !identical(transport, _attachedTransport) &&
+        !identical(transport, _sessionTransport)) {
+      return;
     }
+    if (transport == null || identical(transport, _attachedTransport)) {
+      _attachedTransport = null;
+    }
+    if (transport != null && identical(transport, _sessionTransport)) {
+      _sessionTransport = null;
+    }
+    _observe(_transport);
+    if (_transport == null) publishIdle();
+  }
+
+  /// Retira ambos transportes (apagado explícito de la sesión).
+  void detachAll() {
+    _attachedTransport = null;
+    _sessionTransport = null;
+    _observe(null);
+    publishIdle();
+  }
+
+  void _observe(JuicyTransport? transport) {
+    final stream = transport?.snapshots;
+    if (identical(stream, _observedStream)) return;
+    unawaited(_snapshotSub?.cancel());
+    _snapshotSub = null;
+    _observedStream = stream;
+    if (stream == null) return;
+    _snapshotSub = stream.listen(
+      _onSnapshot,
+      onError: (Object error) {
+        publishFailure(AudioFailure(
+          AudioErrorCode.audioOpenFailed,
+          'No pudimos actualizar la notificación. La música sigue sonando aquí.',
+          source: 'session',
+        ));
+      },
+    );
+  }
+
+  void _onSnapshot(JuicyTransportSnapshot snapshot) {
+    final index = snapshot.queueIndex ?? playbackState.value.queueIndex;
+    _syncMediaItem(index);
+    _publishPlaybackState(
+      playing: snapshot.playing,
+      processingState: snapshot.processingState,
+      position: snapshot.position,
+      queueIndex: index,
+    );
   }
 
   /// Publica un fallo de la sesión sin cambiar el estado del reproductor.
@@ -228,44 +342,101 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     return transport;
   }
 
+  /// Una acción de la notificación nunca propaga excepciones de plataforma.
+  Future<bool> _delegate(Future<void> Function() action) async {
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      publishFailure(AudioFailure(
+        AudioErrorCode.audioOpenFailed,
+        'No pudimos ejecutar la acción de la notificación. Puedes reintentar.',
+        source: 'session',
+      ));
+      _publishPlaybackState(playing: false);
+      return false;
+    }
+  }
+
   @override
   Future<void> play() async {
     final transport = _requireTransport();
-    if (transport != null) await transport.play();
+    if (transport == null) {
+      publishIdle();
+      return;
+    }
+    // No se anuncia `playing: true`: lo confirma el stream real del transporte
+    // (o `publishTrack` cuando la UI está montada). Mientras tanto, buffering.
+    _publishPlaybackState(
+      playing: false,
+      processingState: AudioProcessingState.buffering,
+    );
+    if (await _delegate(transport.play) && transport.snapshots == null) {
+      _publishPlaybackState(playing: false);
+    }
   }
 
   @override
   Future<void> pause() async {
     final transport = _requireTransport();
-    if (transport != null) await transport.pause();
+    if (transport == null) {
+      publishIdle();
+      return;
+    }
+    if (await _delegate(transport.pause)) {
+      _publishPlaybackState(playing: false);
+    }
   }
 
   @override
   Future<void> stop() async {
     final transport = _requireTransport();
-    if (transport != null) await transport.stop();
-    playbackState.add(PlaybackState(
-      processingState: AudioProcessingState.idle,
-      controls: const <MediaControl>[],
-    ));
+    if (transport != null) await _delegate(transport.stop);
+    publishIdle();
   }
 
   @override
-  Future<void> skipToNext() async {
-    final transport = _requireTransport();
-    if (transport != null) await transport.skipNext();
-  }
+  Future<void> skipToNext() => _skip(forward: true);
 
   @override
-  Future<void> skipToPrevious() async {
+  Future<void> skipToPrevious() => _skip(forward: false);
+
+  Future<void> _skip({required bool forward}) async {
     final transport = _requireTransport();
-    if (transport != null) await transport.skipPrevious();
+    if (transport == null) {
+      publishIdle();
+      return;
+    }
+    final items = queue.value;
+    final current = playbackState.value.queueIndex;
+    int? target;
+    if (items.isNotEmpty && current != null) {
+      final candidate = current + (forward ? 1 : -1);
+      if (candidate >= 0 && candidate < items.length) target = candidate;
+    }
+    _publishPlaybackState(
+      playing: false,
+      processingState: AudioProcessingState.buffering,
+      queueIndex: target,
+    );
+    if (target != null) _syncMediaItem(target);
+    final delegated =
+        await _delegate(forward ? transport.skipNext : transport.skipPrevious);
+    if (delegated && transport.snapshots == null) {
+      _publishPlaybackState(playing: false, queueIndex: target);
+    }
   }
 
   @override
   Future<void> seek(Duration position) async {
     final transport = _requireTransport();
-    if (transport != null) await transport.seek(position);
+    if (transport == null) return;
+    if (await _delegate(() => transport.seek(position))) {
+      _publishPlaybackState(
+        playing: playbackState.value.playing,
+        position: position,
+      );
+    }
   }
 
   @override
@@ -282,13 +453,19 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       return;
     }
     final transport = _requireTransport();
-    if (transport != null) await transport.playQueueIndex(index);
+    if (transport == null) {
+      publishIdle();
+      return;
+    }
+    await _delegate(() => transport.playQueueIndex(index));
     mediaItem.add(items[index]);
-    playbackState.add(
-      playbackState.value.copyWith(
-        queueIndex: index,
-        updatePosition: Duration.zero,
-      ),
+    _publishPlaybackState(
+      playing: false,
+      processingState: transport.snapshots == null
+          ? AudioProcessingState.ready
+          : AudioProcessingState.buffering,
+      position: Duration.zero,
+      queueIndex: index,
     );
   }
 
@@ -358,11 +535,11 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
         initialIndex >= 0 &&
         initialIndex < trimmed.length) {
       mediaItem.add(trimmed[initialIndex]);
-      playbackState.add(
-        playbackState.value.copyWith(
-          queueIndex: initialIndex,
-          updatePosition: Duration.zero,
-        ),
+      _publishPlaybackState(
+        playing: playbackState.value.playing,
+        processingState: playbackState.value.processingState,
+        position: Duration.zero,
+        queueIndex: initialIndex,
       );
     }
   }
@@ -427,22 +604,60 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     int? queueIndex,
   }) {
     mediaItem.add(item);
-    final controls = <MediaControl>[
-      MediaControl.stop,
-      MediaControl.skipToPrevious,
-      playing ? MediaControl.pause : MediaControl.play,
-      MediaControl.skipToNext,
-    ];
+    _publishPlaybackState(
+      playing: playing,
+      processingState: processingState,
+      position: position,
+      queueIndex: queueIndex,
+    );
+  }
+
+  /// Sesión sin transporte o detenida: `idle`, sin controles activos.
+  void publishIdle() => _publishPlaybackState(
+        playing: false,
+        processingState: AudioProcessingState.idle,
+        controlsEnabled: false,
+      );
+
+  /// Mantiene `MediaItem` alineado con la cola publicada en la sesión.
+  void _syncMediaItem([int? index]) {
+    final items = queue.value;
+    final i = index ?? playbackState.value.queueIndex;
+    if (i == null || i < 0 || i >= items.length) return;
+    final item = items[i];
+    if (mediaItem.value?.id != item.id) mediaItem.add(item);
+  }
+
+  /// Único punto de publicación de `PlaybackState`: controles compactos,
+  /// acciones de sistema, posición e índice salen siempre coherentes.
+  void _publishPlaybackState({
+    required bool playing,
+    AudioProcessingState processingState = AudioProcessingState.ready,
+    Duration position = Duration.zero,
+    int? queueIndex,
+    bool controlsEnabled = true,
+  }) {
+    final controls = controlsEnabled
+        ? <MediaControl>[
+            MediaControl.stop,
+            MediaControl.skipToPrevious,
+            playing ? MediaControl.pause : MediaControl.play,
+            MediaControl.skipToNext,
+          ]
+        : const <MediaControl>[];
     playbackState.add(
       PlaybackState(
         processingState: processingState,
         playing: playing,
         controls: controls,
-        androidCompactActionIndices: const <int>[2, 3, 1],
-        systemActions: const <MediaAction>{
-          MediaAction.seek,
-          MediaAction.setRating,
-        },
+        androidCompactActionIndices:
+            controlsEnabled ? const <int>[2, 3, 1] : null,
+        systemActions: controlsEnabled
+            ? const <MediaAction>{
+                MediaAction.seek,
+                MediaAction.setRating,
+              }
+            : const <MediaAction>{},
         updatePosition: position,
         bufferedPosition: position,
         speed: 1.0,

@@ -4,6 +4,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data/library_index.dart';
 
+// Las pantallas consultan el estado desde la fachada de la biblioteca.
+export 'data/library_index.dart'
+    show
+        LocalTrackStatus,
+        LocalTrackStatusFacts,
+        LocalTrackStatusEvent,
+        localTrackStatus;
+
 /// Nombre de archivo canónico y estable por identificador de vídeo.
 /// No depende de la posición en la playlist: evita duplicados al reordenar.
 String canonicalAudioFileName(Map<String, dynamic> track) {
@@ -19,7 +27,23 @@ String canonicalAudioFileName(Map<String, dynamic> track) {
 
 /// Biblioteca persistida en el dispositivo, sin servidor central.
 class LocalLibrary {
+  /// [index] permite inyectar el índice Drift en pruebas sin plugins.
+  LocalLibrary({LocalLibraryIndex? index}) : _indexOverride = index;
+
   static const _key = 'juicy_local_library_v1';
+
+  final LocalLibraryIndex? _indexOverride;
+
+  /// Falla de forma aislada: sin índice, el estado por defecto es `missing`.
+  Future<LocalLibraryIndex?> _index() async {
+    final injected = _indexOverride;
+    if (injected != null) return injected;
+    try {
+      return await LocalLibraryIndex.instance();
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<Map<String, dynamic>> _read() async {
     final prefs = await SharedPreferences.getInstance();
@@ -188,5 +212,73 @@ class LocalLibrary {
       await upsertPlaylist(existing);
     }
     return added;
+  }
+
+  // ---------------------------------------------------------------------
+  // Estado de persistencia local por pista (índice Drift, sin descargas)
+  // ---------------------------------------------------------------------
+
+  /// Consulta el estado verificable: `missing` / `importing` / `available`.
+  Future<LocalTrackStatus> statusOf(String id) async {
+    final index = await _index();
+    if (index == null) return LocalTrackStatus.missing;
+    return index.statusOf(id);
+  }
+
+  /// Señales del índice que sostienen el estado mostrado.
+  Future<LocalTrackStatusFacts> statusFacts(String id) async {
+    final index = await _index();
+    return index == null
+        ? LocalTrackStatusFacts(trackId: id)
+        : index.factsOf(id);
+  }
+
+  /// Publica «importación autorizada en curso» (ADR-00Y: no es una descarga).
+  Future<void> beginImport(String id) async {
+    final index = await _index();
+    if (index != null) await index.beginImport(id);
+  }
+
+  /// Registra el archivo importado con evidencia real de ruta y tamaño.
+  Future<void> finishImport(
+    String id, {
+    required String pathRel,
+    required int size,
+    String? fileSha256,
+  }) async {
+    final index = await _index();
+    if (index != null) {
+      await index.finishImport(
+        id,
+        pathRel: pathRel,
+        size: size,
+        fileSha256: fileSha256,
+      );
+    }
+  }
+
+  Future<void> cancelImport(String id) async {
+    final index = await _index();
+    if (index != null) await index.cancelImport(id);
+  }
+
+  /// Actualización por `trackId`; delega la idempotencia en el índice Drift.
+  Future<void> setStatus(
+    String id,
+    LocalTrackStatus status, {
+    String? pathRel,
+    int? size,
+    String? fileSha256,
+  }) async {
+    final index = await _index();
+    if (index != null) {
+      await index.setStatus(
+        id,
+        status,
+        pathRel: pathRel,
+        size: size,
+        fileSha256: fileSha256,
+      );
+    }
   }
 }

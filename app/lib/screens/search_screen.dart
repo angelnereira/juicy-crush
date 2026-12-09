@@ -63,6 +63,17 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   static const _recentStorageKey = 'juicy_search_recent_v2';
 
+  /// Consultas de ejemplo de la captura de referencia: sólo se muestran cuando
+  /// no existe historial guardado; nunca sustituyen a las búsquedas reales.
+  static const _sampleQueries = <String>[
+    'demarco mr chief',
+    'sheanety',
+    'yemil daniyash',
+    'dj nova 2026',
+    'lil brian da prince',
+    'nadir jr',
+  ];
+
   final _controller = TextEditingController();
   final _focus = FocusNode();
   Timer? _debounce;
@@ -81,22 +92,30 @@ class _SearchScreenState extends State<SearchScreen> {
   List<Map<String, dynamic>> _videos = const [];
   List<Map<String, dynamic>> _recent = const [];
   List<Map<String, dynamic>> _localTracks = const [];
-  bool _localTracksLoaded = false;
 
   String get _query => _controller.text.trim();
 
   bool get _hasRecentHistory => _recent.isNotEmpty;
 
-  /// Con historial se muestran las consultas guardadas; sin él, unas pistas
-  /// de la biblioteca local para que la sección nunca aparezca vacía en vano.
-  List<Map<String, dynamic>> get _recentItems =>
-      _hasRecentHistory ? _recent : _recentSuggestions;
+  /// Con historial se muestran las consultas guardadas; sin él, las consultas
+  /// de ejemplo de la referencia visual. Las pistas locales alimentan los tres
+  /// tiles de imagen y la fila «New music videos».
+  List<Map<String, dynamic>> get _recentItems => _hasRecentHistory
+      ? _recent
+      : _sampleQueries
+          .map(
+            (query) => <String, dynamic>{'query': query, 'title': query},
+          )
+          .toList();
 
-  bool get _showRecentEmpty => _recentItems.isEmpty && _localTracksLoaded;
+  List<Map<String, dynamic>> get _recentArtwork =>
+      _localTracks.take(3).toList();
 
-  List<Map<String, dynamic>> get _videoItems => _videos.isNotEmpty
-      ? _videos
-      : _localTracks.reversed.take(6).toList();
+  /// La biblioteca local manda; los resultados online son el fallback cuando
+  /// todavía no hay pistas locales cargadas.
+  List<Map<String, dynamic>> get _videoItems => _localTracks.isNotEmpty
+      ? _localTracks.reversed.take(6).toList()
+      : _videos;
 
   @override
   void initState() {
@@ -236,24 +255,11 @@ class _SearchScreenState extends State<SearchScreen> {
     try {
       final data = await widget.settings.api.search('');
       if (!mounted) return;
-      setState(() {
-        _localTracks = _maps(data['tracks']);
-        _localTracksLoaded = true;
-      });
+      setState(() => _localTracks = _maps(data['tracks']));
     } catch (_) {
-      if (mounted) setState(() => _localTracksLoaded = true);
+      // Sin biblioteca local se mantienen los fallbacks online/offline.
     }
   }
-
-  List<Map<String, dynamic>> get _recentSuggestions => _localTracks
-      .take(4)
-      .map(
-        (track) => <String, dynamic>{
-          ...track,
-          'artist': _artistOf(track),
-        },
-      )
-      .toList();
 
   Future<void> _loadRecent() async {
     try {
@@ -422,6 +428,19 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
+  /// La flecha `↗` rellena el campo con la consulta sin lanzar la búsqueda.
+  void _fillQuery(Map<String, dynamic> item) {
+    final query = (item['query'] ?? item['title'])?.toString().trim() ?? '';
+    if (query.isEmpty) {
+      _openRecent(item);
+      return;
+    }
+    _controller.text = query;
+    _controller.selection = TextSelection.collapsed(offset: query.length);
+    setState(() {});
+    _focus.requestFocus();
+  }
+
   void _searchShortcut(String query) {
     _controller.text = query;
     _controller.selection = TextSelection.collapsed(offset: query.length);
@@ -461,121 +480,134 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _searchField() {
     final m = context.metrics;
     final colors = context.colors;
-    return Semantics(
-      container: true,
-      label: 'Buscar música',
-      child: Container(
-        constraints: BoxConstraints(minHeight: m.touchTarget + m.xs),
-        decoration: BoxDecoration(
-          color: colors.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(m.buttonRadius + m.xs),
-          border: Border.all(
-            color: _focus.hasFocus ? colors.primary : colors.outlineVariant,
-          ),
-        ),
-        child: Row(
-          children: [
-            Semantics(
-              button: true,
-              label: 'Volver',
-              hint: 'Limpia la búsqueda o cierra esta pantalla',
-              child: IconButton(
-                tooltip: 'Volver',
-                onPressed: _goBack,
-                icon: const Icon(Icons.arrow_back),
-                style: IconButton.styleFrom(
-                  minimumSize: Size(m.touchTarget, m.touchTarget),
+    return Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            container: true,
+            label: 'Buscar música',
+            child: Container(
+              constraints: BoxConstraints(minHeight: m.touchTarget + m.xs),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(m.buttonRadius + m.xs),
+                border: Border.all(
+                  color: _focus.hasFocus ? colors.primary : colors.outlineVariant,
                 ),
               ),
-            ),
-            Expanded(
-              child: TextField(
-                controller: _controller,
-                focusNode: _focus,
-                onChanged: _onChanged,
-                onSubmitted: (_) => _search(remember: true),
-                textInputAction: TextInputAction.search,
-                textCapitalization: TextCapitalization.none,
-                style: context.type.bodyLarge?.copyWith(
-                  color: context.colors.onSurface,
-                ),
-                decoration: InputDecoration(
-                  hintText: 'Type to search',
-                  hintStyle: context.type.bodyLarge?.copyWith(
-                    color: context.colors.onSurfaceVariant,
+              child: Row(
+                children: [
+                  Semantics(
+                    button: true,
+                    label: 'Volver',
+                    hint: 'Limpia la búsqueda o cierra esta pantalla',
+                    child: IconButton(
+                      tooltip: 'Volver',
+                      onPressed: _goBack,
+                      icon: const Icon(Icons.arrow_back),
+                      style: IconButton.styleFrom(
+                        minimumSize: Size(m.touchTarget, m.touchTarget),
+                      ),
+                    ),
                   ),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
-                  isDense: true,
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : Semantics(
-                          button: true,
-                          label: 'Limpiar búsqueda',
-                          child: IconButton(
-                            tooltip: 'Limpiar búsqueda',
-                            onPressed: () {
-                              _controller.clear();
-                              _search();
-                              _focus.requestFocus();
-                            },
-                            icon: const Icon(Icons.close),
-                            style: IconButton.styleFrom(
-                              minimumSize: Size(m.touchTarget, m.touchTarget),
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _focus,
+                      onChanged: _onChanged,
+                      onSubmitted: (_) => _search(remember: true),
+                      textInputAction: TextInputAction.search,
+                      textCapitalization: TextCapitalization.none,
+                      style: context.type.bodyLarge?.copyWith(
+                        color: colors.onSurface,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Type to search',
+                        hintStyle: context.type.bodyLarge?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        suffixIcon: _query.isEmpty
+                            ? null
+                            : Semantics(
+                                button: true,
+                                label: 'Limpiar búsqueda',
+                                child: IconButton(
+                                  tooltip: 'Limpiar búsqueda',
+                                  onPressed: () {
+                                    _controller.clear();
+                                    _search();
+                                    _focus.requestFocus();
+                                  },
+                                  icon: const Icon(Icons.close),
+                                  style: IconButton.styleFrom(
+                                    minimumSize: Size(
+                                      m.touchTarget,
+                                      m.touchTarget,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+                  Semantics(
+                    button: true,
+                    label: 'Buscar por voz',
+                    hint: 'Comprueba si la entrada por voz está disponible',
+                    child: IconButton(
+                      tooltip: 'Buscar por voz',
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'La búsqueda por voz no está disponible en este dispositivo.',
                             ),
                           ),
-                        ),
-                ),
-              ),
-            ),
-            Semantics(
-              button: true,
-              label: 'Buscar por voz',
-              hint: 'Comprueba si la entrada por voz está disponible',
-              child: IconButton(
-                tooltip: 'Buscar por voz',
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'La búsqueda por voz no está disponible en este dispositivo.',
+                        );
+                      },
+                      icon: const Icon(Icons.mic_none),
+                      color: colors.primary,
+                      style: IconButton.styleFrom(
+                        minimumSize: Size(m.touchTarget, m.touchTarget),
                       ),
                     ),
-                  );
-                },
-                icon: const Icon(Icons.mic_none),
-                color: colors.primary,
-                style: IconButton.styleFrom(
-                  minimumSize: Size(m.touchTarget, m.touchTarget),
-                ),
+                  ),
+                ],
               ),
             ),
-            Semantics(
-              button: true,
-              label: 'Filtros de búsqueda',
-              child: IconButton(
-                tooltip: 'Filtros de búsqueda',
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Los filtros de búsqueda aún no están disponibles.',
-                      ),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.tune),
-                color: colors.primary,
-                style: IconButton.styleFrom(
-                  minimumSize: Size(m.touchTarget, m.touchTarget),
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
+        SizedBox(width: m.xs),
+        Semantics(
+          button: true,
+          label: 'Filtros de búsqueda',
+          child: IconButton(
+            tooltip: 'Filtros de búsqueda',
+            onPressed: () {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Los filtros de búsqueda aún no están disponibles.',
+                  ),
+                ),
+              );
+            },
+            icon: const Icon(Icons.tune),
+            color: colors.primary,
+            style: IconButton.styleFrom(
+              backgroundColor: colors.surfaceContainerHigh,
+              shape: const CircleBorder(),
+              minimumSize: Size(m.touchTarget, m.touchTarget),
+              padding: EdgeInsets.zero,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -586,24 +618,15 @@ class _SearchScreenState extends State<SearchScreen> {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(m.md, m.xs, m.md, m.xl),
       children: [
-        _heading('Recent searches'),
+        _sectionLabel('Recent searches'),
         SizedBox(height: m.xs),
-        if (_showRecentEmpty)
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: m.xs),
-            child: Text(
-              'Tus búsquedas y pistas recientes aparecerán aquí.',
-              style: context.type.bodyMedium?.copyWith(
-                color: context.colors.onSurfaceVariant,
-              ),
-            ),
-          )
-        else
-          for (final item in _recentItems)
-            _recentTile(item, removable: _hasRecentHistory),
+        _recentArtworkRow(),
+        SizedBox(height: m.sm),
+        for (final item in _recentItems)
+          _recentTile(item, removable: _hasRecentHistory),
         SizedBox(height: m.md),
         SizedBox(
-          height: 112 * scale.clamp(1.0, 1.6),
+          height: m.touchTarget * 2 * scale.clamp(1.0, 1.6),
           child: LayoutBuilder(
             builder: (context, constraints) {
               // Las tres tarjetas caben completas: se elimina el mínimo que
@@ -613,6 +636,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   .toDouble();
               return ListView(
                 scrollDirection: Axis.horizontal,
+                physics: const NeverScrollableScrollPhysics(),
                 children: [
                   _shortcut(
                     'New releases',
@@ -655,11 +679,83 @@ class _SearchScreenState extends State<SearchScreen> {
                 height: 20,
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
+            ExcludeSemantics(
+              child: Icon(
+                Icons.chevron_right,
+                color: context.colors.onSurfaceVariant,
+              ),
+            ),
           ],
         ),
         SizedBox(height: m.xs),
         _videosBody(),
       ],
+    );
+  }
+
+  /// Etiqueta pequeña y gris de sección, como «Recent searches» en la captura.
+  Widget _sectionLabel(String text) => Text(
+    text,
+    style: context.type.labelLarge?.copyWith(
+      color: context.colors.onSurfaceVariant,
+    ),
+  );
+
+  /// Tres tiles de imagen horizontales con su etiqueta, desde la biblioteca local.
+  Widget _recentArtworkRow() {
+    final m = context.metrics;
+    final items = _recentArtwork;
+    if (items.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = (constraints.maxWidth - 2 * m.xs) / 3;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) SizedBox(width: m.xs),
+              Expanded(child: _recentArtworkTile(items[i], width)),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _recentArtworkTile(Map<String, dynamic> item, double width) {
+    final m = context.metrics;
+    final title = item['title']?.toString() ?? 'Sin título';
+    return Semantics(
+      button: true,
+      label: 'Reproducir $title de ${_artistOf(item)}',
+      child: InkWell(
+        onTap: () {
+          selectTrack(item);
+          unawaited(_rememberTrack(item));
+          _focus.unfocus();
+        },
+        borderRadius: BorderRadius.circular(m.cardRadius),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            JuicyArtwork(
+              url: _artworkOf(item),
+              size: width,
+              borderRadius: BorderRadius.circular(m.cardRadius),
+            ),
+            SizedBox(height: m.xxs),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.type.labelMedium?.copyWith(
+                color: context.colors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -689,42 +785,42 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _recentTile(Map<String, dynamic> item, {bool removable = true}) {
     final m = context.metrics;
     final scale = MediaQuery.textScalerOf(context).scale(1.0);
-    final title = item['title']?.toString() ?? 'Búsqueda reciente';
+    final title = item['query']?.toString().isNotEmpty == true
+        ? item['query'].toString()
+        : (item['title']?.toString() ?? 'Búsqueda reciente');
     return Semantics(
       button: true,
       label: 'Abrir búsqueda reciente $title',
       child: ListTile(
         contentPadding: EdgeInsets.zero,
-        minVerticalPadding: m.xxs,
-        leading: JuicyArtwork(
-          url: _artworkOf(item),
-          size: m.touchTarget + m.xs,
-          borderRadius: BorderRadius.circular(m.xs),
+        dense: true,
+        minVerticalPadding: 0,
+        leading: ExcludeSemantics(
+          child: Icon(
+            Icons.history_rounded,
+            color: context.colors.onSurfaceVariant,
+          ),
         ),
         title: Text(
           title,
           maxLines: scale > 1.3 ? 2 : 1,
           overflow: TextOverflow.ellipsis,
+          style: context.type.bodyLarge,
         ),
-        subtitle: Text(
-          item['artist']?.toString() ?? 'Búsqueda reciente',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        trailing: Semantics(
+          button: true,
+          label: 'Completar la búsqueda $title',
+          child: IconButton(
+            tooltip: 'Completar la búsqueda',
+            onPressed: () => _fillQuery(item),
+            icon: const Icon(Icons.north_east_rounded),
+            color: context.colors.onSurfaceVariant,
+            style: IconButton.styleFrom(
+              minimumSize: Size(m.touchTarget, m.touchTarget),
+            ),
+          ),
         ),
-        trailing: removable
-            ? Semantics(
-                button: true,
-                label: 'Quitar $title de búsquedas recientes',
-                child: IconButton(
-                  tooltip: 'Quitar de recientes',
-                  onPressed: () => _removeRecent(item),
-                  icon: const Icon(Icons.close),
-                  style: IconButton.styleFrom(
-                    minimumSize: Size(m.touchTarget, m.touchTarget),
-                  ),
-                ),
-              )
-            : null,
+        onLongPress: removable ? () => _removeRecent(item) : null,
         onTap: () => _openRecent(item),
       ),
     );
@@ -745,25 +841,34 @@ class _SearchScreenState extends State<SearchScreen> {
         width: width,
         child: Card(
           margin: EdgeInsets.zero,
-          color: colors.surfaceContainerHigh,
+          color: colors.surfaceContainerLow,
           child: InkWell(
             onTap: onTap,
             borderRadius: BorderRadius.circular(m.cardRadius),
             child: Padding(
-              padding: EdgeInsets.all(m.sm),
+              padding: EdgeInsets.all(m.xs),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   ExcludeSemantics(
-                    child: Icon(icon, color: colors.primary, size: m.xl),
+                    child: Icon(
+                      icon,
+                      color: colors.onSurfaceVariant,
+                      size: m.lg,
+                    ),
                   ),
-                  Text(
-                    label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.type.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
+                  SizedBox(height: m.xs),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: Text(
+                        label,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.type.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                   ),
                 ],

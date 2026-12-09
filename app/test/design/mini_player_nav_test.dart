@@ -1,4 +1,4 @@
-// AC-03 mini-player ≤72 dp; AC-04 nav 4 etiquetas exactas sin «Ahora suena»;
+// AC-03 mini-player ≤72 dp; AC-04 nav 3 etiquetas exactas sin «Ahora suena»;
 // AC-06 táctiles ≥48; AC-18 movimiento reducido => Duration.zero.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,10 +20,16 @@ void main() {
     final size = tester.getSize(find.byType(JuicyMiniPlayer));
     expect(size.height, lessThanOrEqualTo(72));
     expect(find.byType(IconButton), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('miniplayer-cast')), findsOneWidget);
+    expect(find.byKey(const ValueKey('miniplayer-toggle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('miniplayer-next')), findsNothing);
+    expect(find.byIcon(Icons.cast_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
     expect(find.text('Pista de prueba'), findsOneWidget);
   });
 
-  testWidgets('mini-player oculto sin pista; toggle y expandir responden', (tester) async {
+  testWidgets('mini-player oculto sin pista; cast, toggle y expandir responden', (tester) async {
+    var casts = 0;
     var toggles = 0;
     var expands = 0;
     await tester.pumpWidget(designTestApp(
@@ -31,14 +37,15 @@ void main() {
         track: sampleTrack(),
         playing: true,
         progress: 0,
+        onCast: () => casts++,
         onToggle: () => toggles++,
         onExpand: () => expands++,
-        onNext: () {},
       ),
     ));
+    await tester.tap(find.byKey(const ValueKey('miniplayer-cast')));
     await tester.tap(find.byKey(const ValueKey('miniplayer-toggle')));
-    await tester.tap(find.byKey(const ValueKey('miniplayer-next')));
     await tester.tap(find.text('Pista de prueba'));
+    expect(casts, 1);
     expect(toggles, 1);
     expect(expands, 1);
 
@@ -49,7 +56,7 @@ void main() {
     expect(find.text('Pista de prueba'), findsNothing);
   });
 
-  testWidgets('nav tiene 4 destinos exactos, sin «Ahora suena»', (tester) async {
+  testWidgets('nav tiene 3 destinos exactos, sin «Ahora suena»', (tester) async {
     var selected = -1;
     await tester.pumpWidget(designTestApp(
       JuicyNav(selectedIndex: 0, onDestinationSelected: (i) => selected = i),
@@ -57,10 +64,16 @@ void main() {
     for (final label in JuicyNav.labels) {
       expect(find.text(label), findsOneWidget);
     }
-    expect(JuicyNav.labels, <String>['Home', 'Search', 'Library', 'Ajustes']);
+    expect(JuicyNav.labels, <String>['Home', 'Search', 'Library']);
+    expect(find.text('Ajustes'), findsNothing);
     expect(find.text('Ahora suena'), findsNothing);
+    expect(find.byIcon(Icons.bookmark_border_rounded), findsOneWidget);
     await tester.tap(find.text('Library'));
     expect(selected, 2);
+    await tester.pumpWidget(designTestApp(
+      JuicyNav(selectedIndex: 2, onDestinationSelected: (i) => selected = i),
+    ));
+    expect(find.byIcon(Icons.bookmark_rounded), findsOneWidget);
   });
 
   testWidgets('todos los objetivos táctiles miden ≥48 dp', (tester) async {

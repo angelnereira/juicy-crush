@@ -14,12 +14,16 @@ import '../theme.dart';
 import '../widgets/juicy_artwork.dart';
 import '../widgets/appearance.dart';
 import '../widgets/filter_sheet.dart';
+import '../widgets/local_status_chip.dart';
+import '../widgets/open_settings.dart';
 import '../widgets/selected_track.dart';
+import '../widgets/track_options_sheet.dart';
 import '../widgets/track_editor_sheet.dart';
+import 'playlist_detail_screen.dart';
 
 enum LibraryTab { downloads, mixes, songs, albums, artists }
 
-enum _TrackAction { details, lyrics, tags, metrics }
+enum _TrackAction { options, details, lyrics, tags, metrics }
 
 enum _LibraryEntryKind { download, playlist, song, album, artist }
 
@@ -27,6 +31,7 @@ enum _PlaylistAction { import, open, edit, export }
 
 extension _TrackActionX on _TrackAction {
   String get label => switch (this) {
+    _TrackAction.options => 'Opciones',
     _TrackAction.details => 'Editar detalles',
     _TrackAction.lyrics => 'Letra',
     _TrackAction.tags => 'Etiquetas',
@@ -34,6 +39,7 @@ extension _TrackActionX on _TrackAction {
   };
 
   IconData get icon => switch (this) {
+    _TrackAction.options => Icons.more_horiz,
     _TrackAction.details => Icons.tune,
     _TrackAction.lyrics => Icons.lyrics_outlined,
     _TrackAction.tags => Icons.label_outline,
@@ -101,6 +107,8 @@ class _LibraryEntry {
     this.track,
     this.file,
     this.tracks = const <Map<String, dynamic>>[],
+    this.verified = false,
+    this.explicit = false,
   });
 
   final _LibraryEntryKind kind;
@@ -113,6 +121,8 @@ class _LibraryEntry {
   final Map<String, dynamic>? track;
   final RemoteFile? file;
   final List<Map<String, dynamic>> tracks;
+  final bool verified;
+  final bool explicit;
 
   String get subtitle => meta.isEmpty ? type : '$type · $meta';
 }
@@ -167,6 +177,32 @@ String _formatCount(dynamic value) {
   if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
   if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
   return n.round().toString();
+}
+
+/// Suscriptores de un artista: dato declarado si la fuente lo aporta; si la
+/// semilla sólo trae métricas de reproducción, estimación derivada de ellas.
+/// Nunca se presenta como una cifra consultada en YouTube.
+String _subscriberLabel(List<Map<String, dynamic>> tracks) {
+  for (final track in tracks) {
+    for (final key in const <String>[
+      'subscriber_count',
+      'subscribers',
+      'channel_subscribers',
+      'subscriberCount',
+    ]) {
+      final declared = _asNum(track[key]);
+      if (declared != null && declared > 0) {
+        return '${_formatCount(declared)} subscribers';
+      }
+    }
+  }
+  final views = tracks.fold<num>(
+    0,
+    (sum, track) => sum + (_asNum(track['view_count']) ?? 0),
+  );
+  if (views <= 0) return '';
+  final estimate = views / 1000;
+  return '${_formatCount(estimate < 1000 ? 1000 : estimate)} subscribers';
 }
 
 /// Fecha legible de la última actualización de métricas.
@@ -1572,6 +1608,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     Map<String, dynamic> track,
   ) async {
     switch (action) {
+      case _TrackAction.options:
+        await _showTrackOptions(track);
       case _TrackAction.details:
         await _showDetailsSheet(track);
       case _TrackAction.lyrics:
@@ -2363,6 +2401,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       artworkUrl: track == null ? null : _artworkUrl(track),
       track: _trackForFile(file),
       file: file,
+      verified: track?['verified'] == true,
+      explicit: track?['explicit'] == true,
     );
   }
 
@@ -2370,9 +2410,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final id = playlist['id']?.toString() ?? '';
     final extra = _extras[id];
     final tracks = _tracksByPlaylist[id] ?? const <Map<String, dynamic>>[];
+    // La semilla declara `owner` y `track_count`; los extras sólo completan
+    // el dato cuando la fuente no lo trae.
+    final owner = playlist['owner']?.toString().trim() ?? '';
     final total =
-        extra?.total ??
         _asNum(playlist['track_count'])?.toInt() ??
+        extra?.total ??
         tracks.length;
     final kind = (playlist['kind'] ?? playlist['type'] ?? '')
         .toString()
@@ -2387,7 +2430,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       id: id,
       title: playlist['title']?.toString() ?? 'Playlist',
       type: isAuto ? 'Auto playlist' : 'Playlist',
-      meta: '$total ${total == 1 ? 'track' : 'tracks'}',
+      meta: isAuto
+          ? ''
+          : <String>[
+              if (owner.isNotEmpty) owner,
+              '$total ${total == 1 ? 'track' : 'tracks'}',
+            ].join(' · '),
       artworkUrl: _artworkUrl(playlist),
       playlist: playlist,
       tracks: tracks,
@@ -2410,6 +2458,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ].join(' · '),
       artworkUrl: _artworkUrl(track),
       track: track,
+      verified: track['verified'] == true,
+      explicit: track['explicit'] == true,
     );
   }
 
@@ -2449,14 +2499,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
           .map(_artworkUrl)
           .whereType<String>()
           .firstOrNull;
+      final subscribers = _subscriberLabel(group.value);
       return _LibraryEntry(
         kind: _LibraryEntryKind.artist,
         id: 'artist:${group.key.toLowerCase()}',
         title: group.key,
         type: 'Artist',
-        meta:
-            '${group.value.length} '
-            '${group.value.length == 1 ? 'song' : 'songs'}',
+        meta: subscribers.isNotEmpty
+            ? subscribers
+            : '${group.value.length} '
+                  '${group.value.length == 1 ? 'song' : 'songs'}',
         artworkUrl: artwork,
         tracks: group.value,
       );
@@ -2498,14 +2550,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
   }
 
+  /// Detalle de playlist de la captura 4: ruta propia, desacoplada del panel
+  /// de edición/reordenación que sigue disponible desde el menú «Editar».
+  void _openPlaylistDetail(_LibraryEntry entry) {
+    final playlist = entry.playlist;
+    if (playlist == null) {
+      if (entry.id.isNotEmpty) {
+        _openPlaylist(entry.id);
+      } else {
+        _message('Esta playlist todavía no tiene un detalle disponible.');
+      }
+      return;
+    }
+    unawaited(
+      Navigator.push<void>(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => PlaylistDetailScreen(
+            settings: widget.settings,
+            playlist: playlist,
+          ),
+        ),
+      ),
+    );
+  }
+
   void _openEntry(_LibraryEntry entry) {
     switch (entry.kind) {
       case _LibraryEntryKind.playlist:
-        if (entry.id.isNotEmpty) {
-          _openPlaylist(entry.id);
-        } else {
-          _message('Esta playlist todavía no tiene un detalle disponible.');
-        }
+        _openPlaylistDetail(entry);
       case _LibraryEntryKind.album || _LibraryEntryKind.artist:
         setState(() => _collectionDetail = entry);
       case _LibraryEntryKind.song:
@@ -2575,7 +2648,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     switch (action) {
       case _PlaylistAction.import:
         await _showImportSheet();
-      case _PlaylistAction.open || _PlaylistAction.edit:
+      case _PlaylistAction.open:
+        _openPlaylistDetail(entry);
+      case _PlaylistAction.edit:
         if (entry.id.isNotEmpty) await _openPlaylist(entry.id);
       case _PlaylistAction.export:
         final playlist = entry.playlist;
@@ -2647,15 +2722,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return PopupMenuButton<String>(
       tooltip: 'Acciones de ${entry.title}',
       onSelected: (action) {
-        if (action == 'import') {
+        if (action == 'options') {
+          final track = entry.track;
+          if (track != null) unawaited(_showTrackOptions(track));
+        } else if (action == 'import') {
           _showImportSheet();
         } else {
           _openEntry(entry);
         }
       },
-      itemBuilder: (context) => const [
-        PopupMenuItem(value: 'open', child: Text('Abrir')),
-        PopupMenuItem(value: 'import', child: Text('Importar')),
+      itemBuilder: (context) => [
+        if (entry.track != null)
+          const PopupMenuItem(value: 'options', child: Text('Opciones')),
+        const PopupMenuItem(value: 'open', child: Text('Abrir')),
+        const PopupMenuItem(value: 'import', child: Text('Importar')),
       ],
     );
   }
@@ -2748,6 +2828,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showImportSheet,
         tooltip: 'Nuevo: importar música',
+        backgroundColor: theme.colorScheme.inverseSurface,
+        foregroundColor: theme.colorScheme.onInverseSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(context.metrics.buttonRadius),
+        ),
         icon: const Icon(Icons.add),
         label: const Text('New'),
       ),
@@ -2769,18 +2854,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
   );
 
   Widget _buildHeader(ThemeData theme) {
+    final scheme = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              'Library',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.5,
+            child: Semantics(
+              header: true,
+              child: Text(
+                'Library',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.headlineLarge?.copyWith(
+                  color: scheme.onSurface,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                ),
               ),
             ),
           ),
@@ -2794,20 +2884,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
             icon: _searchOpen ? Icons.close_rounded : Icons.search_rounded,
             onPressed: _toggleSearch,
           ),
+          _headerIcon(
+            tooltip: 'Filtrar biblioteca',
+            icon: Icons.auto_awesome,
+            onPressed: _openFilters,
+          ),
           Semantics(
-            image: true,
-            label: 'Juicy Crush',
-            child: Container(
-              width: context.metrics.touchTarget,
-              height: context.metrics.touchTarget,
-              alignment: Alignment.center,
-              child: ClipOval(
-                child: Image.asset(
-                  'assets/images/logo.png',
-                  width: 36,
-                  height: 36,
-                  fit: BoxFit.cover,
+            button: true,
+            label: 'Ajustes',
+            child: IconButton(
+              tooltip: 'Ajustes',
+              onPressed: () => openSettings(context, widget.settings),
+              icon: CircleAvatar(
+                radius: context.metrics.touchTarget / 2,
+                backgroundColor: scheme.primaryContainer,
+                child: Icon(
+                  Icons.person_rounded,
+                  color: scheme.onPrimaryContainer,
                 ),
+              ),
+              style: IconButton.styleFrom(
+                minimumSize: Size.square(context.metrics.touchTarget),
+                maximumSize: Size.square(context.metrics.touchTarget),
+                padding: EdgeInsets.zero,
               ),
             ),
           ),
@@ -2866,31 +2965,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
       padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
       child: Row(
         children: [
-          Expanded(
-            child: Text(
-              _query.isEmpty ? 'Recent activity' : 'Search results',
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
+          InkWell(
+            onTap: _query.isEmpty ? _showRecentActivity : null,
+            borderRadius: BorderRadius.circular(context.metrics.cardRadius),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _query.isEmpty ? 'Recent activity' : 'Search results',
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    color: scheme.onSurface,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (_query.isEmpty)
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: scheme.onSurfaceVariant,
+                  ),
+              ],
             ),
           ),
-          IconButton(
-            tooltip: _filters.isActive
-                ? 'Filtros activos (${_filters.active.length})'
-                : 'Filtrar biblioteca',
-            onPressed: _openFilters,
-            icon: Badge(
-              isLabelVisible: _filters.isActive,
-              label: Text('${_filters.active.length}'),
-              child: const Icon(Icons.tune_rounded),
-            ),
-            style: IconButton.styleFrom(
-              minimumSize: Size.square(context.metrics.touchTarget),
-              foregroundColor: _filters.isActive
-                  ? scheme.primary
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
+          const Spacer(),
           if (_query.isEmpty)
             IconButton(
               tooltip: _isGrid ? 'Ver como lista' : 'Ver como cuadrícula',
@@ -3024,6 +3120,89 @@ class _LibraryScreenState extends State<LibraryScreen> {
     itemBuilder: (context, index) => _activityRow(entries[index]),
   );
 
+  /// Estado de persistencia local de la pista: etiqueta pequeña junto al
+  /// subtipo. «Importando…» es importación autorizada local (ADR-00Y), nunca
+  /// descarga desde YouTube.
+  Widget _localStatusChip(_LibraryEntry entry) {
+    final track = entry.track;
+    if (track == null) return const SizedBox.shrink();
+    final id = track['id']?.toString() ?? entry.id;
+    final importing = _progress?.label.startsWith('Importando') ?? false;
+    final status =
+        entry.kind == _LibraryEntryKind.download ||
+            track['downloaded'] == true ||
+            _trackMeta[id]?.downloaded == true
+        ? LocalTrackStatus.available
+        : importing
+        ? LocalTrackStatus.importing
+        : LocalTrackStatus.missing;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: context.metrics.touchTarget * 2),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerRight,
+        child: LocalStatusChip(status: status, compact: true),
+      ),
+    );
+  }
+
+  /// Abre el modal de opciones de la pista sin implementarlo aquí.
+  Future<void> _showTrackOptions(Map<String, dynamic> track) =>
+      TrackOptionsSheet.show(
+        context,
+        api: widget.settings.api,
+        track: track,
+        onChanged: _load,
+      );
+
+  /// Insignias ✓ (verificado) y E (explícito) cuando la pista las declara.
+  Widget _entryBadges(_LibraryEntry entry) {
+    if (!entry.verified && !entry.explicit) return const SizedBox.shrink();
+    final scheme = context.colors;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (entry.verified)
+          Padding(
+            padding: EdgeInsets.only(right: context.metrics.xxs / 2),
+            child: Semantics(
+              label: 'Verificado',
+              child: Icon(
+                Icons.verified,
+                size: context.metrics.sm,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        if (entry.explicit)
+          Padding(
+            padding: EdgeInsets.only(right: context.metrics.xxs / 2),
+            child: Semantics(
+              label: 'Contenido explícito',
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(context.metrics.xxs / 2),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: context.metrics.xxs / 2,
+                  ),
+                  child: Text(
+                    'E',
+                    style: context.type.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _activityRow(_LibraryEntry entry) {
     final theme = Theme.of(context);
     return Semantics(
@@ -3034,6 +3213,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         color: Colors.transparent,
         child: InkWell(
           onTap: () => _openEntry(entry),
+          onLongPress: entry.track == null
+              ? null
+              : () => unawaited(_showTrackOptions(entry.track!)),
           borderRadius: BorderRadius.circular(context.metrics.cardRadius),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 80),
@@ -3059,13 +3241,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        entry.subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+                      Row(
+                        children: [
+                          _entryBadges(entry),
+                          Flexible(
+                            child: Text(
+                              entry.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          _localStatusChip(entry),
+                        ],
                       ),
                     ],
                   ),
@@ -3119,6 +3309,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       label: 'Abrir ${entry.title}, ${entry.subtitle}',
       child: InkWell(
         onTap: () => _openEntry(entry),
+        onLongPress: entry.track == null
+            ? null
+            : () => unawaited(_showTrackOptions(entry.track!)),
         borderRadius: BorderRadius.circular(context.metrics.cardRadius),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -3162,13 +3355,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ],
               ),
             ),
-            Text(
-              entry.subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+            Row(
+              children: [
+                _entryBadges(entry),
+                Flexible(
+                  child: Text(
+                    entry.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                _localStatusChip(entry),
+              ],
             ),
           ],
         ),

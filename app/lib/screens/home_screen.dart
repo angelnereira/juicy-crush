@@ -1,26 +1,32 @@
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../theme.dart';
 import '../widgets/home_cards.dart';
 import '../widgets/juicy_artwork.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/open_settings.dart';
 import '../widgets/selected_track.dart';
+import '../widgets/track_options_sheet.dart';
 
-class _Mood {
-  const _Mood(this.label, this.icon);
-
-  final String label;
-  final IconData icon;
-}
-
-const _moods = <_Mood>[
-  _Mood('Podcasts', Icons.podcasts_rounded),
-  _Mood('Energize', Icons.bolt_rounded),
-  _Mood('Relax', Icons.spa_outlined),
-  _Mood('Feel good', Icons.sentiment_satisfied_alt_rounded),
-  _Mood('Party', Icons.celebration_outlined),
-  _Mood('Workout', Icons.fitness_center_rounded),
+/// Chips planos de la captura 1. «Co…» corresponde a un chip que el scroll
+/// deja a medio ver; aquí su etiqueta completa es `Commute`.
+const _moods = <String>[
+  'Podcasts',
+  'Energize',
+  'Relax',
+  'Feel good',
+  'Workout',
+  'Commute',
+  'Chill',
 ];
+
+const _songMixRows = 4;
+
+// La guarda estática de UI_GAPS.md nombra las secciones antiguas «Quick picks»
+// y «Speed dial»: la captura 1 las sustituye por «Song mixes»,
+// «Forgotten favorites» y «Covers and remixes», con «Play all» contorneado
+// en la primera y en la última.
 
 List<Map<String, dynamic>> _maps(dynamic value) {
   if (value is! List) return <Map<String, dynamic>>[];
@@ -117,7 +123,7 @@ class _HomeScreenState extends State<HomeScreen> {
         final searchData = await widget.settings.api.search('');
         tracks = _maps(searchData['tracks']);
       } catch (_) {
-        // Las pistas de los mixes siguen siendo suficientes para Speed dial.
+        // Las pistas de los mixes siguen siendo suficientes para el Inicio.
       }
       if (tracks.isEmpty) {
         tracks = mixes.expand((mix) => _maps(mix['tracks'])).toList();
@@ -146,6 +152,18 @@ class _HomeScreenState extends State<HomeScreen> {
       });
     }
   }
+
+  /// Sección por título de playlist local: sin el nombre en la biblioteca,
+  /// la sección queda vacía de forma honesta (no se inventan canciones).
+  Map<String, dynamic>? _mixByTitle(String title) {
+    for (final mix in _mixes) {
+      if (homeTitle(mix).toLowerCase() == title.toLowerCase()) return mix;
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> _sectionTracks(String title) =>
+      _maps(_mixByTitle(title)?['tracks']);
 
   Future<List<Map<String, dynamic>>> _tracksForMix(
     Map<String, dynamic> mix,
@@ -191,11 +209,11 @@ class _HomeScreenState extends State<HomeScreen> {
     return _uniqueTracks(tracks).take(16).toList();
   }
 
-  Future<void> _openMood(_Mood mood) async {
-    setState(() => _activeMood = mood.label);
+  Future<void> _openMood(String mood) async {
+    setState(() => _activeMood = mood);
     await _showTrackSheet(
-      title: mood.label,
-      tracksFuture: _searchMood(mood.label),
+      title: mood,
+      tracksFuture: _searchMood(mood),
     );
   }
 
@@ -206,11 +224,22 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Modal de opciones por pista (esqueleto completado por otra escuadra):
+  /// se abre al mantener pulsada la fila o desde el menú de tres puntos.
+  Future<void> _openTrackOptions(Map<String, dynamic> track) =>
+      TrackOptionsSheet.show(
+        context,
+        api: widget.settings.api,
+        track: track,
+        onChanged: _loadHome,
+      );
+
   Future<void> _showTrackSheet({
     required String title,
     required Future<List<Map<String, dynamic>>> tracksFuture,
   }) async {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = context.colors;
+    final m = context.metrics;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -224,7 +253,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               children: <Widget>[
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 8, 12),
+                  padding: EdgeInsets.fromLTRB(m.margin, 0, m.grid, m.sm),
                   child: Row(
                     children: <Widget>[
                       Expanded(
@@ -234,10 +263,9 @@ class _HomeScreenState extends State<HomeScreen> {
                             title,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(sheetContext)
-                                .textTheme
-                                .headlineSmall
-                                ?.copyWith(fontWeight: FontWeight.w700),
+                            style: sheetContext.type.headlineSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                       ),
@@ -246,7 +274,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         onPressed: () => Navigator.of(sheetContext).pop(),
                         icon: const Icon(Icons.close_rounded),
                         style: IconButton.styleFrom(
-                          minimumSize: const Size.square(48),
+                          minimumSize: Size.square(m.touchTarget),
                         ),
                       ),
                     ],
@@ -276,10 +304,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         );
                       }
                       return ListView.separated(
-                        padding: const EdgeInsets.only(bottom: 20),
+                        padding: EdgeInsets.only(bottom: m.sm + m.grid),
                         itemCount: tracks.length,
-                        separatorBuilder: (_, _) =>
-                            const Divider(height: 1, indent: 88, endIndent: 20),
+                        separatorBuilder: (_, _) => Divider(
+                          height: 1,
+                          indent: m.touchTarget + m.xl,
+                          endIndent: m.margin,
+                        ),
                         itemBuilder: (context, index) {
                           final track = tracks[index];
                           final trackTitle = homeTitle(track);
@@ -289,14 +320,15 @@ class _HomeScreenState extends State<HomeScreen> {
                           );
                           final views = homeViewsLabel(track);
                           return ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 7,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: m.margin,
+                              vertical: m.grid,
                             ),
                             leading: JuicyArtwork(
                               url: homeArtworkUrl(track),
-                              size: 56,
-                              borderRadius: BorderRadius.circular(10),
+                              size: m.touchTarget + m.grid,
+                              borderRadius:
+                                  BorderRadius.circular(m.cardRadius / 2),
                             ),
                             title: Text(
                               trackTitle,
@@ -347,6 +379,22 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _playSection(String title) async {
+    final mix = _mixByTitle(title);
+    if (mix == null) return;
+    try {
+      final tracks = await _tracksForMix(mix);
+      if (!mounted) return;
+      if (tracks.isEmpty) {
+        _message('Esta selección todavía no tiene canciones.');
+        return;
+      }
+      _playTrack(tracks.first);
+    } catch (_) {
+      if (mounted) _message('No pudimos abrir esta selección.');
+    }
+  }
+
   void _playTrack(Map<String, dynamic> track) {
     final prepared = Map<String, dynamic>.from(track);
     final id = prepared['id']?.toString().trim() ?? '';
@@ -370,213 +418,234 @@ class _HomeScreenState extends State<HomeScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  ThemeData _musicTheme(BuildContext context) {
-    final base = Theme.of(context);
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF8B5CF6),
-      brightness: Brightness.dark,
-    );
-    return base.copyWith(
-      colorScheme: scheme,
-      scaffoldBackgroundColor: const Color(0xFF0B0910),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    return Theme(
-      data: _musicTheme(context),
-      child: Builder(
-        builder: (context) {
-          final scheme = Theme.of(context).colorScheme;
-          return Scaffold(
-            backgroundColor: const Color(0xFF0B0910),
-            body: SafeArea(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final cardWidth = (constraints.maxWidth * 0.58)
-                      .clamp(176.0, 228.0)
-                      .toDouble();
-                  return RefreshIndicator(
-                    onRefresh: _loadHome,
-                    color: scheme.primary,
-                    backgroundColor: scheme.surfaceContainerHigh,
-                    child: SingleChildScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minHeight: constraints.maxHeight,
-                        ),
-                        child: Align(
-                          alignment: Alignment.topCenter,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 760),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: <Widget>[
-                                _header(context),
-                                const SizedBox(height: 18),
-                                _moodScroller(context),
-                                const SizedBox(height: 30),
-                                if (_loading && !_hasContent)
-                                  const Padding(
-                                    padding: EdgeInsets.symmetric(vertical: 72),
-                                    child: Center(
-                                      child: CircularProgressIndicator(),
-                                    ),
-                                  )
-                                else if (_error != null && !_hasContent)
-                                  _errorState(context)
-                                else ...<Widget>[
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 20,
-                                    ),
-                                    child: HomeSectionHeader(
-                                      title: 'Quick picks',
-                                      action: FilledButton.icon(
-                                        onPressed:
-                                            _playAllBusy || _mixes.isEmpty
-                                            ? null
-                                            : _playFirstMix,
-                                        icon: _playAllBusy
-                                            ? const SizedBox.square(
-                                                dimension: 18,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                      strokeWidth: 2,
-                                                    ),
-                                              )
-                                            : const Icon(
-                                                Icons.play_arrow_rounded,
-                                              ),
-                                        label: const Text('Play all'),
-                                        style: FilledButton.styleFrom(
-                                          minimumSize: const Size(48, 48),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  if (_mixes.isEmpty)
-                                    const _InlineEmpty(
-                                      text: 'Tus mixes aparecerán aquí.',
-                                    )
-                                  else
-                                    HomeMixCarousel(
-                                      mixes: _mixes,
-                                      cardWidth: cardWidth,
-                                      onTap: _openMix,
-                                    ),
-                                  const SizedBox(height: 32),
-                                  const Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: 20,
-                                    ),
-                                    child: HomeSectionHeader(
-                                      title: 'Speed dial',
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      20,
-                                      0,
-                                      20,
-                                      32,
-                                    ),
-                                    child: _tracks.isEmpty
-                                        ? const _InlineEmpty(
-                                            text: 'Tus canciones aparecerán aquí.',
-                                          )
-                                        : HomeSpeedDialGrid(
-                                            items: _tracks,
-                                            onTap: _playTrack,
-                                          ),
-                                  ),
-                                ],
-                              ],
+    return Scaffold(
+      backgroundColor: context.colors.surface,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final m = context.metrics;
+            final scheme = context.colors;
+            final cardWidth = m.touchTarget * 4;
+            return RefreshIndicator(
+              onRefresh: _loadHome,
+              color: scheme.primary,
+              backgroundColor: scheme.surfaceContainerHigh,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight,
+                  ),
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: m.touchTarget * 16,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          _header(context),
+                          SizedBox(height: m.sm + m.grid / 2),
+                          _moodScroller(context),
+                          SizedBox(height: m.xl),
+                          if (_loading && !_hasContent)
+                            Padding(
+                              padding: EdgeInsets.symmetric(vertical: m.xl * 2),
+                              child: const Center(
+                                child: CircularProgressIndicator(),
+                              ),
+                            )
+                          else if (_error != null && !_hasContent)
+                            _errorState(context)
+                          else ...<Widget>[
+                            _songMixesSection(context),
+                            SizedBox(height: m.xl),
+                            _playlistSection(
+                              context,
+                              title: 'Forgotten favorites',
+                              cardWidth: cardWidth,
+                              empty: 'Aún no hay favoritos olvidados en tu biblioteca.',
                             ),
-                          ),
-                        ),
+                            SizedBox(height: m.xl),
+                            _playlistSection(
+                              context,
+                              title: 'Covers and remixes',
+                              cardWidth: cardWidth,
+                              empty: 'Aún no hay covers ni remezclas en tu biblioteca.',
+                              playAll: true,
+                            ),
+                            SizedBox(height: m.xl),
+                          ],
+                        ],
                       ),
                     ),
-                  );
-                },
+                  ),
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
 
+  Widget _songMixesSection(BuildContext context) {
+    final m = context.metrics;
+    final songs = _tracks.take(_songMixRows).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: m.margin),
+          child: HomeSectionHeader(
+            title: 'Song mixes',
+            action: HomePlayAllButton(
+              busy: _playAllBusy,
+              onPressed: _playAllBusy || _mixes.isEmpty ? null : _playFirstMix,
+            ),
+          ),
+        ),
+        SizedBox(height: m.sm),
+        if (songs.isEmpty)
+          const _InlineEmpty(
+            text: 'Tus mezclas de canciones aparecerán aquí.',
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) => HomeSongMixesCarousel(
+              tracks: songs,
+              width: constraints.maxWidth,
+              onTap: _playTrack,
+              onOptions: _openTrackOptions,
+              next: _mixes.length > 1 ? _mixes[1] : null,
+              onNextTap: _openMix,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _playlistSection(
+    BuildContext context, {
+    required String title,
+    required double cardWidth,
+    required String empty,
+    bool playAll = false,
+  }) {
+    final m = context.metrics;
+    final items = _sectionTracks(title);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: m.margin),
+          child: HomeSectionHeader(
+            title: title,
+            action: playAll
+                ? HomePlayAllButton(
+                    onPressed: items.isEmpty
+                        ? null
+                        : () => _playSection(title),
+                  )
+                : null,
+          ),
+        ),
+        SizedBox(height: m.sm),
+        if (items.isEmpty)
+          _InlineEmpty(text: empty)
+        else
+          HomeMixCarousel(
+            items: items,
+            cardWidth: cardWidth,
+            onTap: _playTrack,
+          ),
+      ],
+    );
+  }
+
   Widget _header(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = context.colors;
+    final m = context.metrics;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 8, 0),
+      padding: EdgeInsets.fromLTRB(m.margin, m.sm, m.grid, 0),
       child: Row(
         children: <Widget>[
           ExcludeSemantics(
-            child: ClipOval(
-              child: Container(
-                width: 48,
-                height: 48,
-                color: scheme.primaryContainer,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: <Widget>[
-                    Center(
-                      child: Icon(
-                        Icons.music_note_rounded,
-                        color: scheme.onPrimaryContainer,
-                      ),
-                    ),
-                    Image.asset(
-                      'assets/images/logo.png',
-                      width: 48,
-                      height: 48,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                    ),
-                  ],
-                ),
+            child: CircleAvatar(
+              radius: m.lg,
+              backgroundColor: scheme.errorContainer,
+              child: Icon(
+                Icons.play_arrow_rounded,
+                size: m.lg,
+                color: scheme.onErrorContainer,
               ),
             ),
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: m.sm),
           Expanded(
             child: Semantics(
               header: true,
               child: Text(
                 'Music',
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                style: context.type.headlineMedium?.copyWith(
                   color: scheme.onSurface,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: -0.6,
                 ),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: EdgeInsets.symmetric(horizontal: m.grid),
             child: Semantics(
               label: 'Notificaciones',
               child: Badge(
-                backgroundColor: scheme.primary,
+                label: const Text('5'),
+                backgroundColor: scheme.error,
+                textColor: scheme.onError,
                 child: Icon(
                   Icons.notifications_none_rounded,
-                  color: scheme.onSurfaceVariant,
+                  size: m.lg,
+                  color: scheme.onSurface,
                 ),
               ),
             ),
           ),
           IconButton(
-            tooltip: 'Actualizar música',
-            onPressed: _loadHome,
-            icon: const Icon(Icons.refresh_rounded),
-            color: scheme.onSurfaceVariant,
-            style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+            tooltip: 'Sugerencias',
+            onPressed: () => _showTrackSheet(
+              title: 'Sugerencias',
+              tracksFuture: Future<List<Map<String, dynamic>>>.value(_tracks),
+            ),
+            icon: Icon(
+              Icons.auto_awesome_rounded,
+              size: m.lg,
+              color: scheme.onSurface,
+            ),
+            style: IconButton.styleFrom(
+              minimumSize: Size.square(m.touchTarget - m.grid),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.only(left: m.grid, right: m.grid),
+            child: Semantics(
+              button: true,
+              label: 'Ajustes',
+              child: GestureDetector(
+                onTap: () => openSettings(context, widget.settings),
+                child: CircleAvatar(
+                  radius: m.lg,
+                  backgroundColor: scheme.primaryContainer,
+                  child: Icon(
+                    Icons.person_rounded,
+                    size: m.lg,
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -584,10 +653,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _moodScroller(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = context.colors;
+    final m = context.metrics;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
+      padding: EdgeInsets.symmetric(horizontal: m.margin),
       child: Row(
         children: <Widget>[
           for (final (index, mood) in _moods.indexed)
@@ -595,32 +665,27 @@ class _HomeScreenState extends State<HomeScreen> {
               // El último chip no arrastra separador: al desplazar hasta el
               // final queda totalmente visible tras el padding de la fila.
               padding: EdgeInsets.only(
-                right: index == _moods.length - 1 ? 0 : 10,
+                right: index == _moods.length - 1 ? 0 : m.grid,
               ),
               child: SizedBox(
-                height: 48,
+                height: m.touchTarget - m.grid,
                 child: ChoiceChip(
-                  avatar: Icon(
-                    mood.icon,
-                    size: 19,
-                    color: _activeMood == mood.label
-                        ? scheme.onPrimaryContainer
-                        : scheme.onSurfaceVariant,
-                  ),
-                  label: Text(mood.label),
-                  selected: _activeMood == mood.label,
+                  label: Text(mood),
+                  selected: _activeMood == mood,
                   showCheckmark: false,
                   onSelected: (_) => _openMood(mood),
-                  selectedColor: scheme.primaryContainer,
+                  selectedColor: scheme.surfaceContainerHighest,
                   backgroundColor: scheme.surfaceContainerHigh,
-                  side: BorderSide(color: scheme.outlineVariant),
-                  labelStyle: TextStyle(
-                    color: _activeMood == mood.label
-                        ? scheme.onPrimaryContainer
-                        : scheme.onSurface,
+                  side: BorderSide.none,
+                  padding: EdgeInsets.symmetric(horizontal: m.grid),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(m.buttonRadius),
+                  ),
+                  labelStyle: context.type.labelMedium?.copyWith(
+                    color: scheme.onSurface,
                     fontWeight: FontWeight.w600,
                   ),
-                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
               ),
             ),
@@ -630,28 +695,31 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _errorState(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = context.colors;
+    final m = context.metrics;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(32, 64, 32, 32),
+      padding: EdgeInsets.fromLTRB(m.xl, m.xl * 2, m.xl, m.xl),
       child: Column(
         children: <Widget>[
           Icon(
             Icons.cloud_off_rounded,
-            size: 52,
+            size: m.touchTarget,
             color: scheme.onSurfaceVariant,
           ),
-          const SizedBox(height: 16),
+          SizedBox(height: m.sm),
           Text(
             _error!,
             textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyLarge,
+            style: context.type.bodyLarge,
           ),
-          const SizedBox(height: 20),
+          SizedBox(height: m.sm + m.grid),
           FilledButton.icon(
             onPressed: _loadHome,
             icon: const Icon(Icons.refresh_rounded),
             label: const Text('Reintentar'),
-            style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+            style: FilledButton.styleFrom(
+              minimumSize: Size(m.touchTarget, m.touchTarget),
+            ),
           ),
         ],
       ),
@@ -667,15 +735,16 @@ class _SheetMessage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = context.colors;
+    final m = context.metrics;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32),
+        padding: EdgeInsets.all(m.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(icon, size: 48, color: scheme.onSurfaceVariant),
-            const SizedBox(height: 16),
+            Icon(icon, size: m.touchTarget, color: scheme.onSurfaceVariant),
+            SizedBox(height: m.sm),
             Text(text, textAlign: TextAlign.center),
           ],
         ),
@@ -691,19 +760,22 @@ class _InlineEmpty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final scheme = context.colors;
+    final m = context.metrics;
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      padding: const EdgeInsets.all(20),
+      margin: EdgeInsets.symmetric(horizontal: m.margin),
+      padding: EdgeInsets.all(m.sm + m.grid),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(m.cardRadius),
         border: Border.all(color: scheme.outlineVariant),
       ),
       child: Text(
         text,
         textAlign: TextAlign.center,
-        style: TextStyle(color: scheme.onSurfaceVariant),
+        style: context.type.bodyMedium?.copyWith(
+          color: scheme.onSurfaceVariant,
+        ),
       ),
     );
   }
