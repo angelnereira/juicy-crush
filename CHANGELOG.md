@@ -60,3 +60,50 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `src/store.rs`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.6.0 — 2026-12-09
+
+- **Tipo de cambio:** `minor` (anterior: `0.5.0`)
+- **Motivo del bump:** nueva funcionalidad (`feat`)
+- **Commits que generaron esta versión:**
+- `b302ed5` feat: migracion ejecutada a Music Lake (inventario, hash, rollback)
+- `94c8063` feat: punto de estado persistente, Music Lake y busqueda por metadata/letra
+- `16e4ddc` fix: patron unico de chips en fila horizontal deslizable
+- `2b23dd1` feat: UI a las capturas reales y reproduccion estable con modal de opciones
+- `df2e232` feat: ajustar UI completa a la referencia YouTube Music
+- `ba730e1` feat: conectar adquisicion con importacion local y procedencia user_file
+- `72e55a0` feat: procedencia por pista en Drift y en el editor (FR-002)
+- `0998957` feat: retirar descargador de audio yt-dlp (ADR-00Y)
+- `1c6d96e` feat: gobernanza v0.1, servicio de adquisicion, separacion YouTube y cierre de seguridad
+- **Archivos tocados:**
+- `AGENTS.md`
+- `Cargo.toml`
+- `DECISIONS.md`
+- `README.md`
+- `app/lib/api.dart`
+- `app/lib/audio_handler.dart`
+- `app/lib/data/data.dart`
+- `app/lib/data/db/database.dart`
+- `app/lib/data/db/database.g.dart`
+- `app/lib/data/db/schema.dart`
+- `app/lib/data/db/tables.dart`
+- `app/lib/data/library_index.dart`
+- `app/lib/data/provenance.dart`
+- `app/lib/data/search.dart`
+- `app/lib/local_audio.dart`
+- `app/lib/local_library.dart`
+- `app/lib/local_share_server.dart`
+- `app/lib/local_youtube.dart`
+- `app/lib/main.dart`
+- `app/lib/music_lake.dart`
+- `app/lib/screens/home_screen.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/new_releases_screen.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/screens/playlist_detail_screen.dart`
+- `app/lib/screens/search_screen.dart`
+- `app/lib/screens/settings_screen.dart`
+- `app/lib/widgets/dj_mini_player.dart`
+- `app/lib/widgets/dj_nav.dart`
+- `app/lib/widgets/filter_sheet.dart`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
