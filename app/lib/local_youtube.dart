@@ -522,6 +522,86 @@ class LocalYouTube {
     return <Map<String, dynamic>>[...songs, ...videos];
   }
 
+  /// Listas públicas de YouTube Music legibles sin cuenta (configuración,
+  /// no datos de usuario): se resuelven como playlists públicas y se cachean
+  /// 15 minutos, en línea con la cadencia de tendencias.
+  static const chartSources = <Map<String, String>>[
+    <String, String>{
+      'url': 'https://music.youtube.com/playlist?list=PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i',
+      'label': 'Top Songs global',
+      'frequency': 'Semanal',
+      'region': 'Global',
+    },
+    <String, String>{
+      'url': 'https://music.youtube.com/playlist?list=PLiAlyNob4NmKuj4PNncS4-8SkktLGS2Si',
+      'label': 'Top Songs Panamá',
+      'frequency': 'Semanal',
+      'region': 'PA',
+    },
+  ];
+
+  List<Map<String, dynamic>>? _chartsCache;
+  DateTime? _chartsFetchedAt;
+
+  Future<List<Map<String, dynamic>>> charts() async {
+    final now = DateTime.now();
+    final cached = _chartsCache;
+    final fetchedAt = _chartsFetchedAt;
+    if (cached != null &&
+        fetchedAt != null &&
+        now.difference(fetchedAt) < const Duration(minutes: 15)) {
+      return cached;
+    }
+    final out = <Map<String, dynamic>>[];
+    for (final source in chartSources) {
+      try {
+        final playlist = await this.playlist(source['url']!);
+        final raw = playlist['tracks'];
+        final tracks = <Map<String, dynamic>>[];
+        if (raw is List) {
+          for (var i = 0; i < raw.length && i < 50; i++) {
+            final track = Map<String, dynamic>.from(raw[i] as Map);
+            tracks.add(<String, dynamic>{...track, 'rank': i + 1});
+          }
+        }
+        out.add(<String, dynamic>{
+          ...source,
+          'fetched_at': now.millisecondsSinceEpoch ~/ 1000,
+          'tracks': tracks,
+        });
+      } catch (_) {
+        // Una lista caída no vacía las demás; la pantalla lo dice si van todas.
+        continue;
+      }
+    }
+    _chartsCache = out;
+    _chartsFetchedAt = now;
+    return out;
+  }
+
+  /// Playlists públicas que coinciden con la búsqueda (YouTube Music
+  /// incluido): título, nº de pistas y miniatura, sin descargar audio.
+  Future<List<Map<String, dynamic>>> searchPlaylists(String query) async {
+    final results = await _yt.search.searchContent(query);
+    final out = <Map<String, dynamic>>[];
+    for (final result in results) {
+      if (result is SearchPlaylist) {
+        out.add(<String, dynamic>{
+          'id': result.id.value,
+          'title': result.title,
+          'url': 'https://music.youtube.com/playlist?list=${result.id.value}',
+          'video_count': result.videoCount,
+          'thumbnail': result.thumbnails.isEmpty
+              ? null
+              : result.thumbnails.first.url.toString(),
+          'media_type': 'playlist',
+        });
+        if (out.length >= 8) break;
+      }
+    }
+    return out;
+  }
+
   Future<Map<String, dynamic>> playlist(String url) async {
     final id = _extractId(url);
     if (id == null) throw ArgumentError('Enlace de playlist no válido');
@@ -535,6 +615,17 @@ class LocalYouTube {
             'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
       },
     ).timeout(const Duration(seconds: 30));
+    // Título real de la lista cuando la página lo declara (og:title).
+    var playlistTitle = 'Playlist importada';
+    final titleMatch = RegExp(r'<meta property="og:title" content="([^"]+)"')
+        .firstMatch(response.body);
+    if (titleMatch != null) {
+      playlistTitle = titleMatch
+          .group(1)!
+          .replaceAll('&amp;', '&')
+          .replaceAll('&quot;', '"')
+          .replaceAll('&#39;', "'");
+    }
     final ids = <String>[];
     for (final match in RegExp(r'"videoId":"([\w-]{11})"').allMatches(response.body)) {
       final videoId = match.group(1)!;
@@ -578,7 +669,7 @@ class LocalYouTube {
     }
     return {
       'id': id,
-      'title': 'Playlist importada',
+      'title': playlistTitle,
       'thumbnail': tracks.isEmpty ? null : tracks.first['thumbnail'],
       'tracks': tracks,
       'warnings': warnings,

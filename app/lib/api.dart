@@ -384,6 +384,37 @@ class JuicyApi {
   Future<Map<String, dynamic>> reorderPlaylist(String id, List<String> ids) =>
       _postJson('/playlists/${Uri.encodeComponent(id)}/reorder', {'ids': ids});
 
+  /// Charts de música sin cuenta: listas públicas de YouTube Music leídas
+  /// por la capa local (sin API key en la app). Cacheadas 15 minutos.
+  Future<Map<String, dynamic>> publicCharts() async {
+    final charts = await _youtube.charts();
+    return <String, dynamic>{
+      'charts': charts,
+      'fetched_at': charts.isEmpty ? 0 : charts.first['fetched_at'],
+    };
+  }
+
+  /// Crea una playlist vacía del usuario (sólo referencias, sin audio).
+  Future<Map<String, dynamic>> createPlaylist(String title) =>
+      _postJson('/playlists', {'title': title});
+
+  /// Quita una referencia de una playlist sin tocar el archivo de audio.
+  Future<Map<String, dynamic>> removeTrackFromPlaylist(
+    String id,
+    String trackId,
+  ) =>
+      _sendJson(
+        'DELETE',
+        '/playlists/${Uri.encodeComponent(id)}/tracks/${Uri.encodeComponent(trackId)}',
+      );
+
+  /// Playlists públicas que coinciden con la búsqueda (YouTube Music
+  /// incluido), leídas por la capa local sin descargar audio.
+  Future<Map<String, dynamic>> searchPlaylists(String query) async {
+    final playlists = await _youtube.searchPlaylists(query);
+    return <String, dynamic>{'playlists': playlists, 'count': playlists.length};
+  }
+
   /// Añade una referencia (sin audio) a una playlist; idempotente por id.
   Future<Map<String, dynamic>> addTrackToPlaylist(
     String id,

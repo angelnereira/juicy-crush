@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -12,6 +13,9 @@ class LocalEngine {
   static Process? _process;
 
   static String get baseUrl => 'http://127.0.0.1:$_port';
+
+  /// Último motivo de fallo legible para la UI (sin rutas ni mensajes crudos).
+  static String? lastFailure;
 
   /// El motor corre en escritorio y en Android (binario ARM64 embebido).
   /// iOS sigue sin soporte por restricciones de ejecución de binarios.
@@ -69,10 +73,15 @@ class LocalEngine {
     if (Platform.isAndroid) Directory(outDir).createSync(recursive: true);
 
     final config = File('${dir.path}/local-config.toml');
+    // En Android el estado debe vivir en el directorio de soporte escribible
+    // de la app; sin data_dir caería en ~/.local (HOME no existe allí).
+    final dataDirLine =
+        Platform.isAndroid ? 'data_dir = "${support.path}/library/state.json"\n' : '';
     await config.writeAsString(
       'host = "127.0.0.1"\n'
       'port = $_port\n'
       'out_dir = "$outDir"\n'
+      '$dataDirLine'
       'quality = "both"\n'
       'jobs = 4\n'
       'playlist_subdir = true\n'
@@ -86,31 +95,45 @@ class LocalEngine {
     final ytdlp = Platform.isAndroid ? '' : _findBinary('yt-dlp', '/usr/bin/yt-dlp');
     final ffmpeg = Platform.isAndroid ? '' : _findBinary('ffmpeg', '/usr/bin/ffmpeg');
 
+    // Nunca pasar variables de entorno vacías: clap aborta con
+    // «a value is required» antes de escuchar. Sin binario, el motor
+    // arranca degradado y cada extracción reporta su limitación.
+    final environment = <String, String>{'JUICE_CONFIG': config.path};
+    if (ytdlp.isNotEmpty) environment['YTDLP_BIN'] = ytdlp;
+    if (ffmpeg.isNotEmpty) environment['FFMPEG_BIN'] = ffmpeg;
     try {
       _process = await Process.start(
         exe.path,
         ['serve'],
-        environment: {
-          'JUICE_CONFIG': config.path,
-          'YTDLP_BIN': ytdlp,
-          'FFMPEG_BIN': ffmpeg,
-        },
+        environment: environment,
         mode: ProcessStartMode.detached,
       );
     } catch (_) {
       // Arquitectura incompatible o permisos: degradar sin tumbar la app.
+      lastFailure = 'process-start';
       return null;
     }
 
+    var exited = false;
+    unawaited(_process!.exitCode.then((_) => exited = true));
     for (var i = 0; i < 40; i++) {
+      if (exited) {
+        lastFailure = 'process-exit';
+        _process = null;
+        return null;
+      }
       await Future.delayed(const Duration(milliseconds: 250));
       try {
         final response = await http.get(Uri.parse('$baseUrl/health')).timeout(
               const Duration(seconds: 2),
             );
-        if (response.statusCode == 200) return baseUrl;
+        if (response.statusCode == 200) {
+          lastFailure = null;
+          return baseUrl;
+        }
       } catch (_) {}
     }
+    lastFailure = 'health-timeout';
     _process = null;
     return null;
   }

@@ -73,7 +73,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _shareMixxxLink() async {
     final server = _shareServer;
     if (server == null) return;
-    final url = 'http://${server.address}:${server.port}/mixxx.m3u';
+    final url = 'http://${server.displayHost}:${server.port}/mixxx.m3u';
     await SharePlus.instance.share(
       ShareParams(text: 'Abre esta playlist en Mixxx: $url'),
     );
@@ -98,6 +98,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _toggleLocal(bool value) async {
     if (!value) {
       LocalEngine.stop();
+      widget.settings.localFirst = false;
+      await widget.settings.save();
       setState(() => _localMode = false);
       return;
     }
@@ -111,17 +113,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _startingLocal = true);
     final base = await LocalEngine.start();
     if (!mounted) return;
-    setState(() {
-      _startingLocal = false;
-      if (base != null) {
-        _localMode = true;
-        widget.settings.update(base: base, tokenValue: '');
-        widget.settings.save();
-      }
-    });
-    _notice(_localMode
-        ? 'Modo local activado. Funciona sin conexión.'
-        : 'No se pudo activar el modo local. Inténtalo de nuevo.');
+    setState(() => _startingLocal = false);
+    if (base != null) {
+      widget.settings.localFirst = true;
+      widget.settings.update(base: base, tokenValue: '');
+      await widget.settings.save();
+      setState(() => _localMode = true);
+      _notice('Modo local activado. Funciona sin conexión.');
+      return;
+    }
+    if (Platform.isAndroid) {
+      // El motor embebido no arrancó (permisos del SO), pero la biblioteca
+      // local en Dart sí funciona sin conexión: ese es el modo local útil
+      // en el móvil y no debe presentarse como un fallo.
+      widget.settings.localFirst = true;
+      await widget.settings.save();
+      if (!mounted) return;
+      setState(() => _localMode = true);
+      _notice('Modo local activado en el dispositivo. '
+          'Tu biblioteca funciona sin conexión.');
+      return;
+    }
+    _notice('No se pudo activar el modo local. Inténtalo de nuevo.');
   }
 
   void _notice(String text) {
@@ -521,7 +534,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             contentPadding: EdgeInsets.zero,
             title: const Text('Servidor local para Mixxx'),
             subtitle: Text(
-              running ? 'Activo en ${_shareServer?.address ?? '…'}:${_shareServer?.port ?? ''}'
+              running ? 'Activo en ${_shareServer?.displayHost ?? '…'}:${_shareServer?.port ?? ''}'
                   : 'Apagado. Mixxx abre el enlace que aparece al activarlo.',
             ),
             value: running,
@@ -529,7 +542,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           if (running) ...[
             SelectableText(
-              'http://${_shareServer?.address}:${_shareServer?.port}/mixxx.m3u',
+              'http://${_shareServer?.displayHost}:${_shareServer?.port}/mixxx.m3u',
               style: context.type.bodySmall,
             ),
             SizedBox(height: m.xs),

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -237,6 +238,64 @@ class LocalLibrary {
       if (used.add(id)) ordered.add(track);
     }
     playlist['tracks'] = ordered;
+    playlist['updated_at'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    data['playlists'] = list;
+    await _write(data);
+    try {
+      final indexDb = await LocalLibraryIndex.instance();
+      await indexDb.importPlaylist(playlist);
+    } catch (_) {}
+    return true;
+  }
+
+  /// Crea una playlist vacía del usuario y devuelve su mapa persistido.
+  Future<Map<String, dynamic>?> createPlaylist(String name) async {
+    final title = name.trim();
+    if (title.isEmpty) return null;
+    final data = await _read();
+    final list = List<Map<String, dynamic>>.from(
+      (data['playlists'] as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>(),
+    );
+    final id =
+        'mine:${DateTime.now().microsecondsSinceEpoch}-${math.Random.secure().nextInt(1 << 30)}';
+    final playlist = <String, dynamic>{
+      'id': id,
+      'title': title,
+      'url': 'local://$id',
+      'tracks': <dynamic>[],
+      'track_count': 0,
+      'updated_at': DateTime.now().millisecondsSinceEpoch ~/ 1000,
+    };
+    list.add(playlist);
+    data['playlists'] = list;
+    await _write(data);
+    try {
+      final indexDb = await LocalLibraryIndex.instance();
+      await indexDb.importPlaylist(playlist);
+    } catch (_) {}
+    return playlist;
+  }
+
+  /// Quita una referencia de una playlist local sin tocar el archivo.
+  Future<bool> removeTrackFromPlaylist(String playlistId, String trackId) async {
+    final data = await _read();
+    final list = List<Map<String, dynamic>>.from(
+      (data['playlists'] as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>(),
+    );
+    final index = list.indexWhere((p) => p['id']?.toString() == playlistId);
+    if (index < 0) return false;
+    final playlist = list[index];
+    final tracks = List<Map<String, dynamic>>.from(
+      (playlist['tracks'] as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>(),
+    );
+    final before = tracks.length;
+    tracks.removeWhere((t) => t['id']?.toString() == trackId);
+    if (tracks.length == before) return false;
+    playlist['tracks'] = tracks;
+    playlist['track_count'] = tracks.length;
     playlist['updated_at'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     data['playlists'] = list;
     await _write(data);

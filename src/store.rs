@@ -521,6 +521,57 @@ impl Store {
         Ok(added)
     }
 
+    /// Crea una playlist vacía del usuario (referencias, sin audio).
+    pub async fn create_playlist(&self, title: &str) -> Result<StoredPlaylist> {
+        let title = title.trim();
+        if title.is_empty() {
+            anyhow::bail!("El nombre de la playlist está vacío");
+        }
+        let id = format!("mine:{}", uuid::Uuid::new_v4());
+        let playlist = StoredPlaylist {
+            id: id.clone(),
+            url: format!("local://{id}"),
+            title: title.to_string(),
+            tracks: Vec::new(),
+            updated_at: now(),
+            original_ids: Vec::new(),
+        };
+        {
+            let mut data = self.data.write().await;
+            data.playlists.insert(id, playlist.clone());
+        }
+        self.save().await?;
+        Ok(playlist)
+    }
+
+    /// Quita una referencia de una playlist sin tocar el archivo ni otras
+    /// playlists. Devuelve `false` si la pista no estaba.
+    pub async fn remove_track_from_playlist(
+        &self,
+        playlist_id: &str,
+        track_id: &str,
+    ) -> Result<bool> {
+        let changed: bool;
+        {
+            let mut data = self.data.write().await;
+            let playlist = data
+                .playlists
+                .get_mut(playlist_id)
+                .ok_or_else(|| anyhow::anyhow!("playlist no encontrada"))?;
+            let before = playlist.tracks.len();
+            playlist.tracks.retain(|t| t.id != track_id);
+            playlist.original_ids.retain(|id| id != track_id);
+            changed = playlist.tracks.len() != before;
+            if changed {
+                playlist.updated_at = now();
+            }
+        }
+        if changed {
+            self.save().await?;
+        }
+        Ok(changed)
+    }
+
     /// Actualiza los metadatos de un track en todas las playlists donde aparece.
     /// Sólo se modifican los campos presentes en `patch` (`null` los limpia).
     pub async fn update_track_meta(&self, track_id: &str, patch: Value) -> Result<()> {

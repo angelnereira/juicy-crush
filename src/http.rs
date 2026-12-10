@@ -467,8 +467,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/playlists/{id}", get(get_playlist))
         .route("/playlists/{id}/refresh", post(refresh_playlist))
         .route("/playlists/{id}/sync", post(refresh_playlist))
+        .route("/playlists", post(create_playlist))
         .route("/playlists/{id}/reorder", post(reorder_playlist))
         .route("/playlists/{id}/tracks", post(add_track_to_playlist))
+        .route(
+            "/playlists/{id}/tracks/{track_id}",
+            delete(remove_track_from_playlist),
+        )
         .route("/playlists/{id}/restore", post(restore_playlist_order))
         .route("/tracks/{id}", patch(patch_track))
         .route("/tracks/{id}/info", get(track_info))
@@ -1326,6 +1331,12 @@ struct ReorderBody {
 }
 
 #[derive(Deserialize, Default)]
+struct CreatePlaylistBody {
+    #[serde(default)]
+    title: String,
+}
+
+#[derive(Deserialize, Default)]
 struct AddTrackBody {
     #[serde(default)]
     track: AddTrackInput,
@@ -1739,6 +1750,55 @@ async fn add_track_to_playlist(
         .await
         .map_err(ApiError::from)?;
     Ok(Json(json!({ "ok": true, "added": added, "id": id })))
+}
+
+/// Crea una playlist vacía del usuario (sólo referencias, sin audio).
+async fn create_playlist(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<CreatePlaylistBody>,
+) -> Result<Json<Value>, ApiError> {
+    if body.title.trim().is_empty() {
+        return Err(human_error(
+            StatusCode::BAD_REQUEST,
+            "No se pudo crear la playlist",
+            "Escribe un nombre para la playlist e inténtalo de nuevo.",
+        ));
+    }
+    let playlist = st
+        .store
+        .create_playlist(&body.title)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(json!({
+        "ok": true,
+        "id": playlist.id,
+        "title": playlist.title,
+        "tracks": [],
+    })))
+}
+
+/// Quita una referencia de una playlist sin tocar el archivo de audio.
+async fn remove_track_from_playlist(
+    State(st): State<Arc<AppState>>,
+    Path((id, track_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    if !st.store.snapshot().await.playlists.contains_key(&id) {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "playlist no encontrada".into(),
+        ));
+    }
+    let removed = st
+        .store
+        .remove_track_from_playlist(&id, &track_id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(json!({
+        "ok": true,
+        "removed": removed,
+        "id": id,
+        "track_id": track_id,
+    })))
 }
 
 async fn reorder_playlist(

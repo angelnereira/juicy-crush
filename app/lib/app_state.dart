@@ -244,6 +244,41 @@ class LocalFallbackApi extends JuicyApi {
         'snapshots': <dynamic>[],
       };
   @override
+  Future<Map<String, dynamic>> createPlaylist(String title) async {
+    try {
+      return await super.createPlaylist(title);
+    } catch (_) {
+      final created = await LocalLibrary().createPlaylist(title);
+      if (created == null) {
+        throw AppFailure(
+          FailureKind.missing,
+          FailureMessages.es(FailureKind.missing),
+        );
+      }
+      return created;
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> removeTrackFromPlaylist(
+    String id,
+    String trackId,
+  ) async {
+    try {
+      return await super.removeTrackFromPlaylist(id, trackId);
+    } catch (_) {
+      final removed =
+          await LocalLibrary().removeTrackFromPlaylist(id, trackId);
+      return <String, dynamic>{
+        'ok': true,
+        'removed': removed,
+        'id': id,
+        'track_id': trackId,
+      };
+    }
+  }
+
+  @override
   Future<Map<String, dynamic>> addTrackToPlaylist(
     String id,
     Map<String, dynamic> track,

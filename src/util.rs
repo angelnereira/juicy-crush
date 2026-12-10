@@ -31,6 +31,32 @@ pub fn resolve_binary(explicit: Option<&Path>, name: &str, env_hint: &str) -> Re
     }
 }
 
+/// Como [`resolve_binary`] pero sin fallar: `None` si el binario no está.
+/// Lo usa `serve` para arrancar degradado (la API local funciona y cada
+/// extracción reporta su limitación) en vez de morir al arrancar.
+pub fn resolve_binary_optional(
+    explicit: Option<&Path>,
+    name: &str,
+    env_hint: &str,
+) -> Option<PathBuf> {
+    if let Some(p) = explicit {
+        if p.exists() {
+            return Some(p.to_path_buf());
+        }
+        return None;
+    }
+    if let Ok(p) = std::env::var(env_hint) {
+        if !p.trim().is_empty() {
+            let candidate = PathBuf::from(p);
+            if candidate.exists() {
+                return Some(candidate);
+            }
+            return None;
+        }
+    }
+    which::which(name).ok()
+}
+
 /// Lee una lista de URLs desde un archivo: ignora vacias y comentarios `#`.
 /// Acepta tambien archivos .m3u / .m3u8 (lineas que empiezan con `#EXT`).
 pub fn read_url_file(path: &Path) -> Result<Vec<String>> {

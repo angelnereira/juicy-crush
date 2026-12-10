@@ -18,11 +18,18 @@ class LocalShareServer {
   bool get isRunning => _server != null;
   String? get address => _server?.address.address;
 
+  String? _displayHost;
+
+  /// IP en la LAN anunciada al usuario. Nunca `0.0.0.0`: esa es la dirección
+  /// de bind, inalcanzable desde Mixxx.
+  String get displayHost => _displayHost ?? address ?? '127.0.0.1';
+
   Future<String> start() async {
-    if (_server != null) return 'http://$address:$port';
+    if (_server != null) return 'http://$displayHost:$port';
     _server = await HttpServer.bind(InternetAddress.anyIPv4, port);
+    _displayHost = await localIp();
     _server!.listen(_handle);
-    return 'http://$address:$port';
+    return 'http://$displayHost:$port';
   }
 
   Future<void> stop() async {

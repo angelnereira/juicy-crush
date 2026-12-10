@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
+import 'charts_screen.dart';
+import 'playlist_detail_screen.dart';
 import 'new_releases_screen.dart';
 import '../app_state.dart';
 import '../data/library_index.dart' show LocalLibraryIndex, LocalTrackStatusEvent;
@@ -94,6 +96,7 @@ class _SearchScreenState extends State<SearchScreen> {
   String? _videosError;
 
   List<Map<String, dynamic>> _onlineResults = const [];
+  List<Map<String, dynamic>> _onlinePlaylists = const [];
   List<Map<String, dynamic>> _playlists = const [];
   List<Map<String, dynamic>> _tracks = const [];
   List<Map<String, dynamic>> _tags = const [];
@@ -176,6 +179,7 @@ class _SearchScreenState extends State<SearchScreen> {
         _localError = null;
         _onlineError = null;
         _onlineResults = const [];
+        _onlinePlaylists = const [];
         _playlists = const [];
         _tracks = const [];
         _tags = const [];
@@ -196,6 +200,7 @@ class _SearchScreenState extends State<SearchScreen> {
     List<MetadataHit> metadata = const [];
     Object? localFailure;
     Object? onlineFailure;
+    List<Map<String, dynamic>> onlinePlaylists = const [];
 
     await Future.wait<void>([
       widget.settings.api
@@ -217,6 +222,10 @@ class _SearchScreenState extends State<SearchScreen> {
       _metadataSearch(query)
           .then<void>((value) => metadata = value)
           .catchError((Object _) {}),
+      widget.settings.api
+          .searchPlaylists(query)
+          .then<void>((value) => onlinePlaylists = _maps(value['playlists']))
+          .catchError((Object _) {}),
     ]);
 
     if (!mounted || generation != _searchGeneration) return;
@@ -230,6 +239,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
     setState(() {
       _onlineResults = _maps(online['results']);
+      _onlinePlaylists = onlinePlaylists;
       _playlists = _maps(local['playlists']);
       _tracks = _maps(local['tracks']);
       _metadataHits = metadata;
@@ -689,7 +699,13 @@ class _SearchScreenState extends State<SearchScreen> {
                   _shortcut(
                     'Charts',
                     Icons.bar_chart_rounded,
-                    () => _searchShortcut('top charts 2026'),
+                    () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ChartsScreen(
+                          settings: widget.settings,
+                        ),
+                      ),
+                    ),
                     cardWidth,
                   ),
                   SizedBox(width: m.xs),
@@ -1008,6 +1024,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final m = context.metrics;
     final count =
         _onlineResults.length +
+        _onlinePlaylists.length +
         _tracks.length +
         _metadataItems.length +
         _playlists.length +
@@ -1040,6 +1057,14 @@ class _SearchScreenState extends State<SearchScreen> {
         if (_onlineResults.isNotEmpty) ...[
           _groupHeading('YouTube', _onlineResults.length),
           for (final item in _onlineResults) _onlineTile(item),
+          SizedBox(height: m.md),
+        ],
+        if (_onlinePlaylists.isNotEmpty) ...[
+          _groupHeading(
+            'Playlists de YouTube Music',
+            _onlinePlaylists.length,
+          ),
+          for (final item in _onlinePlaylists) _onlinePlaylistTile(item),
           SizedBox(height: m.md),
         ],
         if (_tracks.isNotEmpty) ...[
@@ -1164,6 +1189,48 @@ class _SearchScreenState extends State<SearchScreen> {
         unawaited(_rememberTrack(track));
       },
     );
+  }
+
+  Widget _onlinePlaylistTile(Map<String, dynamic> item) {
+    final title = item['title']?.toString() ?? 'Playlist';
+    final count = item['video_count'];
+    return _resultTile(
+      item: item,
+      title: title,
+      subtitle: count is num && count > 0 ? '$count canciones' : 'Playlist pública',
+      onTap: () => _importOnlinePlaylist(item),
+      actionLabel: 'Importar $title',
+      actionIcon: Icons.add_circle_outline,
+      onAction: () => _importOnlinePlaylist(item),
+    );
+  }
+
+  Future<void> _importOnlinePlaylist(Map<String, dynamic> item) async {
+    final url = item['url']?.toString() ?? '';
+    if (url.isEmpty) return;
+    try {
+      final imported = await widget.settings.api.importPlaylist(
+        url,
+        title: item['title']?.toString(),
+      );
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PlaylistDetailScreen(
+            settings: widget.settings,
+            playlist: imported,
+          ),
+        ),
+      );
+      if (mounted) unawaited(_search());
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se pudo importar esa playlist ahora'),
+        ),
+      );
+    }
   }
 
   Widget _playlistTile(Map<String, dynamic> playlist) {

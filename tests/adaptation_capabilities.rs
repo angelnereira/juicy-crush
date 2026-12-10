@@ -409,3 +409,36 @@ async fn add_track_a_playlist_es_idempotente() {
         .is_err());
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[tokio::test]
+async fn crear_y_quitar_de_playlist() {
+    let dir = std::env::temp_dir().join(format!("juicy-playlistops-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = juicy_crush::store::Store::open(dir.join("state.json"))
+        .await
+        .unwrap();
+    assert!(store.create_playlist("  ").await.is_err());
+    let playlist = store.create_playlist("Mi mix").await.unwrap();
+    assert!(playlist.id.starts_with("mine:"));
+    assert!(playlist.tracks.is_empty());
+    let track = juicy_crush::store::StoredTrack {
+        id: "x".into(),
+        title: "X".into(),
+        url: "https://www.youtube.com/watch?v=x".into(),
+        ..Default::default()
+    };
+    assert!(store
+        .add_track_to_playlist(&playlist.id, track)
+        .await
+        .unwrap());
+    assert!(store
+        .remove_track_from_playlist(&playlist.id, "x")
+        .await
+        .unwrap());
+    assert!(!store
+        .remove_track_from_playlist(&playlist.id, "x")
+        .await
+        .unwrap());
+    assert!(store.remove_track_from_playlist("nope", "x").await.is_err());
+    std::fs::remove_dir_all(dir).ok();
+}

@@ -12,7 +12,7 @@ use crate::http::paths::{self, LibraryRoot};
 use crate::http::{auth, AppState, JobManager};
 use crate::model::Playlist;
 use crate::output::{print_list, write_manifest, ListFormat};
-use crate::util::{read_url_file, resolve_binary};
+use crate::util::{read_url_file, resolve_binary, resolve_binary_optional};
 
 /// juicy-crush: lista y descarga audio de YouTube / YouTube Music a MP3.
 #[derive(Debug, Parser)]
@@ -228,8 +228,13 @@ pub async fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Check => run_check(&cli),
         Command::Serve(args) => {
-            let yt = resolve_binary(cli.yt_dlp.as_deref(), "yt-dlp", "YTDLP_BIN")?;
-            let ffmpeg = resolve_binary(cli.ffmpeg.as_deref(), "ffmpeg", "FFMPEG_BIN")?;
+            // Degradado honesto: sin yt-dlp/ffmpeg la API local arranca y
+            // cada extracción/importación reporta la limitación; sin esto el
+            // motor embebido en Android no llegaba ni a escuchar.
+            let yt = resolve_binary_optional(cli.yt_dlp.as_deref(), "yt-dlp", "YTDLP_BIN")
+                .unwrap_or_else(|| std::path::PathBuf::from("yt-dlp"));
+            let ffmpeg = resolve_binary_optional(cli.ffmpeg.as_deref(), "ffmpeg", "FFMPEG_BIN")
+                .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"));
             let data_dir = cfg
                 .data_dir
                 .clone()
@@ -425,9 +430,16 @@ fn portable_json(value: Value) -> Value {
 
 /// Guarda el token autogenerado con permisos 0600 fuera del repo. Sólo se
 /// imprime la ruta, nunca el valor; la app embebida usa directamente stdin/FD.
-fn write_token_file(data_dir: &std::path::Path, token: &str) -> Result<()> {
-    std::fs::create_dir_all(data_dir)?;
-    let path = data_dir.join("token");
+fn write_token_file(state_path: &std::path::Path, token: &str) -> Result<()> {
+    // El token vive JUNTO al archivo de estado, nunca dentro de una carpeta
+    // con su nombre (eso convertía `state.json` en directorio y el arranque
+    // moría al leer el estado).
+    let dir = state_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join("token");
     std::fs::write(&path, token)?;
     #[cfg(unix)]
     {
@@ -509,4 +521,32 @@ fn run_check(cli: &Cli) -> Result<()> {
         bail!("Faltan dependencias. Instala yt-dlp y ffmpeg.");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_token_file_queda_junto_al_estado() {
+        let dir = std::env::temp_dir().join(format!("juicy-token-test-{}", uuid::Uuid::new_v4()));
+        let state = dir.join("sub").join("state.json");
+        write_token_file(&state, "secreto-de-prueba").unwrap();
+        assert!(dir.join("sub").join("token").exists());
+        assert!(
+            !state.exists(),
+            "state.json no debe convertirse en directorio"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn resolve_optional_devuelve_none_si_falta() {
+        assert!(resolve_binary_optional(
+            None,
+            "juicy-binario-que-no-existe-xyz",
+            "JUICY_TEST_BIN_INEXISTENTE"
+        )
+        .is_none());
+    }
 }

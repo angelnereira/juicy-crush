@@ -58,6 +58,31 @@ void main() {
     expect((playlist['tracks'] as List).first['title'], 'C');
   });
 
+  test('crear playlist vacía y quitar una referencia', () async {
+    final library = LocalLibrary();
+    final created = await library.createPlaylist('  Mi mix  ');
+    expect(created, isNotNull);
+    expect(created!['title'], 'Mi mix');
+    expect(created['id'].toString(), startsWith('mine:'));
+    expect(await library.createPlaylist('   '), isNull);
+
+    final playlistId = created['id'].toString();
+    expect(
+      await library.addTrackToPlaylist(playlistId, <String, dynamic>{
+        'id': 'nueva',
+        'title': 'Nueva',
+      }),
+      isTrue,
+    );
+    expect(await library.removeTrackFromPlaylist(playlistId, 'nueva'), isTrue);
+    expect(
+      await library.removeTrackFromPlaylist(playlistId, 'nueva'),
+      isFalse,
+    );
+    final after = await library.playlist(playlistId);
+    expect((after!['tracks'] as List), isEmpty);
+  });
+
   test('playlist inexistente no escribe nada', () async {
     final library = LocalLibrary();
     expect(

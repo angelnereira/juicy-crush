@@ -1332,6 +1332,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// Punto de entrada único: enlace de YouTube (playlist o canción suelta) y
   /// archivo local. Sólo se usan los endpoints ya existentes en `JuicyApi`.
+  Future<void> _createPlaylistFlow() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Nueva playlist'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nombre'),
+          onSubmitted: (value) => Navigator.of(context).pop(value.trim()),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            child: const Text('Crear'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || name == null || name.isEmpty) return;
+    try {
+      final created = await widget.settings.api.createPlaylist(name);
+      await _reloadCurrent();
+      if (!mounted) return;
+      final playlistMap = <String, dynamic>{
+        ...created,
+        'tracks': created['tracks'] is List
+            ? created['tracks']
+            : <dynamic>[],
+      };
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PlaylistDetailScreen(
+            settings: widget.settings,
+            playlist: playlistMap,
+          ),
+        ),
+      );
+      if (mounted) await _reloadCurrent();
+    } catch (_) {
+      if (mounted) {
+        _message('No se pudo crear la playlist. Inténtalo de nuevo.');
+      }
+    }
+  }
+
   Future<void> _showImportSheet() async {
     final m = context.metrics;
     final choice = await showModalBottomSheet<String>(
@@ -1349,9 +1401,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 minTileHeight: context.metrics.touchTarget,
+                leading: const Icon(Icons.playlist_add_rounded),
+                title: const Text('Nueva playlist'),
+                subtitle: const Text('Crea una lista vacía y añade canciones'),
+                onTap: () => Navigator.pop(context, 'create'),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                minTileHeight: context.metrics.touchTarget,
                 leading: const Icon(Icons.playlist_play),
-                title: const Text('Enlace de YouTube'),
-                subtitle: const Text('Pega un enlace a una playlist o un mix'),
+                title: const Text('Enlace de YouTube Music'),
+                subtitle: const Text(
+                  'Pega un enlace a una playlist o un mix',
+                ),
                 onTap: () => Navigator.pop(context, 'playlist'),
               ),
               ListTile(
@@ -1377,6 +1439,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     if (!mounted || choice == null) return;
     switch (choice) {
+      case 'create':
+        await _createPlaylistFlow();
       case 'playlist':
         await _importPlaylist();
       case 'track':

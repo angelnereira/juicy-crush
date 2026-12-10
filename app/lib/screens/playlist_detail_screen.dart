@@ -200,6 +200,7 @@ class PlaylistDetailScreen extends StatefulWidget {
 
 class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   late List<Map<String, dynamic>> _tracks;
+  bool _syncing = false;
 
   @override
   void initState() {
@@ -266,6 +267,65 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
       setState(() => _tracks = previous);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('No se pudo reordenar la playlist')),
+      );
+    }
+  }
+
+  /// Sincroniza la playlist con su fuente online: el motor aplica el orden
+  /// remoto y conserva las ediciones locales (sync honesto, sin descargar).
+  Future<void> _syncPlaylist() async {
+    if (_syncing) return;
+    final playlistId = widget.playlist['id']?.toString() ?? '';
+    if (playlistId.isEmpty) return;
+    setState(() => _syncing = true);
+    try {
+      final result = await widget.settings.api.syncPlaylist(playlistId);
+      final fresh = await widget.settings.api.playlist(playlistId);
+      if (!mounted) return;
+      setState(() {
+        _tracks = _maps(fresh['tracks']);
+        _syncing = false;
+      });
+      final added = result['added'];
+      final removed = result['removed'];
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Playlist sincronizada'
+            '${added is num ? ' · +$added' : ''}'
+            '${removed is num ? ' · −$removed' : ''}',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _syncing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'No se pudo sincronizar la playlist. Revisa tu conexión.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _removeTrackAt(int index) async {
+    if (index < 0 || index >= _tracks.length) return;
+    final removedTrack = _tracks[index];
+    final playlistId = widget.playlist['id']?.toString() ?? '';
+    setState(() => _tracks.removeAt(index));
+    if (playlistId.isEmpty) return;
+    try {
+      await widget.settings.api.removeTrackFromPlaylist(
+        playlistId,
+        removedTrack['id']?.toString() ?? '',
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _tracks.insert(index, removedTrack));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No se pudo quitar la canción')),
       );
     }
   }
@@ -577,6 +637,15 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           const Spacer(),
           _circleButton(
             context,
+            icon: Icons.sync_rounded,
+            label: 'Sincronizar playlist',
+            onPressed: _syncing ? null : _syncPlaylist,
+            filled: false,
+            foreground: context.colors.onSurfaceVariant,
+          ),
+          SizedBox(width: m.xs),
+          _circleButton(
+            context,
             icon: Icons.shuffle_rounded,
             label: 'Aleatorio',
             onPressed: widget.onShuffle,
@@ -783,18 +852,36 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           ),
         ],
       ),
-      trailing: Semantics(
-        button: true,
-        label: 'Opciones de $title',
-        child: IconButton(
-          tooltip: 'Opciones de $title',
-          onPressed: () => _openTrackOptions(track),
-          icon: const Icon(Icons.more_vert_rounded),
-          color: context.colors.onSurfaceVariant,
-          style: IconButton.styleFrom(
-            minimumSize: Size.square(m.touchTarget),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Semantics(
+            button: true,
+            label: 'Quitar $title de la playlist',
+            child: IconButton(
+              tooltip: 'Quitar de la playlist',
+              onPressed: () => _removeTrackAt(index),
+              icon: const Icon(Icons.remove_circle_outline_rounded),
+              color: context.colors.onSurfaceVariant,
+              style: IconButton.styleFrom(
+                minimumSize: Size.square(m.touchTarget),
+              ),
+            ),
           ),
-        ),
+          Semantics(
+            button: true,
+            label: 'Opciones de $title',
+            child: IconButton(
+              tooltip: 'Opciones de $title',
+              onPressed: () => _openTrackOptions(track),
+              icon: const Icon(Icons.more_vert_rounded),
+              color: context.colors.onSurfaceVariant,
+              style: IconButton.styleFrom(
+                minimumSize: Size.square(m.touchTarget),
+              ),
+            ),
+          ),
+        ],
       ),
       onTap: () => _safeTrackTap(track),
     );
