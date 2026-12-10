@@ -107,3 +107,39 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `app/lib/widgets/filter_sheet.dart`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.7.0 — 2026-12-09
+
+- **Tipo de cambio:** `minor` (anterior: `0.6.0`)
+- **Motivo del bump:** nueva funcionalidad (`feat`)
+- **Commits que generaron esta versión:**
+- `447d18b` feat: cablear QualitySelector en Ajustes con procedencia
+- `71d9baa` feat: capacidades R adaptadas del analisis SnapTube (F1-F3)
+- `05badc4` docs: mapa de adaptacion de capacidades SnapTube a Flutter/Dart + Rust
+- **Archivos tocados:**
+- `DECISIONS.md`
+- `app/lib/data/data.dart`
+- `app/lib/data/metadata_mapper.dart`
+- `app/lib/data/quality_option.dart`
+- `app/lib/local_youtube.dart`
+- `app/lib/screens/settings_screen.dart`
+- `app/lib/url_normalizer.dart`
+- `app/lib/widgets/appearance.dart`
+- `app/lib/widgets/quality_selector.dart`
+- `app/test/captures/capturas/04_settings.png`
+- `app/test/data/adapted_capabilities_test.dart`
+- `docs/architecture/ADR/ADR-00V-capacidades-adaptadas.md`
+- `docs/auditoria-v0.1/ADAPTACION_FLUTTER.md`
+- `docs/auditoria-v0.1/ADAPTACION_RUST.md`
+- `docs/auditoria-v0.1/ADAPTACION_SNAPTUBE.md`
+- `docs/product/ROADMAP.md`
+- `scripts/check-adaptation-boundary.sh`
+- `src/feature_flags.rs`
+- `src/lib.rs`
+- `src/media_format.rs`
+- `src/range_transport.rs`
+- `src/session_cache.rs`
+- `tests/adaptation_capabilities.rs`
+- `tests/media_format.rs`
+- `tests/range_transport.rs`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
