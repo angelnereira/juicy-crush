@@ -242,3 +242,36 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `app/test/captures/captures_test.dart`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.0 — 2026-12-10
+
+- **Tipo de cambio:** `minor` (anterior: `0.10.1`)
+- **Motivo del bump:** nueva funcionalidad (`feat`)
+- **Commits que generaron esta versión:**
+- `539ad0d` feat: gestos, haptica, transiciones y notificaciones de reproduccion/descarga
+- **Archivos tocados:**
+- `DECISIONS.md`
+- `app/android/app/src/main/AndroidManifest.xml`
+- `app/lib/audio_handler.dart`
+- `app/lib/design/tokens.dart`
+- `app/lib/download_notifications.dart`
+- `app/lib/local_audio.dart`
+- `app/lib/main.dart`
+- `app/lib/screens/charts_screen.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/new_releases_screen.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/screens/playlist_detail_screen.dart`
+- `app/lib/screens/settings_screen.dart`
+- `app/lib/theme.dart`
+- `app/lib/widgets/appearance.dart`
+- `app/lib/widgets/dj_mini_player.dart`
+- `app/lib/widgets/juicy_haptics.dart`
+- `app/lib/widgets/mini_player.dart`
+- `app/lib/widgets/now_playing_hero.dart`
+- `app/pubspec.lock`
+- `app/pubspec.yaml`
+- `app/test/captures/capturas/04_settings.png`
+- `app/test/widgets/transitions_haptics_test.dart`
+- `app/windows/flutter/generated_plugins.cmake`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
