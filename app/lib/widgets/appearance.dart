@@ -20,12 +20,14 @@ class JuicyAppearance extends ChangeNotifier {
   String _language = 'es';
   String _quality = 'max';
   bool _autoDownload = false;
+  bool _haptics = true;
   bool _loaded = false;
 
   String get theme => _theme;
   String get language => _language;
   String get quality => _quality;
   bool get autoDownload => _autoDownload;
+  bool get hapticsEnabled => _haptics;
 
   /// `null` = que Flutter escoja el idioma del dispositivo (valor por defecto
   /// del integrador). Cuando el usuario elige idioma, se devuelve el `Locale`
@@ -60,6 +62,7 @@ class JuicyAppearance extends ChangeNotifier {
         _quality = values['pref_quality']!;
       }
       _autoDownload = values['pref_auto_download'] == 'true';
+      _haptics = values['pref_haptics'] != 'false';
     } catch (_) {
       // Sin almacenamiento disponible: se mantienen los valores por defecto.
     }
@@ -77,6 +80,9 @@ class JuicyAppearance extends ChangeNotifier {
 
   Future<void> setAutoDownload(bool value) =>
       _write('pref_auto_download', value.toString(), (v) => _autoDownload = v == 'true', value.toString());
+
+  Future<void> setHapticsEnabled(bool value) =>
+      _write('pref_haptics', value.toString(), (v) => _haptics = v == 'true', value.toString());
 
   Future<void> _write(
     String key,

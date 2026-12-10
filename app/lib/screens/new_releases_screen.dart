@@ -353,6 +353,7 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
                   progress: progress,
                   onToggle: miniPlayerToggle.value,
                   onNext: miniPlayerNext.value,
+                  onPrevious: miniPlayerPrevious.value,
                   onExpand: () => Navigator.of(context).maybePop(),
                 );
               },

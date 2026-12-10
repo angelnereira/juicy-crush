@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import '../api.dart';
 import '../app_state.dart';
 import '../data/data.dart' show writeLibraryExportFiles;
+import '../download_notifications.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/juicy_artwork.dart';
@@ -1470,6 +1471,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         cancelable: true,
       );
     });
+    await DownloadNotifications.showProgress(
+      title: 'Importando archivos',
+      percent: 0,
+    );
     var imported = 0;
     var failed = 0;
     var cancelled = false;
@@ -1486,7 +1491,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       } catch (_) {
         failed++;
       }
-      if (!mounted) return;
+      if (!mounted) {
+        await DownloadNotifications.close();
+        return;
+      }
       setState(() {
         _progress = _ProgressState(
           'Importando archivos',
@@ -1495,7 +1503,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
           cancelable: true,
         );
       });
+      await DownloadNotifications.showProgress(
+        title: 'Importando archivos',
+        body: '${i + 1} de ${paths.length}',
+        percent: ((i + 1) * 100 / paths.length).round(),
+      );
     }
+    await DownloadNotifications.close();
     await _load();
     if (!mounted) return;
     setState(() => _progress = null);

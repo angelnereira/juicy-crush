@@ -301,3 +301,10 @@ que pedir en segundo plano; el contrato `/charts/sync` ya es el estable.
 | D-STREAM-02 | Si la URI directa de buffer no abre en el dispositivo, se usa un spool temporal a MP3 (búfer volátil en caché, borrado al cambiar de pista/dispose); sigue sin persistir en biblioteca ni Music Lake | **APROBADO_HUMANO 2026-12-10** |
 | D-YTM-01 | La búsqueda estilo YouTube Music clasifica canciones (canal «Artista - Topic») frente a vídeos y las pone primero, con `media_type`/`is_song` en los resultados | **APROBADO_HUMANO 2026-12-10** |
 | D-LIST-01 | Añadir canciones a una playlist (referencia idempotente) y reordenarlas desde el detalle, con fallback local sin servidor | **APROBADO_HUMANO 2026-12-10** |
+
+## Gestos, háptica, animaciones y notificaciones (2026-12-10)
+
+| ID | Decisión | Estado |
+|----|----------|--------|
+| D-UX-01 | Transiciones con predictive-back en Android y fade-forwards/cupertino en el resto (`pageTransitionsTheme` en ambos temas); háptica centralizada y desactivable en Ajustes; swipe en mini-player (siguiente/anterior/abrir) y swipe-down en la carátula del reproductor para cerrar | **APROBADO_HUMANO 2026-12-10** |
+| D-UX-02 | Notificaciones del sistema: reproducción con carátula real de la pista (media notification) y progreso de descargas/importaciones con `flutter_local_notifications` (best-effort, sin romper la app si no hay plugin) | **APROBADO_HUMANO 2026-12-10** |

@@ -42,6 +42,7 @@ class NowPlayingHero extends StatelessWidget {
     required this.menuActions,
     this.status,
     this.statusDot,
+    this.onSwipeDown,
   });
 
   final String? url;
@@ -57,6 +58,9 @@ class NowPlayingHero extends StatelessWidget {
 
   /// Estado de persistencia local de la pista, publicado por la pantalla.
   final Widget? status;
+
+  /// Deslizar hacia abajo sobre la carátula cierra «Ahora suena».
+  final VoidCallback? onSwipeDown;
 
   /// Punto de estado del archivo de audio, inyectado por la pantalla: este
   /// widget sólo le reserva un hueco fijo y alineado junto al título.
@@ -77,10 +81,29 @@ class NowPlayingHero extends StatelessWidget {
           child: Semantics(
             image: true,
             label: 'Carátula de $title, $artist',
-            child: JuicyArtwork(
-              url: url,
-              size: artworkSize,
-              borderRadius: BorderRadius.zero,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onVerticalDragEnd: (details) {
+                if ((details.primaryVelocity ?? 0) > 300) onSwipeDown?.call();
+              },
+              child: AnimatedSwitcher(
+                duration: context.motionDuration(context.motion.medium),
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(begin: 0.98, end: 1).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: KeyedSubtree(
+                  key: ValueKey<String>('hero-art-${url ?? ''}-$title'),
+                  child: JuicyArtwork(
+                    url: url,
+                    size: artworkSize,
+                    borderRadius: BorderRadius.zero,
+                  ),
+                ),
+              ),
             ),
           ),
         ),

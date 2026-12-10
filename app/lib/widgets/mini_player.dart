@@ -13,6 +13,10 @@ final ValueNotifier<VoidCallback?> miniPlayerToggle =
 final ValueNotifier<VoidCallback?> miniPlayerNext =
     ValueNotifier<VoidCallback?>(null);
 
+/// Acción «anterior» del reproductor, compartida con el mini-player global.
+final ValueNotifier<VoidCallback?> miniPlayerPrevious =
+    ValueNotifier<VoidCallback?>(null);
+
 /// Progreso real (0..1) del reproductor, compartido con el mini-player global.
 final ValueNotifier<double> miniPlayerProgress = ValueNotifier<double>(0.0);
 

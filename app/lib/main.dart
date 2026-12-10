@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'app_state.dart';
 import 'audio_handler.dart';
 import 'design/design.dart';
+import 'download_notifications.dart';
 import 'local_engine.dart';
 import 'screens/home_screen.dart';
 import 'screens/library_screen.dart';
@@ -14,6 +15,7 @@ import 'widgets/appearance.dart';
 import 'widgets/dj_mini_player.dart';
 import 'widgets/dj_nav.dart';
 import 'widgets/home_cards.dart';
+import 'widgets/juicy_haptics.dart';
 import 'widgets/mini_player.dart';
 import 'widgets/selected_track.dart';
 
@@ -25,6 +27,9 @@ Future<void> main() async {
 
   // Arte local: se materializa el asset incluido, sin peticiones de red.
   await prepareLocalArtwork();
+
+  // Notificaciones de progreso de descargas/importaciones (best-effort).
+  await DownloadNotifications.init();
 
   // Sesión nativa (notificación, auriculares, Bluetooth, lock screen) con la
   // configuración canónica: conserva el servicio en primer plano al pausar.
@@ -191,6 +196,10 @@ class _HomePageState extends State<HomePage> {
                       juicyAudioHandler.skipToNext();
                     }
                   },
+                  onPrevious: () {
+                    final previous = miniPlayerPrevious.value;
+                    if (previous != null) previous();
+                  },
                   onExpand: _openNowPlaying,
                 );
               },
@@ -257,6 +266,7 @@ class _HomePageState extends State<HomePage> {
                   JuicyNav(
                     selectedIndex: _index,
                     onDestinationSelected: (index) {
+                      JuicyHaptics.selection();
                       setState(() => _index = index);
                     },
                   ),

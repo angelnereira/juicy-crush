@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -28,6 +29,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _language = 'es';
   bool _localMode = false;
   bool _startingLocal = false;
+  bool _haptics = true;
 
   /// Tema compartido con el resto de pantallas. El integrador puede
   /// sustituir `MaterialApp.theme` por [JuicyAppearanceScope] en `main.dart`.
@@ -55,6 +57,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _theme = JuicyAppearance.instance.theme;
       _quality = JuicyAppearance.instance.quality;
       _language = JuicyAppearance.instance.language;
+      _haptics = JuicyAppearance.instance.hapticsEnabled;
     });
   }
 
@@ -421,6 +424,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: context.type.bodySmall?.copyWith(
               color: context.colors.onSurfaceVariant,
             ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Vibración'),
+            subtitle: const Text('Respuesta táctil en los controles'),
+            value: _haptics,
+            onChanged: (value) {
+              setState(() => _haptics = value);
+              unawaited(JuicyAppearance.instance.setHapticsEnabled(value));
+            },
           ),
           // ADR-00Y: «Descarga automática» se retira. La importación ya no
           // baja audio de YouTube; sólo registra fuentes autorizadas.

@@ -911,6 +911,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                   progress: progress,
                   onToggle: miniPlayerToggle.value,
                   onNext: miniPlayerNext.value,
+                  onPrevious: miniPlayerPrevious.value,
                   onExpand: () => Navigator.of(context).maybePop(),
                 );
               },

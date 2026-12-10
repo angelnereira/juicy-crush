@@ -9,6 +9,7 @@ import 'analysis/audio_analyzer.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'download_notifications.dart';
 import 'local_youtube.dart';
 import 'app_state.dart';
 
@@ -495,6 +496,10 @@ class AudioSourceResolver {
     }
     final spooler = streamSpooler;
     if (canStream && spooler != null && (streamFailed || stream == null)) {
+      await DownloadNotifications.showProgress(
+        title: 'Descargando canción',
+        body: track['title']?.toString() ?? id,
+      );
       try {
         final dest =
             '$cacheDirectory/stream-buffer/${juicyAudioFileName(id).replaceAll('.mp3', '.audio')}';
@@ -504,6 +509,8 @@ class AudioSourceResolver {
         }
       } catch (_) {
         // Sin spool: se cae al error honesto de abajo.
+      } finally {
+        await DownloadNotifications.close();
       }
       streamFailed = true;
     }
@@ -1310,6 +1317,10 @@ class LocalAudio {
     final spooler = _streamSpooler ?? _spoolToBufferFile;
     final rawUrl = track['url']?.toString().trim() ?? '';
     final targetRef = rawUrl.isNotEmpty ? rawUrl : id;
+    await DownloadNotifications.showProgress(
+      title: 'Descargando canción',
+      body: track['title']?.toString() ?? id,
+    );
     try {
       final destination = await _bufferDestination(targetRef);
       final path =
@@ -1333,6 +1344,8 @@ class LocalAudio {
       if (!_isStale(generation)) {
         _emitFailure(AudioFailure.openFailed(trackId: id));
       }
+    } finally {
+      await DownloadNotifications.close();
     }
   }
 

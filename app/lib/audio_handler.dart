@@ -208,8 +208,15 @@ MediaItem juicyMediaItem({
   String? artist,
   Duration? duration,
   Rating? rating,
+  String? artworkUrl,
 }) {
-  final Uri? art = _localArtUri;
+  // Carátula real de la pista cuando es una URI http(s); si no, el arte
+  // local de la app. Nunca una ruta local inventada.
+  final parsed = artworkUrl == null ? null : Uri.tryParse(artworkUrl);
+  final art =
+      (parsed != null && (parsed.scheme == 'http' || parsed.scheme == 'https'))
+          ? parsed
+          : _localArtUri;
   return MediaItem(
     id: id,
     title: title,
@@ -565,6 +572,9 @@ class JuicyAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
         title: track['title']?.toString() ?? 'Sin título',
         artist: track['channel']?.toString() ?? track['artist']?.toString(),
         duration: seconds == null ? null : Duration(seconds: seconds),
+        artworkUrl: track['thumbnail']?.toString() ??
+            track['artwork']?.toString() ??
+            track['cover']?.toString(),
       ));
     }
     final paths = resolvedLocalPaths;

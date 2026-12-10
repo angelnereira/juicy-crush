@@ -16,6 +16,7 @@ class JuicyMiniPlayer extends StatelessWidget {
     this.onExpand,
     this.onCast,
     this.onNext,
+    this.onPrevious,
     this.loading = false,
     this.offline = false,
   });
@@ -27,8 +28,11 @@ class JuicyMiniPlayer extends StatelessWidget {
   final VoidCallback? onExpand;
   final VoidCallback? onCast;
 
-  /// Se conserva por compatibilidad de la API pública; la UI ya no lo muestra.
+  /// Deslizar a la izquierda = siguiente; a la derecha = anterior.
+  /// La UI ya no muestra botón de siguiente (como la referencia), pero el
+  /// gesto lo conserva vivo.
   final VoidCallback? onNext;
+  final VoidCallback? onPrevious;
   final bool loading;
   final bool offline;
 
@@ -76,7 +80,20 @@ class JuicyMiniPlayer extends StatelessWidget {
                 ),
               ),
               Expanded(
-                child: Material(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragEnd: (details) {
+                    final velocity = details.primaryVelocity ?? 0;
+                    if (velocity < -300) {
+                      onNext?.call();
+                    } else if (velocity > 300) {
+                      onPrevious?.call();
+                    }
+                  },
+                  onVerticalDragEnd: (details) {
+                    if ((details.primaryVelocity ?? 0) > 300) onExpand?.call();
+                  },
+                  child: Material(
                   color: scheme.surfaceContainerHighest,
                   child: Row(
                     children: <Widget>[
@@ -96,10 +113,18 @@ class JuicyMiniPlayer extends StatelessWidget {
                                   Semantics(
                                     image: true,
                                     label: 'Carátula de $title',
-                                    child: JuicyArtwork(
+                                    child: AnimatedSwitcher(
+                                      duration: MediaQuery.disableAnimationsOf(context)
+                                          ? Duration.zero
+                                          : context.juicy.motion.fast,
+                                      child: KeyedSubtree(
+                                        key: ValueKey<String>(current.id),
+                                        child: JuicyArtwork(
                                       url: current.artworkPath,
                                       size: context.juicy.metrics.touchMin,
                                       borderRadius: BorderRadius.circular(context.juicy.metrics.s1),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                   SizedBox(width: context.juicy.metrics.s3),
@@ -181,6 +206,7 @@ class JuicyMiniPlayer extends StatelessWidget {
                       ),
                       SizedBox(width: context.juicy.metrics.s1),
                     ],
+                  ),
                   ),
                 ),
               ),

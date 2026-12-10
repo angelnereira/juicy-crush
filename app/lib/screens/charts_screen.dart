@@ -296,6 +296,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                   progress: progress,
                   onToggle: miniPlayerToggle.value,
                   onNext: miniPlayerNext.value,
+                  onPrevious: miniPlayerPrevious.value,
                   onExpand: () => Navigator.of(context).maybePop(),
                 );
               },

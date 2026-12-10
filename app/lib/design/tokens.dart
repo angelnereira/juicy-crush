@@ -1,6 +1,7 @@
 // Capa pública de tokens M3E. Los valores viven en `tokens.g.dart`, generado
 // desde `tokens.json`. Aquí NO hay colores, radios ni tamaños literales.
 // Fuentes: docs/f1/03-sistema-diseno.md:24-50; DECISIONS.md D-F1-13.
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'tokens.g.dart';
@@ -195,6 +196,16 @@ class JuicyTheme {
         .apply(fontFamily: GeneratedTokens.typeFamily);
     return (base ?? ThemeData()).copyWith(
       colorScheme: scheme,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: <TargetPlatform, PageTransitionsBuilder>{
+          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: FadeForwardsPageTransitionsBuilder(),
+        },
+      ),
       textTheme: textTheme,
       visualDensity: VisualDensity.standard,
       materialTapTargetSize: MaterialTapTargetSize.padded,

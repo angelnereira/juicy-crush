@@ -3,6 +3,7 @@
 // `design/tokens.g.dart` a través de `design/tokens.dart`.
 // Fuentes: docs/f1/03-sistema-diseno.md:24-50; DECISIONS.md D-F1-13;
 // docs/f1/03-sistema-diseno.md:268-280 (O1/O5).
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'design/design.dart' as m3e;
@@ -169,6 +170,16 @@ abstract final class AppTheme {
     final textTheme = _textTheme(brightness, scheme);
     return base.copyWith(
       colorScheme: scheme,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: <TargetPlatform, PageTransitionsBuilder>{
+          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.windows: FadeForwardsPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: FadeForwardsPageTransitionsBuilder(),
+        },
+      ),
       textTheme: textTheme,
       // En oscuro `AmbientBackground` pinta la superficie opaca detrás.
       scaffoldBackgroundColor:

@@ -19,6 +19,7 @@ import '../widgets/local_status_dot.dart';
 import '../widgets/spectrogram_painter.dart';
 import '../track_edits.dart';
 import '../widgets/cue_pad.dart';
+import '../widgets/juicy_haptics.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/now_playing_hero.dart';
 import '../widgets/selected_track.dart';
@@ -211,6 +212,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     });
     miniPlayerToggle.value = _togglePlay;
     miniPlayerNext.value = _next;
+    miniPlayerPrevious.value = _previous;
     _bpm = _initialBpm();
     _seedQueueFromSelection();
     _loadLibraryQueue();
@@ -303,6 +305,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     unawaited(_libraryStatusSub?.cancel());
     miniPlayerToggle.value = null;
     miniPlayerNext.value = null;
+    miniPlayerPrevious.value = null;
     miniPlayerPlaying.value = false;
     miniPlayerProgress.value = 0.0;
     unawaited(_audio.dispose());
@@ -361,6 +364,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         title: _titleOf(track),
         artist: _artistOf(track),
         duration: _audio.duration ?? _durationOf(track),
+        artworkUrl: _artworkUrl,
       ),
       playing: _audio.isPlaying,
       position: _position,
@@ -372,6 +376,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 
   Future<void> _togglePlay() async {
+    JuicyHaptics.light();
     final track = selectedTrack.value;
     if (track == null) {
       _message('Elige una canción en tu biblioteca');
@@ -393,6 +398,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 
   Future<void> _next() async {
+    JuicyHaptics.light();
     try {
       await _audio.next();
     } catch (_) {
@@ -402,6 +408,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 
   Future<void> _previous() async {
+    JuicyHaptics.light();
     try {
       await _audio.previous();
     } catch (_) {
@@ -1331,6 +1338,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                   title: _title,
                   artist: _artist,
                   onCollapse: _collapse,
+                  onSwipeDown: _collapse,
                   onOutput: _openOutputSheet,
                   onCast: _openOutputSheet,
                   onSparkle: () => unawaited(_openSheet(_SheetKind.metrics)),
