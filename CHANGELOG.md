@@ -183,3 +183,21 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `src/metrics.rs`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.9.0 — 2026-12-10
+
+- **Tipo de cambio:** `minor` (anterior: `0.8.0`)
+- **Motivo del bump:** nueva funcionalidad (`feat`)
+- **Commits que generaron esta versión:**
+- `a76b4ad` feat: separar metricas publicas de chart y cerrar sync de playlists
+- **Archivos tocados:**
+- `Cargo.lock`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/test/captures/capturas/06_now_playing.png`
+- `docs/auditoria-v0.1/METRICAS_Y_CHARTS.md`
+- `src/db.rs`
+- `src/http.rs`
+- `src/metrics.rs`
+- `src/store.rs`
+- `tests/adaptation_capabilities.rs`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
