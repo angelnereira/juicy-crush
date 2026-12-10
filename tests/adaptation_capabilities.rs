@@ -277,3 +277,30 @@ fn inventario_rechaza_trafico_observado() {
     index.push(ok).unwrap();
     assert_eq!(index.canonical_rows().len(), 1);
 }
+
+// ---------------------------------------------------------------------------
+// D-MET-01/02 · separación de familias y retención de 30 días
+// ---------------------------------------------------------------------------
+
+#[test]
+fn metricas_antiguas_cargan_sin_campos_nuevos() {
+    let old: juicy_crush::store::Metrics =
+        serde_json::from_str(r#"{"view_count":10,"like_count":1,"fetched_at":100}"#).unwrap();
+    assert_eq!(old.view_count, Some(10));
+    assert_eq!(old.comment_count, None);
+    assert_eq!(old.source, None);
+    assert_eq!(old.chart_frequency, None);
+    assert_eq!(old.chart_metric_kind, None);
+    assert_eq!(old.trend_score, None);
+}
+
+#[test]
+fn snapshot_caduca_a_los_30_dias() {
+    let m = juicy_crush::store::Metrics {
+        fetched_at: 100,
+        ..Default::default()
+    };
+    assert!(!m.is_expired(100 + juicy_crush::store::METRICS_MAX_AGE_SECS));
+    assert!(m.is_expired(100 + juicy_crush::store::METRICS_MAX_AGE_SECS + 1));
+    assert!(!juicy_crush::store::Metrics::default().is_expired(u64::MAX));
+}

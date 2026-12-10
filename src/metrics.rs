@@ -24,9 +24,16 @@ fn frozen_metrics(
     Metrics {
         view_count: entry.get("view_count").and_then(Value::as_u64),
         like_count: entry.get("like_count").and_then(Value::as_u64),
+        // Sólo si la fuente lo declara: el conteo público de «no me gusta»
+        // no se expone nunca y aquí no se inventa ningún valor.
+        comment_count: entry.get("comment_count").and_then(Value::as_u64),
         chart_title,
         chart_rank,
+        // Frecuencia y tipo de señal sin declarar por la fuente => unknown.
+        chart_frequency: None,
+        chart_metric_kind: None,
         trend_score: None,
+        source: Some("youtube_metadata".to_string()),
         fetched_at: now,
     }
 }

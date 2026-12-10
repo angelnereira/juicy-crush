@@ -43,7 +43,7 @@ use tokio_stream::wrappers::{BroadcastStream, UnboundedReceiverStream};
 use self::paths::LibraryRoot;
 use crate::acquisition::{self, Authorization, UserFileAdapter};
 use crate::downloader::{
-    classify_failure, download_all, DownloadOptions, ProgressEvent, QualityProfile, Summary,
+    classify_failure, DownloadOptions, ProgressEvent, QualityProfile, Summary,
 };
 use crate::export;
 use crate::extractor::{dedupe, extract, merge, ExtractOptions};
@@ -1491,6 +1491,102 @@ async fn get_playlist(
 }
 
 /// Actualiza una playlist/mix: descarga sólo las canciones nuevas y actualiza el estado.
+/// Fusiona el orden remoto fresco con lo guardado: manda la lista remota
+/// (altas, bajas y reorden incluidos) y se conservan intactos los campos
+/// locales del DJ (BPM, key, tags, cues, letra, procedencia, métricas y el
+/// punto de estado deriva de ellos). Devuelve (playlist, added, removed,
+/// reordered). Nunca descarga audio (ADR-00Y).
+fn merge_fresh_playlist(
+    stored: store::StoredPlaylist,
+    fresh: &Playlist,
+) -> (store::StoredPlaylist, usize, usize, bool) {
+    use std::collections::HashMap;
+    let by_id: HashMap<String, store::StoredTrack> = stored
+        .tracks
+        .iter()
+        .cloned()
+        .map(|t| (t.id.clone(), t))
+        .collect();
+    let known_ids: Vec<String> = stored.tracks.iter().map(|t| t.id.clone()).collect();
+    let fresh_ids: Vec<String> = fresh.tracks.iter().map(|t| t.id.clone()).collect();
+    let known_set: std::collections::HashSet<&str> = known_ids.iter().map(|s| s.as_str()).collect();
+    let fresh_set: std::collections::HashSet<&str> = fresh_ids.iter().map(|s| s.as_str()).collect();
+    let added = fresh_ids
+        .iter()
+        .filter(|id| !known_set.contains(id.as_str()))
+        .count();
+    let removed = known_ids
+        .iter()
+        .filter(|id| !fresh_set.contains(id.as_str()))
+        .count();
+    let common_before: Vec<&String> = known_ids
+        .iter()
+        .filter(|id| fresh_set.contains(id.as_str()))
+        .collect();
+    let common_after: Vec<&String> = fresh_ids
+        .iter()
+        .filter(|id| known_set.contains(id.as_str()))
+        .collect();
+    let reordered = common_before != common_after;
+
+    let mut merged_tracks: Vec<store::StoredTrack> = Vec::with_capacity(fresh.tracks.len());
+    for t in &fresh.tracks {
+        match by_id.get(&t.id) {
+            Some(existing) => {
+                let mut track = existing.clone();
+                track.title = t.title.clone();
+                track.url = t.url.clone();
+                if t.channel.is_some() {
+                    track.channel = t.channel.clone();
+                }
+                if t.duration_secs.is_some() {
+                    track.duration_secs = t.duration_secs;
+                }
+                if t.published_at.is_some() {
+                    track.published_at = t.published_at.clone();
+                }
+                merged_tracks.push(track);
+            }
+            None => merged_tracks.push(store::StoredTrack {
+                id: t.id.clone(),
+                title: t.title.clone(),
+                url: t.url.clone(),
+                channel: t.channel.clone(),
+                duration_secs: t.duration_secs,
+                published_at: t.published_at.clone(),
+                ..Default::default()
+            }),
+        }
+    }
+    let mut original_ids: Vec<String> = stored
+        .original_ids
+        .into_iter()
+        .filter(|id| fresh_set.contains(id.as_str()))
+        .collect();
+    for id in &fresh_ids {
+        if !original_ids.contains(id) {
+            original_ids.push(id.clone());
+        }
+    }
+    (
+        store::StoredPlaylist {
+            id: stored.id,
+            url: if fresh.source_url.is_empty() {
+                stored.url
+            } else {
+                fresh.source_url.clone()
+            },
+            title: fresh.title.clone().unwrap_or(stored.title),
+            tracks: merged_tracks,
+            updated_at: store::now(),
+            original_ids,
+        },
+        added,
+        removed,
+        reordered,
+    )
+}
+
 async fn refresh_playlist(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -1520,46 +1616,10 @@ async fn refresh_playlist(
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(ApiError::from)?;
 
-    let known: std::collections::HashSet<String> =
-        stored.tracks.iter().map(|t| t.id.clone()).collect();
-    let new_tracks: Vec<Track> = fresh
-        .tracks
-        .iter()
-        .filter(|t| !known.contains(&t.id))
-        .cloned()
-        .collect();
-
-    if !new_tracks.is_empty() {
-        let mut playlist = fresh.clone();
-        playlist.tracks = new_tracks.clone();
-        let dl_opts = DownloadOptions {
-            out_dir: st.default_out_dir.clone(),
-            jobs: st.default_jobs,
-            quality: QualityProfile::parse(&st.default_quality),
-            max_retries: st.default_max_retries,
-            progress: None,
-            overwrite: false,
-            dry_run: false,
-            playlist_subdir: st.default_playlist_subdir,
-            embed_thumbnail: true,
-            verbose: false,
-            cancel: None,
-        };
-        let _ = download_all(&st.yt_dlp, &st.ffmpeg, &playlist, &dl_opts).await;
-    }
-
-    let mut merged = stored;
-    for t in &new_tracks {
-        merged.tracks.push(StoredTrack {
-            id: t.id.clone(),
-            title: t.title.clone(),
-            url: t.url.clone(),
-            channel: t.channel.clone(),
-            duration_secs: t.duration_secs,
-            ..Default::default()
-        });
-    }
-    merged.updated_at = store::now();
+    // Sync honesto: manda el orden remoto (altas/bajas/reorden) y se
+    // conservan las ediciones locales. Sin descarga de audio (ADR-00Y):
+    // las canciones nuevas entran como referencias reproducibles en buffer.
+    let (merged, added, removed, reordered) = merge_fresh_playlist(stored, &fresh);
     {
         st.store
             .data
@@ -1573,7 +1633,9 @@ async fn refresh_playlist(
 
     Ok(Json(json!({
         "id": id,
-        "added": new_tracks.len(),
+        "added": added,
+        "removed": removed,
+        "reordered": reordered,
         "total": merged.tracks.len(),
         "title": merged.title
     })))
@@ -3339,25 +3401,9 @@ async fn run_watch_check(st: &Arc<AppState>) -> (usize, usize, bool) {
             .filter(|t| !known.contains(&t.id))
             .cloned()
             .collect();
-        if !new_tracks.is_empty() {
-            let mut playlist = fresh.clone();
-            playlist.tracks = new_tracks.clone();
-            let dl_opts = DownloadOptions {
-                out_dir: st.default_out_dir.clone(),
-                jobs: st.default_jobs,
-                quality: QualityProfile::parse(&st.default_quality),
-                max_retries: st.default_max_retries,
-                progress: None,
-                overwrite: false,
-                dry_run: false,
-                playlist_subdir: st.default_playlist_subdir,
-                embed_thumbnail: true,
-                verbose: false,
-                cancel: None,
-            };
-            let _ = download_all(&st.yt_dlp, &st.ffmpeg, &playlist, &dl_opts).await;
-            total_new += new_tracks.len();
-        }
+        // Sin descarga de audio (ADR-00Y): las novedades entran como
+        // referencias reproducibles en buffer al fusionar abajo.
+        total_new += new_tracks.len();
         let removed: Vec<String> = entry
             .known_ids
             .iter()
@@ -3370,7 +3416,32 @@ async fn run_watch_check(st: &Arc<AppState>) -> (usize, usize, bool) {
             order_changed = true;
         }
         let _ = st.store.update_watch(&entry.id, ids).await;
-        let _ = st.store.upsert_playlist(&fresh).await;
+        // Fusión honesta: orden remoto con ediciones locales intactas.
+        let stored_now = {
+            let snapshot = st.store.snapshot().await;
+            snapshot.playlists.get(&entry.id).cloned().or_else(|| {
+                snapshot
+                    .playlists
+                    .values()
+                    .find(|pl| pl.url == entry.url)
+                    .cloned()
+            })
+        };
+        match stored_now {
+            Some(stored) => {
+                let (merged, _, _, _) = merge_fresh_playlist(stored, &fresh);
+                st.store
+                    .data
+                    .write()
+                    .await
+                    .playlists
+                    .insert(entry.id.clone(), merged);
+                let _ = st.store.save().await;
+            }
+            None => {
+                let _ = st.store.upsert_playlist(&fresh).await;
+            }
+        }
     }
     (total_new, total_removed, order_changed)
 }
@@ -3669,5 +3740,98 @@ mod tests {
         assert!(imported.provenance.authorization_ref.is_some());
         assert!(imported.provenance.acquired_at.is_some());
         std::fs::remove_dir_all(dir).ok();
+    }
+    #[test]
+    fn merge_fresh_aplica_orden_remoto_y_conserva_ediciones_locales() {
+        let stored = store::StoredPlaylist {
+            id: "p1".into(),
+            url: "https://example.invalid/playlist".into(),
+            title: "Lista".into(),
+            tracks: vec![
+                store::StoredTrack {
+                    id: "a".into(),
+                    title: "A vieja".into(),
+                    url: "https://example.invalid/a".into(),
+                    bpm: Some(124.0),
+                    tags: Some(vec!["favorito".into()]),
+                    ..Default::default()
+                },
+                store::StoredTrack {
+                    id: "b".into(),
+                    title: "B".into(),
+                    url: "https://example.invalid/b".into(),
+                    ..Default::default()
+                },
+                store::StoredTrack {
+                    id: "c".into(),
+                    title: "C".into(),
+                    url: "https://example.invalid/c".into(),
+                    notes: Some("cue del DJ".into()),
+                    ..Default::default()
+                },
+            ],
+            updated_at: 1,
+            original_ids: vec!["a".into(), "b".into(), "c".into()],
+        };
+        let fresh = Playlist {
+            source_url: "https://example.invalid/playlist".into(),
+            kind: crate::model::SourceKind::Playlist,
+            id: Some("p1".into()),
+            title: Some("Lista".into()),
+            channel: None,
+            tracks: vec![
+                Track {
+                    index: 0,
+                    id: "c".into(),
+                    title: "C nueva".into(),
+                    url: "https://example.invalid/c2".into(),
+                    channel: None,
+                    duration_secs: Some(200),
+                    thumbnail: None,
+                    published_at: None,
+                },
+                Track {
+                    index: 1,
+                    id: "a".into(),
+                    title: "A nueva".into(),
+                    url: "https://example.invalid/a".into(),
+                    channel: None,
+                    duration_secs: None,
+                    thumbnail: None,
+                    published_at: None,
+                },
+                Track {
+                    index: 2,
+                    id: "d".into(),
+                    title: "D nueva".into(),
+                    url: "https://example.invalid/d".into(),
+                    channel: None,
+                    duration_secs: Some(180),
+                    thumbnail: None,
+                    published_at: None,
+                },
+            ],
+        };
+        let (merged, added, removed, reordered) = merge_fresh_playlist(stored, &fresh);
+        assert_eq!(
+            merged
+                .tracks
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>(),
+            ["c", "a", "d"]
+        );
+        assert_eq!((added, removed, reordered), (1, 1, true));
+        let a = &merged.tracks[1];
+        assert_eq!(a.title, "A nueva");
+        assert_eq!(a.bpm, Some(124.0));
+        assert_eq!(a.tags.as_deref(), Some(["favorito".to_string()].as_slice()));
+        let c = &merged.tracks[0];
+        assert_eq!(c.notes.as_deref(), Some("cue del DJ"));
+        assert_eq!(c.duration_secs, Some(200));
+        assert_eq!(
+            merged.original_ids,
+            vec!["a".to_string(), "c".to_string(), "d".to_string()]
+        );
     }
 }

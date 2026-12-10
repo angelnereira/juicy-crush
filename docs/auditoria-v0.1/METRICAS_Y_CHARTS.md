@@ -173,3 +173,17 @@ ciclos consecutivos.
 
 Las manifiestos de playlist siguen siendo referencias por Track ID; las
 vistas *desde* una playlist se guardan como `PlaylistPublicMetrics` aparte.
+
+## Ejecución parcial (2026-12-10)
+
+Hecho: `Metrics` separa los campos públicos (`comment_count`, `source`) de
+los de chart (`chart_frequency`, `chart_metric_kind` declarados o `None`),
+con caducidad de retención de 30 días (`is_expired`); la caption del
+reproductor muestra dos grupos etiquetados. El refresco/watcher fusiona con
+`merge_fresh_playlist` (orden remoto, altas/bajas/reorden, ediciones locales
+intactas) y ya no invoca el downloader retirado.
+
+Pendiente (siguiente lote): esquema Drift v3 (`chart_snapshots`,
+`chart_entries` con `rank_delta`, `media_metrics`, `sync_state`), endpoint
+`/charts/sync?since=` con deltas y purga efectiva, SWR en Flutter y refresco
+con workmanager/BGTaskScheduler. Nada de eso se da por hecho.

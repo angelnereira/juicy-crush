@@ -2245,6 +2245,7 @@ mod tests {
                 chart_rank: Some(3),
                 trend_score: Some(0.5),
                 fetched_at: 100,
+                ..Default::default()
             }),
             metrics_history: vec![Metrics {
                 fetched_at: 90,

@@ -965,7 +965,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         '${two(local.hour)}:${two(local.minute)}';
   }
 
-  /// Etiqueta honesta: procedencia y fecha de corte, sin «tiempo real».
+  /// Dos familias separadas (D-MET-01): métricas públicas con procedencia y
+  /// fecha de corte, y posición en lista configurada cuando la fuente la
+  /// declara. La posición nunca se deriva de las vistas.
   String get _metricsCaption {
     final date = _formatFetchedAt(
       _metrics['fetched_at'] ?? _track?['fetched_at'],
@@ -978,13 +980,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             .trim()
             .toLowerCase() ??
         '';
-    final source = rawSource == 'youtube'
+    final source = rawSource == 'youtube' || rawSource == 'youtube_metadata'
         ? 'YouTube (sólo metadatos)'
         : 'biblioteca local';
-    return date == null
-        ? 'Procedencia: $source · sin fecha de consulta · sin sincronizar'
-        : 'Procedencia: $source · consultado el $date · '
+    final publicPart = date == null
+        ? 'Métricas públicas: $source · sin fecha de consulta · sin sincronizar'
+        : 'Métricas públicas: $source · consultado el $date · '
               'sin sincronización automática';
+    final chartTitle = _metric('chart_title')?.toString().trim() ?? '';
+    final chartRank = _metric('chart_rank');
+    if (chartTitle.isEmpty || chartRank == null) return publicPart;
+    final frequency = _metric('chart_frequency')?.toString().trim() ?? '';
+    final chartPart =
+        'Posición en lista configurada: $chartTitle #$chartRank'
+        '${frequency.isEmpty ? '' : ' · $frequency'}';
+    return '$publicPart · $chartPart';
   }
 
   /// Procedencia del archivo que suena: siempre local/offline-first.

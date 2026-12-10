@@ -133,16 +133,41 @@ fn patch_field<T: DeserializeOwned>(patch: &Value, key: &str) -> Result<Option<T
     }
 }
 
-/// Métrica puntual de una canción (visualizaciones, chart, tendencia).
+/// Edad máxima de un snapshot de métricas almacenado (30 días, política de
+/// YouTube API Services: refrescar o purgar metadatos almacenados).
+pub const METRICS_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// Métricas de una canción en dos familias que nunca se mezclan
+/// (`docs/auditoria-v0.1/METRICAS_Y_CHARTS.md`, D-MET-01): las públicas
+/// (`view_count`, `like_count`, `comment_count`, con `source` y
+/// `fetched_at` siempre declarados) y las de chart (`chart_title` /
+/// `chart_rank` de una lista concreta, con su `chart_frequency` y
+/// `chart_metric_kind` cuando la fuente los declara).
+/// Un rank jamás se deriva de `view_count`. `trend_score` permanece `None`
+/// (H-2: sin serie histórica ni tendencia propia).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Metrics {
     pub view_count: Option<u64>,
     pub like_count: Option<u64>,
+    pub comment_count: Option<u64>,
     pub chart_title: Option<String>,
     pub chart_rank: Option<u64>,
+    /// Frecuencia declarada del chart (`daily`, `weekly`, …); `None` = unknown.
+    pub chart_frequency: Option<String>,
+    /// Tipo de señal del chart (`recent_velocity`, `summed_version_views`, …).
+    pub chart_metric_kind: Option<String>,
     pub trend_score: Option<f64>,
+    /// Procedencia declarada del snapshot; nunca un endpoint ni una clave.
+    pub source: Option<String>,
     pub fetched_at: u64,
+}
+
+impl Metrics {
+    /// Caducado según la retención de 30 días: no debe servirse como actual.
+    pub fn is_expired(&self, now: u64) -> bool {
+        self.fetched_at > 0 && now.saturating_sub(self.fetched_at) > METRICS_MAX_AGE_SECS
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
