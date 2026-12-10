@@ -276,3 +276,15 @@ emite dictamen legal.
 |----|----------|--------|
 | D-STREAM-01 | Si una pista no tiene archivo local, el tap la reproduce en buffer en memoria (URI temporal del manifiesto de audio) sin escribir ningún archivo en la biblioteca ni en Music Lake; el punto de estado sigue en «Sin descargar». La descarga persistente con `yt-dlp` sigue retirada (410 en `/download`) | **APROBADO_HUMANO 2026-12-10** (sustituye H-1 sólo para buffer volátil) |
 | D-DATA-01 | Eliminar datos e imágenes hardcodeadas/mocks del código de producción: sin consultas de ejemplo en Búsqueda y sin logo como carátula falsa; las carátulas son reales o generadas | **APROBADO_HUMANO 2026-12-10** |
+
+## Métricas públicas vs señales de charts (2026-12-09)
+
+| ID | Decisión | Estado |
+|----|----------|--------|
+| D-MET-01 | Separar métricas públicas (vistas/likes/comentarios/suscriptores/audiencia mensual) de las señales de chart por ranking, con frecuencia y tipo de señal declarados; nunca derivar un rank desde `view_count` | **APROBADO_HUMANO 2026-12-09** (investigación del usuario) |
+| D-MET-02 | Sin serie histórica ni tendencia propia (H-2 sigue vigente): la velocidad sólo se muestra si la declara la fuente del chart; el `dislike_count` público no existe y no se inventa | **VIGENTE** |
+| D-MET-03 | Sincronización de playlists importadas: aplicar altas/bajas/reorden del watcher sin pisar ediciones locales (tags, cues, procedencia, dot) y retirar la llamada muerta al downloader retirado | **APROBADO_HUMANO 2026-12-09** |
+
+Especificación completa: `docs/auditoria-v0.1/METRICAS_Y_CHARTS.md`.
+| D-MET-04 | Backend intermediario de sincronización: la API key (si se usa Data API v3) vive sólo en el motor/servidor, nunca en Flutter; cadencias 15 min (tendencias) y 6–24 h (semanales); purga de metadatos a 30 días; SWR + delta `GET /charts/sync?since=`; refresco con workmanager/BGTaskScheduler. El núcleo sigue sin depender de servidor central ni cuenta | **APROBADO_HUMANO 2026-12-09** |
+| D-MET-05 | Esquema Drift v3 para charts: `chart_snapshots`, `chart_entries` (con `rank_delta`), `media_metrics` y `sync_state`; requiere migración versionada 2→3 | **APROBADO_HUMANO 2026-12-09** |

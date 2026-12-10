@@ -143,3 +143,43 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `tests/range_transport.rs`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.8.0 — 2026-12-10
+
+- **Tipo de cambio:** `minor` (anterior: `0.7.0`)
+- **Motivo del bump:** nueva funcionalidad (`feat`)
+- **Commits que generaron esta versión:**
+- `5c250b2` feat: tap-to-play en buffer para pistas no descargadas y sin mocks
+- `34b5d34` refactor(quality): clippy limpio, rustfmt y CI con -D warnings
+- **Archivos tocados:**
+- `.github/workflows/ci.yml`
+- `.gitignore`
+- `DECISIONS.md`
+- `app/lib/data/metadata_mapper.dart`
+- `app/lib/data/quality_option.dart`
+- `app/lib/local_audio.dart`
+- `app/lib/local_youtube.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/screens/search_screen.dart`
+- `app/lib/url_normalizer.dart`
+- `app/lib/widgets/dj_track_row.dart`
+- `app/lib/widgets/mini_player.dart`
+- `app/lib/widgets/now_playing_hero.dart`
+- `app/lib/widgets/quality_selector.dart`
+- `app/lib/widgets/set_timeline.dart`
+- `app/test/audio/fakes.dart`
+- `app/test/audio/source_resolution_test.dart`
+- `app/test/audio/stream_playback_test.dart`
+- `app/test/captures/capturas/02_search.png`
+- `app/test/captures/ui_guard_test.dart`
+- `app/test/data/adapted_capabilities_test.dart`
+- `docs/REVIEW.md`
+- `src/acquisition.rs`
+- `src/analysis.rs`
+- `src/db.rs`
+- `src/feature_flags.rs`
+- `src/http.rs`
+- `src/lib.rs`
+- `src/media_format.rs`
+- `src/metrics.rs`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+

@@ -129,3 +129,12 @@ ningún agente aprueba en nombre del humano ni emite dictamen legal.
 sin tabla itag; 0 sockets salientes en los tests. Verificación: `cargo test`
 y `flutter test` en verde. La pipa de adquisición de YouTube permanece
 `BLOQUEADO_HUMANO` (requiere A+V).
+
+## Métricas públicas vs charts y sync de playlists (2026-12-09)
+
+`docs/auditoria-v0.1/METRICAS_Y_CHARTS.md` (D-MET-01..03): separar
+`PublicMetrics` de `ChartSignal` por ranking/frecuencia/tipo de señal, sin
+derivar ranks desde vistas ni series propias (H-2); y cerrar el refresco de
+playlists (quitar la llamada muerta a `download_all`, aplicar bajas/reorden
+del watcher protegiendo ediciones locales). Se implementa tras la compilación
+en curso para no mezclar el release.
