@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
-    <!-- Android 13+ (API 33). NO se solicita en tiempo de ejecución: gate D7 pendiente de humano. -->
+    <!-- Android 13+ (API 33). Se solicita contextualmente en la primera descarga/importacion (D-UX-03), nunca en frio al arrancar. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:usesCleartextTraffic="true"

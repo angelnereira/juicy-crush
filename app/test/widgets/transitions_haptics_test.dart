@@ -134,5 +134,30 @@ void main() {
       await tester.pump();
       expect(previous, 1);
     });
+
+    testWidgets('deslizar arriba abre Ahora suena', (tester) async {
+      var expanded = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: JuicyTheme.apply(),
+          home: Scaffold(
+            body: JuicyMiniPlayer(
+              track: const TrackView(id: 't1', title: 'Tema', artist: 'Artista'),
+              playing: true,
+              progress: 0.5,
+              onToggle: () {},
+              onExpand: () => expanded++,
+            ),
+          ),
+        ),
+      );
+      await tester.fling(
+        find.byType(JuicyMiniPlayer),
+        const Offset(0, -400),
+        1000,
+      );
+      await tester.pump();
+      expect(expanded, 1);
+    });
   });
 }

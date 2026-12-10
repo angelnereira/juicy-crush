@@ -91,7 +91,10 @@ class JuicyMiniPlayer extends StatelessWidget {
                     }
                   },
                   onVerticalDragEnd: (details) {
-                    if ((details.primaryVelocity ?? 0) > 300) onExpand?.call();
+                    // Deslizar arriba sobre la barra abre «Ahora suena»
+                    // (el toque tambien lo abre); abajo no hace nada aqui:
+                    // cerrar es gesto del reproductor, no del mini-player.
+                    if ((details.primaryVelocity ?? 0) < -300) onExpand?.call();
                   },
                   child: Material(
                   color: scheme.surfaceContainerHighest,

@@ -340,6 +340,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           duration: isCurrent
               ? (_audio.duration ?? _durationOf(track))
               : _durationOf(track),
+          artworkUrl: _artworkOf(track),
         ),
       );
     }
@@ -580,9 +581,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
 
   String get _artist => _artistOf(_track);
 
-  String? get _artworkUrl {
+  String? get _artworkUrl => _artworkOf(_track);
+
+  String? _artworkOf(Map<String, dynamic>? track) {
     final value =
-        _track?['thumbnail'] ?? _track?['artwork'] ?? _track?['cover'];
+        track?['thumbnail'] ?? track?['artwork'] ?? track?['cover'];
     final url = value?.toString().trim() ?? '';
     return url.isEmpty ? null : url;
   }

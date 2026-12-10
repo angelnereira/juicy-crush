@@ -308,3 +308,9 @@ que pedir en segundo plano; el contrato `/charts/sync` ya es el estable.
 |----|----------|--------|
 | D-UX-01 | Transiciones con predictive-back en Android y fade-forwards/cupertino en el resto (`pageTransitionsTheme` en ambos temas); háptica centralizada y desactivable en Ajustes; swipe en mini-player (siguiente/anterior/abrir) y swipe-down en la carátula del reproductor para cerrar | **APROBADO_HUMANO 2026-12-10** |
 | D-UX-02 | Notificaciones del sistema: reproducción con carátula real de la pista (media notification) y progreso de descargas/importaciones con `flutter_local_notifications` (best-effort, sin romper la app si no hay plugin) | **APROBADO_HUMANO 2026-12-10** |
+
+## Correccion D-UX-02/D-UX-03 tras auditoria (2026-12-10)
+
+| ID | Correccion | Estado |
+|----|------------|--------|
+| D-UX-03 | `DownloadNotifications.init()` ya NO pide `POST_NOTIFICATIONS` en frio (contradecia el manifiesto y la puerta D7): inicializa sin solicitar (iOS con permisos en false) y el permiso se pide una sola vez, contextualmente, en la primera descarga/importacion iniciada por el usuario, con try separado del init. Notificaciones de descarga con visibilidad `private`. Ademas: la cola de reproduccion publica ahora la caratula real de cada pista (antes solo la pista actual) y el mini-player abre con swipe arriba. Origen: BLOCK de `security` + observaciones de `verificador-evidencias` sobre v0.11.0. | **CORREGIDO_EN_CODIGO 2026-12-10** — el cierre formal de D7 sigue siendo humano |
