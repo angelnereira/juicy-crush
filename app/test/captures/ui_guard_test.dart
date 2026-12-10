@@ -95,6 +95,8 @@ void main() {
     expect(dot, isNot(contains('Wrap(')));
   });
 
+  test('sin datos ni imagenes hardcodeadas en produccion', _noMockProductionData);
+
   test('Modal de opciones ofrece etiquetas, metadata e importar/exportar', () {
     final sheet = _read('lib/widgets/track_options_sheet.dart');
     expect(sheet, contains('Editar etiquetas'));
@@ -105,3 +107,18 @@ void main() {
     expect(sheet, isNot(contains('downloadAudio')));
   });
 }
+
+void _noMockProductionData() {
+  // Sin datos ni imágenes simuladas en el código que se envía en la app:
+  // las consultas de ejemplo y el logo como carátula están prohibidos.
+  final search = _read('lib/screens/search_screen.dart');
+  expect(search, isNot(contains('_sampleQueries')));
+  expect(search, isNot(contains('demarco mr chief')));
+  final mini = _read('lib/widgets/mini_player.dart');
+  expect(mini, isNot(contains('assets/images/logo.png')));
+  final row = _read('lib/widgets/dj_track_row.dart');
+  expect(row, isNot(contains('Image.asset')));
+  final timeline = _read('lib/widgets/set_timeline.dart');
+  expect(timeline, isNot(contains('Image.asset')));
+}
+

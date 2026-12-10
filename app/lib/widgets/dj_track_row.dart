@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../design/design.dart';
 import 'dj_metric_chip.dart';
+import 'juicy_artwork.dart';
 
 class TrackRow extends StatelessWidget {
   const TrackRow({
@@ -142,24 +143,12 @@ class TrackRow extends StatelessWidget {
           color: t.colors.surfaceContainerHigh,
           borderRadius: t.metrics.chipRadius,
         ),
-        child: track.artworkPath == null
-            ? Icon(
-                Icons.music_note_rounded,
-                size: t.metrics.icon,
-                color: t.colors.onSurfaceVariant,
-              )
-            : ClipRRect(
-                borderRadius: t.metrics.chipRadius,
-                child: Image.asset(
-                  track.artworkPath!,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => Icon(
-                    Icons.music_note_rounded,
-                    size: t.metrics.icon,
-                    color: t.colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
+        child: JuicyArtwork(
+          url: track.artworkPath,
+          seed: track.title,
+          size: t.metrics.touchMin,
+          borderRadius: t.metrics.chipRadius,
+        ),
       );
 
   Widget _metrics(JuicyTokens t) => Row(

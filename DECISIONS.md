@@ -269,3 +269,10 @@ Permanecen `BLOQUEADO_HUMANO` la puerta A+V, la descarga/importación/cache de a
 de YouTube, firma/POT/Innertube y H-5/H-6/H-7 (`DECISIONS.md:210-213`,
 `ADAPTACION_SNAPTUBE.md:70-77`). Ningún agente aprueba en nombre del humano ni
 emite dictamen legal.
+
+## Reproduccion en buffer para pistas no descargadas (2026-12-10)
+
+| ID | Decisión | Estado |
+|----|----------|--------|
+| D-STREAM-01 | Si una pista no tiene archivo local, el tap la reproduce en buffer en memoria (URI temporal del manifiesto de audio) sin escribir ningún archivo en la biblioteca ni en Music Lake; el punto de estado sigue en «Sin descargar». La descarga persistente con `yt-dlp` sigue retirada (410 en `/download`) | **APROBADO_HUMANO 2026-12-10** (sustituye H-1 sólo para buffer volátil) |
+| D-DATA-01 | Eliminar datos e imágenes hardcodeadas/mocks del código de producción: sin consultas de ejemplo en Búsqueda y sin logo como carátula falsa; las carátulas son reales o generadas | **APROBADO_HUMANO 2026-12-10** |

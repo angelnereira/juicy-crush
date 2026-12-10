@@ -82,17 +82,6 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   static const _recentStorageKey = 'juicy_search_recent_v2';
 
-  /// Consultas de ejemplo de la captura de referencia: sólo se muestran cuando
-  /// no existe historial guardado; nunca sustituyen a las búsquedas reales.
-  static const _sampleQueries = <String>[
-    'demarco mr chief',
-    'sheanety',
-    'yemil daniyash',
-    'dj nova 2026',
-    'lil brian da prince',
-    'nadir jr',
-  ];
-
   final _controller = TextEditingController();
   final _focus = FocusNode();
   Timer? _debounce;
@@ -117,16 +106,10 @@ class _SearchScreenState extends State<SearchScreen> {
 
   bool get _hasRecentHistory => _recent.isNotEmpty;
 
-  /// Con historial se muestran las consultas guardadas; sin él, las consultas
-  /// de ejemplo de la referencia visual. Las pistas locales alimentan los tres
-  /// tiles de imagen y la fila «New music videos».
-  List<Map<String, dynamic>> get _recentItems => _hasRecentHistory
-      ? _recent
-      : _sampleQueries
-          .map(
-            (query) => <String, dynamic>{'query': query, 'title': query},
-          )
-          .toList();
+  /// Sólo el historial real guardado por el usuario. Sin historial no se
+  /// inventan consultas: las pistas locales alimentan los tres tiles de
+  /// imagen y la fila «New music videos».
+  List<Map<String, dynamic>> get _recentItems => _recent;
 
   List<Map<String, dynamic>> get _recentArtwork =>
       _localTracks.take(3).toList();

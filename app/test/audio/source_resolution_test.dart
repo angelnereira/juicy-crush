@@ -28,6 +28,7 @@ AudioSourceResolver resolverFor(
   FakeProbe probe, {
   Future<Map<String, dynamic>> Function(String id)? info,
   Future<String> Function(String path, String name)? download,
+  Future<Uri> Function(String urlOrId)? stream,
   Duration timeout = const Duration(milliseconds: 20),
 }) =>
     AudioSourceResolver(
@@ -35,6 +36,7 @@ AudioSourceResolver resolverFor(
       probe: probe,
       trackInfo: info ?? (id) async => _networkMustNotBeCalled(),
       downloadServer: download ?? (path, name) async => _networkMustNotBeCalled(),
+      streamManifest: stream,
       trackInfoTimeout: timeout,
       requestTimeout: timeout,
       totalTimeout: const Duration(seconds: 1),
@@ -182,6 +184,53 @@ void main() {
       expect(error.code, AudioErrorCode.sourceLocalMissing);
       expect(error.message, contains('offline'));
       expect(downloads, isEmpty);
+    });
+
+    test('sin archivo ni servidor, el buffer resuelve la URI sin descargar', () async {
+      final downloads = <String>[];
+      var streamCalls = 0;
+      final resolution = await resolverFor(
+        FakeProbe({}),
+        info: (id) async => {'files': <dynamic>[]},
+        download: (path, name) async {
+          downloads.add('servidor:$path');
+          return '/offline/servidor.mp3';
+        },
+        stream: (urlOrId) async {
+          streamCalls++;
+          expect(urlOrId, contains('youtube.com/watch?v='));
+          return Uri.parse('https://example.invalid/audio.m3u8');
+        },
+      ).resolve(track);
+      expect(resolution.kind, AudioSourceKind.streaming);
+      expect(resolution.isStream, isTrue);
+      expect(resolution.streamUri.toString(), contains('example.invalid'));
+      expect(resolution.path, isEmpty);
+      expect(downloads, isEmpty);
+      expect(streamCalls, 1);
+    });
+
+    test('con archivo local el buffer no se pide', () async {
+      final resolution = await resolverFor(
+        FakeProbe({cache: 42}),
+        stream: (_) async => _networkMustNotBeCalled(),
+      ).resolve(track);
+      expect(resolution.kind, AudioSourceKind.cache);
+      expect(resolution.isStream, isFalse);
+    });
+
+    test('si el buffer falla se conserva el error honesto sin filtrar la URI', () async {
+      final error = await failureOf(
+        () => resolverFor(
+          FakeProbe({}),
+          info: (id) async => {'files': <dynamic>[]},
+          stream: (_) async => throw StateError('fallo simulado https://x.invalid/s'),
+        ).resolve(track),
+      );
+      expect(error.code, AudioErrorCode.sourceLocalMissing);
+      expect(error.message, contains('offline'));
+      expect(error.message, isNot(contains('example.invalid')));
+      expect(error.message, isNot(contains('x.invalid')));
     });
   });
 }

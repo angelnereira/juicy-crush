@@ -315,13 +315,21 @@ typedef ServerAudioDownloader = Future<String> Function(
 typedef YouTubeAudioDownloader = Future<String> Function(
     String url, String destination, void Function(int, int)? onProgress);
 
+/// Manifiesto de audio para buffer en memoria: URI temporal, sin archivo.
+typedef StreamManifestFetcher = Future<Uri> Function(String urlOrId);
+
 /// Fuente resuelta: ya está en disco, así que nunca debe volver a descargarse.
 class AudioSourceResolution {
-  const AudioSourceResolution(this.path, this.kind);
+  const AudioSourceResolution(this.path, this.kind, {this.streamUri});
 
+  /// Ruta local cuando [kind] no es streaming; vacía en modo buffer.
   final String path;
   final AudioSourceKind kind;
 
+  /// URI temporal para reproducción en buffer (nunca se persiste).
+  final Uri? streamUri;
+
+  bool get isStream => streamUri != null;
   bool get isDegraded => kind == AudioSourceKind.title;
 }
 
@@ -334,6 +342,7 @@ class AudioSourceResolver {
     required this.cacheDirectory,
     required this.trackInfo,
     required this.downloadServer,
+    this.streamManifest,
     AudioFileProbe? probe,
     this.trackInfoTimeout = const Duration(seconds: 12),
     this.requestTimeout = const Duration(seconds: 10),
@@ -345,6 +354,10 @@ class AudioSourceResolver {
   final String cacheDirectory;
   final TrackInfoFetcher trackInfo;
   final ServerAudioDownloader downloadServer;
+
+  /// Buffer en memoria para pistas sin archivo local. Nulo en tests y en
+  /// modo totalmente offline: sin él se conserva el error honesto.
+  final StreamManifestFetcher? streamManifest;
   final AudioFileProbe probe;
   final Duration trackInfoTimeout;
   final Duration requestTimeout;
@@ -394,42 +407,62 @@ class AudioSourceResolver {
     // mismo frame del tap. Si hay fuente local este callback nunca se llama.
     onPreparing?.call();
 
-    final Map<String, dynamic> info;
+    // Orden honesto: archivo local -> copia del servidor -> buffer en
+    // memoria. El buffer sólo reproduce: NO escribe ningún archivo en la
+    // biblioteca ni en Music Lake, y la pista sigue figurando como no
+    // descargada (dot gris) mientras suena en línea.
+    AudioFailure? serverFailure;
     try {
-      info = await trackInfo(id).timeout(trackInfoTimeout);
+      final info = await trackInfo(id).timeout(trackInfoTimeout);
+      final files = (info['files'] as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>()
+          .toList(growable: false);
+      if (files.isNotEmpty) {
+        final chosen = files.firstWhere(
+          (file) => file['kind'] == 'optimized',
+          orElse: () => files.first,
+        );
+        final serverPath = chosen['path']?.toString() ?? '';
+        if (serverPath.isEmpty) throw AudioFailure.notFound(trackId: id);
+        final name = juicyAudioFileName(id);
+        final downloaded = await _downloadFromServer(serverPath, name, id);
+        if (!_valid(downloaded)) {
+          throw AudioFailure.corrupt(trackId: id, source: 'server');
+        }
+        return AudioSourceResolution(downloaded, AudioSourceKind.server);
+      }
     } on TimeoutException {
-      throw AudioFailure.timeout(trackId: id, source: 'server');
+      serverFailure = AudioFailure.timeout(trackId: id, source: 'server');
     } on ApiException catch (error) {
-      if (error.statusCode == 404) {
-        throw AudioFailure.notFound(trackId: id);
-      }
-      throw AudioFailure.timeout(trackId: id, source: 'server');
+      serverFailure = error.statusCode == 404
+          ? AudioFailure.notFound(trackId: id)
+          : AudioFailure.timeout(trackId: id, source: 'server');
+    } on AudioFailure catch (error) {
+      serverFailure = error;
     } catch (error) {
-      // Caída del servidor: no se expone el mensaje (puede contener una URL).
-      throw AudioFailure.timeout(trackId: id, source: 'server');
+      // Sin servidor no se expone el mensaje (puede contener una URL).
+      serverFailure = AudioFailure.timeout(trackId: id, source: 'server');
     }
 
-    final files = (info['files'] as List? ?? const <dynamic>[])
-        .whereType<Map<String, dynamic>>()
-        .toList(growable: false);
-    if (files.isNotEmpty) {
-      final chosen = files.firstWhere(
-        (file) => file['kind'] == 'optimized',
-        orElse: () => files.first,
-      );
-      final serverPath = chosen['path']?.toString() ?? '';
-      if (serverPath.isEmpty) throw AudioFailure.notFound(trackId: id);
-      final name = juicyAudioFileName(id);
-      final downloaded = await _downloadFromServer(serverPath, name, id);
-      if (!_valid(downloaded)) {
-        throw AudioFailure.corrupt(trackId: id, source: 'server');
+    final stream = streamManifest;
+    if (stream != null) {
+      final rawUrl = track['url']?.toString().trim() ?? '';
+      final target = rawUrl.isNotEmpty ? rawUrl : id;
+      try {
+        final uri = await stream(target).timeout(trackInfoTimeout);
+        if (uri.scheme == 'https' || uri.scheme == 'http') {
+          return AudioSourceResolution(
+            '',
+            AudioSourceKind.streaming,
+            streamUri: uri,
+          );
+        }
+      } catch (_) {
+        // Se cae al error honesto de abajo sin filtrar la URI ni el error.
       }
-      return AudioSourceResolution(downloaded, AudioSourceKind.server);
     }
 
-    // Decisión H-1: sacar la descarga de YouTube del camino de reproducción.
-    // Sin archivo local ni fuente de servidor válida, la pista no está
-    // disponible offline; la adquisición pasa a ser un flujo explícito aparte.
+    if (serverFailure != null) throw serverFailure;
     final missing = AudioFailure.localMissing(trackId: id);
     throw AudioFailure(
       missing.code,
@@ -549,6 +582,9 @@ abstract class MainPlayerPort {
   bool get playing;
 
   Future<void> setFilePath(String path);
+
+  /// Buffer en memoria: la fuente es una URI temporal, sin archivo.
+  Future<void> setUri(Uri uri);
   Future<void> play();
   Future<void> pause();
   Future<void> seek(Duration position);
@@ -579,6 +615,11 @@ class JustAudioMainPlayer implements MainPlayerPort {
   @override
   Future<void> setFilePath(String path) async {
     await _player.setFilePath(path);
+  }
+
+  @override
+  Future<void> setUri(Uri uri) async {
+    await _player.setAudioSource(AudioSource.uri(uri));
   }
 
   @override
@@ -823,6 +864,9 @@ class LocalAudio {
   bool _disposed = false;
   File? _current;
 
+  /// URI en buffer de la pista actual cuando no hay archivo local.
+  Uri? _currentStream;
+
   /// Última instantánea del stream real de `just_audio`: es la única fuente
   /// de verdad para publicar `playing` (nunca se publica de forma optimista).
   PlayerState? _playerState;
@@ -911,8 +955,8 @@ class LocalAudio {
   /// `true` mientras se espera red. Nunca se activa para fuentes locales.
   bool get isPreparing => _status == AudioPlaybackState.preparing;
 
-  /// Sólo se permite hacer seek cuando ya hay un archivo cargado.
-  bool get hasSource => _current != null;
+  /// Hay fuente cargada (archivo o buffer); sin ella no se permite seek.
+  bool get hasSource => _current != null || _currentStream != null;
 
   // ---------------------------------------------------------------------
   // Cola y arranque
@@ -1067,6 +1111,14 @@ class LocalAudio {
       return;
     }
 
+    // Misma pista en buffer ya cargada: se reproduce sin pedir otro manifiesto.
+    if (target == _index &&
+        _currentStream != null &&
+        _currentSource == AudioSourceKind.streaming) {
+      await _openStreamAndPlay(_currentStream!, target, id, generation);
+      return;
+    }
+
     // Pausa → play sin re-resolver si el archivo sigue siendo válido.
     if (target == _index && _current != null && _fileValid(_current!)) {
       await _openAndPlay(_current!, target, _currentSource, id, generation);
@@ -1115,12 +1167,79 @@ class LocalAudio {
     }
     if (_isStale(generation)) return;
 
+    if (resolution.isStream) {
+      await _openStreamAndPlay(
+        resolution.streamUri!,
+        target,
+        id,
+        generation,
+      );
+      return;
+    }
     final file = File(resolution.path);
     if (!_fileValid(file)) {
       _emitFailure(AudioFailure.corrupt(trackId: id, source: resolution.kind.name));
       return;
     }
     await _openAndPlay(file, target, resolution.kind, id, generation);
+  }
+
+  /// Buffer en memoria: carga la URI temporal SIN escribir ningún archivo.
+  /// La pista sigue figurando como no descargada; al cambiar de pista la
+  /// URI se descarta.
+  Future<void> _openStreamAndPlay(
+    Uri uri,
+    int target,
+    String id,
+    int generation,
+  ) async {
+    try {
+      await _player.setUri(uri).timeout(openTimeout);
+    } on TimeoutException {
+      if (!_isStale(generation)) {
+        _emitFailure(AudioFailure.openFailed(trackId: id));
+      }
+      return;
+    } catch (error) {
+      if (!_isStale(generation)) {
+        _emitFailure(AudioFailure.openFailed(trackId: id));
+      }
+      return;
+    }
+    if (_isStale(generation)) return;
+
+    _current = null;
+    _currentStream = uri;
+    _downloaded.remove(id);
+    _index = target;
+    _indexController.add(_index);
+    _emitState(
+      AudioPlaybackState.ready,
+      trackId: id,
+      source: AudioSourceKind.streaming,
+    );
+    try {
+      await _player.play().timeout(openTimeout);
+    } on TimeoutException {
+      if (!_isStale(generation)) {
+        _emitFailure(AudioFailure.openFailed(trackId: id));
+      }
+      return;
+    } catch (error) {
+      if (!_isStale(generation)) {
+        _emitFailure(AudioFailure.openFailed(trackId: id));
+      }
+      return;
+    }
+    if (_isStale(generation)) return;
+    if (_confirmedPlaying) {
+      _emitState(
+        AudioPlaybackState.playing,
+        trackId: id,
+        source: AudioSourceKind.streaming,
+      );
+    }
+    await _persistResume();
   }
 
   Future<void> _openAndPlay(
@@ -1142,6 +1261,7 @@ class LocalAudio {
     if (_isStale(generation)) return;
 
     _current = file;
+    _currentStream = null;
     _downloaded[id] = file;
     _index = target;
     _indexController.add(_index);
@@ -1224,6 +1344,14 @@ class LocalAudio {
             await settings.api.downloadAudioFile(serverPath, name);
         return file.path;
       },
+      streamManifest: (urlOrId) async {
+        final engine = LocalYouTube();
+        try {
+          return await engine.streamManifest(urlOrId);
+        } finally {
+          engine.close();
+        }
+      },
       trackInfoTimeout: trackInfoTimeout,
       requestTimeout: downloadRequestTimeout,
       totalTimeout: downloadTotalTimeout,
@@ -1244,7 +1372,10 @@ class LocalAudio {
       return;
     }
     // `loading`/`buffering` no son reproducción: ni `playing` ni `paused`.
-    if (state.processingState != ProcessingState.ready || _current == null) return;
+    if (state.processingState != ProcessingState.ready ||
+        (_current == null && _currentStream == null)) {
+      return;
+    }
     if (state.playing) {
       _emitState(AudioPlaybackState.playing);
     } else {
@@ -1337,6 +1468,7 @@ class LocalAudio {
       return;
     }
     _current = file;
+    _currentStream = null;
     _downloaded[id] = file;
     _index = target;
     _indexController.add(_index);
@@ -1429,6 +1561,20 @@ class LocalAudio {
   /// archivo local. `playing` se publica únicamente si el stream lo confirma.
   Future<void> resume() async {
     if (_disposed || isPlaying) return;
+    if (_currentStream != null) {
+      // Buffer ya cargado: reproducir sin re-resolver ni tocar disco.
+      try {
+        await _player.play();
+      } catch (error) {
+        _emitFailure(AudioFailure.openFailed(
+          trackId: currentTrack?['id']?.toString(),
+        ));
+        return;
+      }
+      if (_confirmedPlaying) _emitState(AudioPlaybackState.playing);
+      await _persistResume();
+      return;
+    }
     final current = _current;
     if (current == null || !_fileValid(current)) {
       if (_queue.isEmpty) {

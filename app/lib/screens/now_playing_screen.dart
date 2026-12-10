@@ -997,6 +997,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       AudioSourceKind.title => 'Coincidencia local por título',
       AudioSourceKind.server => 'Archivo del motor local',
       AudioSourceKind.youtube => 'Enlace sin audio descargado',
+      AudioSourceKind.streaming => 'En línea (buffer, sin descargar)',
     };
   }
 

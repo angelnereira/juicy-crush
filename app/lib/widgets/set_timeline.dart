@@ -7,6 +7,7 @@
 import 'package:flutter/material.dart';
 
 import '../design/design.dart';
+import 'juicy_artwork.dart';
 
 class SetTimeline extends StatelessWidget {
   const SetTimeline({
@@ -81,24 +82,12 @@ class SetTimeline extends StatelessWidget {
                   color: t.colors.surfaceContainerHigh,
                   borderRadius: t.metrics.chipRadius,
                 ),
-                child: entry.artworkPath == null
-                    ? Icon(
-                        Icons.music_note_rounded,
-                        size: t.metrics.icon,
-                        color: t.colors.onSurfaceVariant,
-                      )
-                    : ClipRRect(
-                        borderRadius: t.metrics.chipRadius,
-                        child: Image.asset(
-                          entry.artworkPath!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Icon(
-                            Icons.music_note_rounded,
-                            size: t.metrics.icon,
-                            color: t.colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
+                child: JuicyArtwork(
+                  url: entry.artworkPath,
+                  seed: entry.title,
+                  size: t.metrics.touchMin,
+                  borderRadius: t.metrics.chipRadius,
+                ),
               ),
               SizedBox(width: t.metrics.s1),
               Expanded(

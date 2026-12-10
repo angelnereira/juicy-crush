@@ -1,0 +1,80 @@
+library;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:juicy_crush_app/local_audio.dart';
+
+import 'fakes.dart';
+
+void main() {
+  tearDown(cleanupTempFiles);
+
+  Map<String, dynamic> onlineTrack() => <String, dynamic>{
+        'id': 'online-1',
+        'title': 'Asi soy yo',
+        'channel': 'El Boys C',
+        'url': 'https://www.youtube.com/watch?v=abcdefghijk',
+        'duration_secs': 209,
+      };
+
+  CountingResolver streamingResolver(FakeMainPlayer player) =>
+      CountingResolver(
+        probe: FakeProbe({}),
+        info: (id) async => {'files': <dynamic>[]},
+        download: (path, name) async => networkMustNotBeCalled(),
+        stream: (urlOrId) async => Uri.parse('https://example.invalid/audio.m3u8'),
+      );
+
+  test('tap sin archivo descargado suena en buffer y no persiste archivo', () async {
+    final player = FakeMainPlayer();
+    final audio = makeAudio(player: player, resolver: streamingResolver(player));
+    final states = <AudioPlaybackState>[];
+    final sub = audio.statusStream.listen(states.add);
+    audio.setQueue([onlineTrack()]);
+
+    await audio.playIndex(0).timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(player.streamCalls, 1);
+    expect(player.lastStreamUri.toString(), contains('example.invalid'));
+    expect(player.openCalls, 0);
+    expect(audio.currentSource, AudioSourceKind.streaming);
+    expect(audio.currentFilePath, isNull);
+    expect(audio.hasSource, isTrue);
+    expect(audio.isPlaying, isTrue);
+    expect(states, contains(AudioPlaybackState.playing));
+
+    // Pausa y reanudación sin pedir otro manifiesto.
+    await audio.toggle();
+    await Future<void>.delayed(Duration.zero);
+    expect(audio.isPlaying, isFalse);
+    await audio.toggle();
+    await Future<void>.delayed(Duration.zero);
+    expect(player.streamCalls, 1);
+    expect(audio.isPlaying, isTrue);
+
+    await sub.cancel();
+    await audio.dispose();
+  });
+
+  test('si play() falla en buffer no se publica playing', () async {
+    final player = FakeMainPlayer()..failPlay = true;
+    final audio = makeAudio(player: player, resolver: streamingResolver(player));
+    final states = <AudioPlaybackState>[];
+    final failures = <AudioFailure>[];
+    final sub = audio.statusStream.listen(states.add);
+    final failureSub = audio.failures.listen(failures.add);
+    audio.setQueue([onlineTrack()]);
+
+    await audio.playIndex(0).timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(player.streamCalls, 1);
+    expect(states, isNot(contains(AudioPlaybackState.playing)));
+    expect(audio.isPlaying, isFalse);
+    expect(failures.map((f) => f.code), contains(AudioErrorCode.audioOpenFailed));
+
+    await sub.cancel();
+    await failureSub.cancel();
+    await audio.dispose();
+  });
+}

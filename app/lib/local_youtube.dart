@@ -31,6 +31,10 @@ enum AudioSourceKind {
   title,
   server,
   youtube,
+
+  /// Buffer en memoria: el audio suena desde una URI temporal y nunca se
+  /// escribe un archivo en la biblioteca (no es una descarga).
+  streaming,
 }
 
 /// Fallo con código estable, mensaje para humanos y origen.
@@ -419,6 +423,19 @@ class LocalYouTube {
   final YoutubeExplode _yt = YoutubeExplode();
 
   void close() => _yt.close();
+
+  /// URL temporal de audio para reproducción en buffer (sin descargar).
+  ///
+  /// Devuelve la URI firmada del manifiesto de audio; caduca en horas, por
+  /// eso nunca se persiste: se pide al reproducir y just_audio la bufa en
+  /// memoria. Si no hay pista de audio, lanza StateError tipado por el
+  /// llamador; ningún mensaje expone la URL.
+  Future<Uri> streamManifest(String urlOrId) async {
+    final id = _extractId(urlOrId) ?? urlOrId;
+    final manifest = await _yt.videos.streamsClient.getManifest(id);
+    final audio = manifest.audioOnly.withHighestBitrate();
+    return audio.url;
+  }
 
   Future<List<Map<String, dynamic>>> search(String query) async {
     final list = await _yt.search.search(query);

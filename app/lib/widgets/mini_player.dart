@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme.dart';
+import 'juicy_artwork.dart';
 
 /// Estado del mini-player compartido entre el reproductor global y la pantalla
 /// «Ahora suena», que es la única dueña del audio real (`LocalAudio`).
@@ -28,6 +29,7 @@ class MiniPlayer extends StatelessWidget {
     this.onOpen,
     this.onNext,
     this.onSwipeDown,
+    this.artworkUrl,
   });
 
   final String title;
@@ -38,6 +40,10 @@ class MiniPlayer extends StatelessWidget {
   final VoidCallback? onOpen;
   final VoidCallback? onNext;
   final VoidCallback? onSwipeDown;
+
+  /// Carátula real de la pista; si falta, [JuicyArtwork] genera la suya.
+  /// Nunca se usa una imagen fija por defecto.
+  final String? artworkUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -62,14 +68,11 @@ class MiniPlayer extends StatelessWidget {
                   Semantics(
                     image: true,
                     label: 'Portada de la pista actual',
-                    child: ClipRRect(
+                    child: JuicyArtwork(
+                      url: artworkUrl,
+                      seed: title,
+                      size: m.touchTarget,
                       borderRadius: BorderRadius.circular(m.xxs * 2),
-                      child: Image.asset(
-                        'assets/images/logo.png',
-                        width: m.touchTarget,
-                        height: m.touchTarget,
-                        fit: BoxFit.cover,
-                      ),
                     ),
                   ),
                   SizedBox(width: m.xs),

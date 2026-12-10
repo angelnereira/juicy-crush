@@ -171,7 +171,7 @@ class NowPlayingHero extends StatelessWidget {
     );
   }
 
-  /// `Destiny >`: el chevron abre los detalles (BPM/key); mantener pulsado
+  /// Título con chevron: abre los detalles (BPM/key); mantener pulsado
   /// abre las opciones de la pista.
   Widget _titleBlock(
     BuildContext context,

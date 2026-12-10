@@ -18,6 +18,9 @@ class FakeMainPlayer implements MainPlayerPort {
 
   bool failPlay = false;
   bool failSetFilePath = false;
+  bool failSetUri = false;
+  int streamCalls = 0;
+  Uri? lastStreamUri;
   bool emitOnPlay = true;
   PlayerState current = PlayerState(false, ProcessingState.idle);
   int playCalls = 0;
@@ -49,6 +52,14 @@ class FakeMainPlayer implements MainPlayerPort {
   Future<void> setFilePath(String path) async {
     openCalls++;
     if (failSetFilePath) throw StateError('apertura simulada');
+    emit(PlayerState(false, ProcessingState.ready));
+  }
+
+  @override
+  Future<void> setUri(Uri uri) async {
+    streamCalls++;
+    lastStreamUri = uri;
+    if (failSetUri) throw StateError('buffer simulado');
     emit(PlayerState(false, ProcessingState.ready));
   }
 
@@ -147,11 +158,13 @@ class CountingResolver extends AudioSourceResolver {
     required AudioFileProbe probe,
     Future<Map<String, dynamic>> Function(String id)? info,
     Future<String> Function(String path, String name)? download,
+    Future<Uri> Function(String urlOrId)? stream,
   }) : super(
           cacheDirectory: '/offline',
           probe: probe,
           trackInfo: info ?? (id) async => networkMustNotBeCalled(),
           downloadServer: download ?? (path, name) async => networkMustNotBeCalled(),
+          streamManifest: stream,
           maxAttempts: 1,
         );
 
