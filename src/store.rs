@@ -261,6 +261,39 @@ pub struct Job {
     pub result: Option<Value>,
 }
 
+/// Entrada de un snapshot de chart: posición y movimiento contra el ciclo
+/// anterior (`rank_delta` positivo = subió posiciones).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChartEntry {
+    pub rank: u64,
+    #[serde(default)]
+    pub rank_delta: Option<i64>,
+    pub entity_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub artist_or_channel: Option<String>,
+    #[serde(default)]
+    pub thumbnail_url: Option<String>,
+}
+
+/// Snapshot fechado de una lista de popularidad. Es una señal declarada por
+/// la fuente configurada, nunca una posición derivada de `view_count`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChartSnapshot {
+    pub id: String,
+    pub chart_type: String,
+    pub region_code: String,
+    #[serde(default)]
+    pub category_id: Option<String>,
+    pub fetched_at: u64,
+    #[serde(default)]
+    pub etag: Option<String>,
+    pub entries: Vec<ChartEntry>,
+}
+
+/// Máximo de snapshots retenidos en el estado (los caducados se purgan).
+pub const CHART_SNAPSHOTS_MAX: usize = 50;
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct StoreData {
     #[serde(default)]
@@ -271,6 +304,8 @@ pub struct StoreData {
     pub watch: HashMap<String, WatchEntry>,
     #[serde(default)]
     pub jobs: HashMap<String, Job>,
+    #[serde(default)]
+    pub chart_snapshots: Vec<ChartSnapshot>,
 }
 
 #[derive(Clone)]
@@ -311,6 +346,73 @@ impl Store {
         let json = serde_json::to_string_pretty(&*data)?;
         tokio::fs::write(&self.path, json).await?;
         Ok(())
+    }
+
+    /// Registra un snapshot de chart: calcula `rank_delta` contra el ciclo
+    /// anterior del mismo chart/región, purga los caducados (30 días) y
+    /// acota la retención. Idempotente por `id`.
+    pub async fn record_chart_snapshot(
+        &self,
+        mut snapshot: ChartSnapshot,
+    ) -> Result<ChartSnapshot> {
+        if snapshot.id.trim().is_empty() {
+            snapshot.id = format!(
+                "{}:{}:{}",
+                snapshot.chart_type, snapshot.region_code, snapshot.fetched_at
+            );
+        }
+        let now = now();
+        {
+            let mut data = self.data.write().await;
+            if data.chart_snapshots.iter().any(|s| s.id == snapshot.id) {
+                return Ok(snapshot);
+            }
+            let previous: std::collections::HashMap<String, u64> = data
+                .chart_snapshots
+                .iter()
+                .filter(|s| {
+                    s.chart_type == snapshot.chart_type && s.region_code == snapshot.region_code
+                })
+                .max_by_key(|s| s.fetched_at)
+                .map(|prev| {
+                    prev.entries
+                        .iter()
+                        .map(|e| (e.entity_id.clone(), e.rank))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for entry in &mut snapshot.entries {
+                entry.rank_delta = previous
+                    .get(&entry.entity_id)
+                    .map(|prev_rank| *prev_rank as i64 - entry.rank as i64);
+            }
+            let cutoff = now.saturating_sub(METRICS_MAX_AGE_SECS);
+            data.chart_snapshots
+                .retain(|s| s.fetched_at == 0 || s.fetched_at >= cutoff);
+            data.chart_snapshots.push(snapshot.clone());
+            let excess = data
+                .chart_snapshots
+                .len()
+                .saturating_sub(CHART_SNAPSHOTS_MAX);
+            if excess > 0 {
+                data.chart_snapshots.drain(..excess);
+            }
+        }
+        self.save().await?;
+        Ok(snapshot)
+    }
+
+    /// Snapshots de una región posteriores al cursor (delta para la app).
+    pub async fn chart_snapshots_since(&self, region_code: &str, since: u64) -> Vec<ChartSnapshot> {
+        let data = self.data.read().await;
+        let mut out: Vec<ChartSnapshot> = data
+            .chart_snapshots
+            .iter()
+            .filter(|s| s.region_code == region_code && s.fetched_at > since)
+            .cloned()
+            .collect();
+        out.sort_by_key(|s| s.fetched_at);
+        out
     }
 
     pub async fn upsert_playlist(&self, playlist: &Playlist) -> Result<()> {

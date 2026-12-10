@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../data/chart_sync.dart';
+import '../data/library_index.dart';
 import '../theme.dart';
 import '../widgets/home_cards.dart';
 import '../widgets/juicy_artwork.dart';
@@ -62,6 +66,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     widget.settings.addListener(_onSettingsChanged);
     _loadHome();
+    unawaited(_syncChartsInBackground());
   }
 
   @override
@@ -102,6 +107,23 @@ class _HomeScreenState extends State<HomeScreen> {
       if (seen.add(key)) result.add(track);
     }
     return result;
+  }
+
+  /// SWR: sincroniza charts en segundo plano sólo si hay motor configurado.
+  /// La pantalla ya pinta con datos locales; un fallo conserva lo local.
+  Future<void> _syncChartsInBackground() async {
+    if (widget.settings.baseUrl.trim().isEmpty) return;
+    try {
+      final index = await LocalLibraryIndex.instance();
+      final service = ChartSyncService(
+        db: index.db,
+        fetch: (region, since) =>
+            widget.settings.api.chartsSync(region: region, since: since),
+      );
+      await service.sync();
+    } catch (_) {
+      // Sin motor no hay delta que aplicar; se reintenta en el siguiente arranque.
+    }
   }
 
   Future<void> _loadHome() async {

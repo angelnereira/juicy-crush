@@ -304,3 +304,66 @@ fn snapshot_caduca_a_los_30_dias() {
     assert!(m.is_expired(100 + juicy_crush::store::METRICS_MAX_AGE_SECS + 1));
     assert!(!juicy_crush::store::Metrics::default().is_expired(u64::MAX));
 }
+
+// ---------------------------------------------------------------------------
+// D-MET-04/05 · snapshots de chart, rank_delta y cursor de delta sync
+// ---------------------------------------------------------------------------
+
+fn chart_snapshot(fetched_at: u64, entries: Vec<(&str, u64)>) -> juicy_crush::store::ChartSnapshot {
+    juicy_crush::store::ChartSnapshot {
+        id: String::new(),
+        chart_type: "configured_list".into(),
+        region_code: "PA".into(),
+        category_id: None,
+        fetched_at,
+        etag: None,
+        entries: entries
+            .iter()
+            .map(|(id, rank)| juicy_crush::store::ChartEntry {
+                rank: *rank,
+                rank_delta: None,
+                entity_id: (*id).to_string(),
+                title: format!("Tema {id}"),
+                artist_or_channel: None,
+                thumbnail_url: None,
+            })
+            .collect(),
+    }
+}
+
+#[tokio::test]
+async fn chart_snapshot_calcula_rank_delta_y_respeta_cursor() {
+    let dir = std::env::temp_dir().join(format!("juicy-charts-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = juicy_crush::store::Store::open(dir.join("state.json"))
+        .await
+        .unwrap();
+    let now = juicy_crush::store::now();
+
+    let first = store
+        .record_chart_snapshot(chart_snapshot(now, vec![("a", 5), ("b", 2)]))
+        .await
+        .unwrap();
+    assert!(first.entries.iter().all(|e| e.rank_delta.is_none()));
+    assert!(!first.id.is_empty());
+
+    let second = store
+        .record_chart_snapshot(chart_snapshot(now + 60, vec![("a", 3), ("c", 1)]))
+        .await
+        .unwrap();
+    let a = second.entries.iter().find(|e| e.entity_id == "a").unwrap();
+    assert_eq!(a.rank_delta, Some(2), "5 -> 3 = subió 2 posiciones");
+    let c = second.entries.iter().find(|e| e.entity_id == "c").unwrap();
+    assert_eq!(c.rank_delta, None, "entrada nueva: sin delta inventado");
+
+    // Idempotente por id.
+    let again = store.record_chart_snapshot(second.clone()).await.unwrap();
+    assert_eq!(again.id, second.id);
+    assert_eq!(store.chart_snapshots_since("PA", 0).await.len(), 2);
+
+    // Cursor: sólo lo posterior a `since`.
+    assert_eq!(store.chart_snapshots_since("PA", now).await.len(), 1);
+    assert_eq!(store.chart_snapshots_since("PA", now + 60).await.len(), 0);
+    assert_eq!(store.chart_snapshots_since("US", 0).await.len(), 0);
+    std::fs::remove_dir_all(dir).ok();
+}

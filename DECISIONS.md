@@ -288,3 +288,8 @@ emite dictamen legal.
 Especificación completa: `docs/auditoria-v0.1/METRICAS_Y_CHARTS.md`.
 | D-MET-04 | Backend intermediario de sincronización: la API key (si se usa Data API v3) vive sólo en el motor/servidor, nunca en Flutter; cadencias 15 min (tendencias) y 6–24 h (semanales); purga de metadatos a 30 días; SWR + delta `GET /charts/sync?since=`; refresco con workmanager/BGTaskScheduler. El núcleo sigue sin depender de servidor central ni cuenta | **APROBADO_HUMANO 2026-12-09** |
 | D-MET-05 | Esquema Drift v3 para charts: `chart_snapshots`, `chart_entries` (con `rank_delta`), `media_metrics` y `sync_state`; requiere migración versionada 2→3 | **APROBADO_HUMANO 2026-12-09** |
+
+**Ejecución D-MET-01..05 (2026-12-10):** modelo separado y snapshots/delta en
+Rust, Drift v3 y SWR en Flutter implementados y verificados (148 Rust, 263
+Flutter). Workmanager diferido: sin backend remoto configurado no hay delta
+que pedir en segundo plano; el contrato `/charts/sync` ya es el estable.

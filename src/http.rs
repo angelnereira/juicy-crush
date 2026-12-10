@@ -489,6 +489,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/tracks/{id}/metrics", get(track_metrics))
         .route("/tags/auto", post(auto_tags_handler))
         .route("/charts", get(charts_handler))
+        .route("/charts/sync", get(charts_sync))
         .route("/online/search", get(online_search))
         .route("/tracks/import-url", post(import_url_track))
         .route("/search", get(search))
@@ -2469,6 +2470,88 @@ async fn import_local_file(
 }
 
 /// Actualiza visualizaciones/likes/fecha y posiciones en charts.
+/// Región por defecto de las listas configuradas (chart regional, D-MET-04).
+const CHART_DEFAULT_REGION: &str = "PA";
+
+/// Construye snapshots desde las posiciones ya refrescadas y los registra
+/// con su delta contra el ciclo anterior. Best-effort: un fallo aquí no
+/// invalida el refresco de métricas ya persistido.
+async fn record_chart_snapshots(st: &Arc<AppState>) {
+    let data = st.store.snapshot().await;
+    let now = store::now();
+    let mut by_title: std::collections::BTreeMap<String, (u64, Vec<store::ChartEntry>)> =
+        std::collections::BTreeMap::new();
+    for playlist in data.playlists.values() {
+        for track in &playlist.tracks {
+            let Some(m) = &track.metrics else { continue };
+            let (Some(title), Some(rank)) = (&m.chart_title, m.chart_rank) else {
+                continue;
+            };
+            if title.trim().is_empty() || m.is_expired(now) {
+                continue;
+            }
+            let slot = by_title.entry(title.clone()).or_insert((0, Vec::new()));
+            slot.0 = slot.0.max(m.fetched_at);
+            slot.1.push(store::ChartEntry {
+                rank,
+                rank_delta: None,
+                entity_id: track.id.clone(),
+                title: track.title.clone(),
+                artist_or_channel: track.channel.clone(),
+                thumbnail_url: None,
+            });
+        }
+    }
+    for (title, (fetched_at, mut entries)) in by_title {
+        entries.sort_by_key(|e| e.rank);
+        let _ = st
+            .store
+            .record_chart_snapshot(store::ChartSnapshot {
+                id: String::new(),
+                chart_type: title,
+                region_code: CHART_DEFAULT_REGION.to_string(),
+                category_id: None,
+                fetched_at: if fetched_at == 0 { now } else { fetched_at },
+                etag: None,
+                entries,
+            })
+            .await;
+    }
+}
+
+#[derive(Deserialize)]
+struct ChartsSyncQuery {
+    region: Option<String>,
+    since: Option<u64>,
+}
+
+/// Delta de charts para la app: snapshots posteriores al cursor, con
+/// `rank_delta` ya calculado. La app decide con su TTL si vuelve a pedir
+/// (stale-while-revalidate); el servidor no empuja nada.
+async fn charts_sync(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<ChartsSyncQuery>,
+) -> Json<Value> {
+    let region = q
+        .region
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| CHART_DEFAULT_REGION.to_string());
+    let since = q.since.unwrap_or(0);
+    let snapshots = st.store.chart_snapshots_since(&region, since).await;
+    let cursor = snapshots
+        .iter()
+        .map(|s| s.fetched_at)
+        .max()
+        .unwrap_or(since);
+    Json(json!({
+        "region": region,
+        "since": since,
+        "cursor": cursor,
+        "count": snapshots.len(),
+        "snapshots": snapshots,
+    }))
+}
+
 async fn refresh_metrics_handler(
     State(st): State<Arc<AppState>>,
     Json(body): Json<MetricsBody>,
@@ -2476,6 +2559,7 @@ async fn refresh_metrics_handler(
     let updated = metrics::refresh_metrics(&st.yt_dlp, &st.store, &st.charts, body.ids.as_deref())
         .await
         .map_err(ApiError::from)?;
+    record_chart_snapshots(&st).await;
     Ok(Json(json!({ "ok": true, "updated": updated })))
 }
 

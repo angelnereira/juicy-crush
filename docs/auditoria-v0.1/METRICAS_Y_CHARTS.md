@@ -187,3 +187,31 @@ Pendiente (siguiente lote): esquema Drift v3 (`chart_snapshots`,
 `chart_entries` con `rank_delta`, `media_metrics`, `sync_state`), endpoint
 `/charts/sync?since=` con deltas y purga efectiva, SWR en Flutter y refresco
 con workmanager/BGTaskScheduler. Nada de eso se da por hecho.
+
+## Ejecución del lote de sincronización (2026-12-10)
+
+Hecho y verificado:
+
+- **Rust**: `ChartSnapshot`/`ChartEntry` en el store con `rank_delta`
+  calculado contra el ciclo anterior, purga de 30 días al registrar,
+  retención acotada e idempotencia por `id`; `GET /charts/sync?region=&since=`
+  devuelve sólo el delta posterior al cursor. Tras cada
+  `POST /metrics/refresh` se registran snapshots desde las posiciones ya
+  refrescadas (sin derivar ranks de vistas).
+- **Sync de playlists**: merge con orden remoto y ediciones locales
+  intactas en refresco y watcher; fuera la llamada muerta al downloader.
+- **Drift v3**: `chart_snapshots`, `chart_entries`, `media_metrics` y
+  `sync_state`, con migración 2→3 y rollback en `kDropAll`.
+- **Flutter**: `ChartSyncService` (SWR por TTL, aplicación transaccional del
+  delta, fallo de red conserva lo local) cableado al arranque de Inicio sólo
+  si hay motor configurado (`baseUrl` no vacía). `LocalFallbackApi` devuelve
+  delta vacío sin red.
+
+Diferido con motivo: el refresco periódico con `workmanager`/
+`BGTaskScheduler` —no está en la caché de paquetes del entorno y, sin backend
+remoto configurado, la tarea en segundo plano no tendría a quién pedir el
+delta (el motor embebido sólo vive con la app abierta). Se activa cuando
+exista URL de sincronización remota; el contrato ya es el mismo.
+
+Validación: 148 tests Rust y 263 Flutter en verde, clippy `-D warnings`
+limpio, `cargo fmt --check` limpio, `flutter analyze` limpio.

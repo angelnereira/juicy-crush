@@ -2509,6 +2509,1678 @@ class TrackProvenanceCompanion extends UpdateCompanion<TrackProvenanceData> {
   }
 }
 
+class $ChartSnapshotsTable extends ChartSnapshots
+    with TableInfo<$ChartSnapshotsTable, ChartSnapshot> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ChartSnapshotsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _chartTypeMeta = const VerificationMeta(
+    'chartType',
+  );
+  @override
+  late final GeneratedColumn<String> chartType = GeneratedColumn<String>(
+    'chart_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _regionCodeMeta = const VerificationMeta(
+    'regionCode',
+  );
+  @override
+  late final GeneratedColumn<String> regionCode = GeneratedColumn<String>(
+    'region_code',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _categoryIdMeta = const VerificationMeta(
+    'categoryId',
+  );
+  @override
+  late final GeneratedColumn<String> categoryId = GeneratedColumn<String>(
+    'category_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _fetchedAtMeta = const VerificationMeta(
+    'fetchedAt',
+  );
+  @override
+  late final GeneratedColumn<int> fetchedAt = GeneratedColumn<int>(
+    'fetched_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _etagMeta = const VerificationMeta('etag');
+  @override
+  late final GeneratedColumn<String> etag = GeneratedColumn<String>(
+    'etag',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    chartType,
+    regionCode,
+    categoryId,
+    fetchedAt,
+    etag,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'chart_snapshots';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ChartSnapshot> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('chart_type')) {
+      context.handle(
+        _chartTypeMeta,
+        chartType.isAcceptableOrUnknown(data['chart_type']!, _chartTypeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_chartTypeMeta);
+    }
+    if (data.containsKey('region_code')) {
+      context.handle(
+        _regionCodeMeta,
+        regionCode.isAcceptableOrUnknown(data['region_code']!, _regionCodeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_regionCodeMeta);
+    }
+    if (data.containsKey('category_id')) {
+      context.handle(
+        _categoryIdMeta,
+        categoryId.isAcceptableOrUnknown(data['category_id']!, _categoryIdMeta),
+      );
+    }
+    if (data.containsKey('fetched_at')) {
+      context.handle(
+        _fetchedAtMeta,
+        fetchedAt.isAcceptableOrUnknown(data['fetched_at']!, _fetchedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_fetchedAtMeta);
+    }
+    if (data.containsKey('etag')) {
+      context.handle(
+        _etagMeta,
+        etag.isAcceptableOrUnknown(data['etag']!, _etagMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  ChartSnapshot map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ChartSnapshot(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      chartType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}chart_type'],
+      )!,
+      regionCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}region_code'],
+      )!,
+      categoryId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}category_id'],
+      ),
+      fetchedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}fetched_at'],
+      )!,
+      etag: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}etag'],
+      ),
+    );
+  }
+
+  @override
+  $ChartSnapshotsTable createAlias(String alias) {
+    return $ChartSnapshotsTable(attachedDatabase, alias);
+  }
+}
+
+class ChartSnapshot extends DataClass implements Insertable<ChartSnapshot> {
+  final String id;
+  final String chartType;
+  final String regionCode;
+  final String? categoryId;
+  final int fetchedAt;
+  final String? etag;
+  const ChartSnapshot({
+    required this.id,
+    required this.chartType,
+    required this.regionCode,
+    this.categoryId,
+    required this.fetchedAt,
+    this.etag,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['chart_type'] = Variable<String>(chartType);
+    map['region_code'] = Variable<String>(regionCode);
+    if (!nullToAbsent || categoryId != null) {
+      map['category_id'] = Variable<String>(categoryId);
+    }
+    map['fetched_at'] = Variable<int>(fetchedAt);
+    if (!nullToAbsent || etag != null) {
+      map['etag'] = Variable<String>(etag);
+    }
+    return map;
+  }
+
+  ChartSnapshotsCompanion toCompanion(bool nullToAbsent) {
+    return ChartSnapshotsCompanion(
+      id: Value(id),
+      chartType: Value(chartType),
+      regionCode: Value(regionCode),
+      categoryId: categoryId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(categoryId),
+      fetchedAt: Value(fetchedAt),
+      etag: etag == null && nullToAbsent ? const Value.absent() : Value(etag),
+    );
+  }
+
+  factory ChartSnapshot.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ChartSnapshot(
+      id: serializer.fromJson<String>(json['id']),
+      chartType: serializer.fromJson<String>(json['chartType']),
+      regionCode: serializer.fromJson<String>(json['regionCode']),
+      categoryId: serializer.fromJson<String?>(json['categoryId']),
+      fetchedAt: serializer.fromJson<int>(json['fetchedAt']),
+      etag: serializer.fromJson<String?>(json['etag']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'chartType': serializer.toJson<String>(chartType),
+      'regionCode': serializer.toJson<String>(regionCode),
+      'categoryId': serializer.toJson<String?>(categoryId),
+      'fetchedAt': serializer.toJson<int>(fetchedAt),
+      'etag': serializer.toJson<String?>(etag),
+    };
+  }
+
+  ChartSnapshot copyWith({
+    String? id,
+    String? chartType,
+    String? regionCode,
+    Value<String?> categoryId = const Value.absent(),
+    int? fetchedAt,
+    Value<String?> etag = const Value.absent(),
+  }) => ChartSnapshot(
+    id: id ?? this.id,
+    chartType: chartType ?? this.chartType,
+    regionCode: regionCode ?? this.regionCode,
+    categoryId: categoryId.present ? categoryId.value : this.categoryId,
+    fetchedAt: fetchedAt ?? this.fetchedAt,
+    etag: etag.present ? etag.value : this.etag,
+  );
+  ChartSnapshot copyWithCompanion(ChartSnapshotsCompanion data) {
+    return ChartSnapshot(
+      id: data.id.present ? data.id.value : this.id,
+      chartType: data.chartType.present ? data.chartType.value : this.chartType,
+      regionCode: data.regionCode.present
+          ? data.regionCode.value
+          : this.regionCode,
+      categoryId: data.categoryId.present
+          ? data.categoryId.value
+          : this.categoryId,
+      fetchedAt: data.fetchedAt.present ? data.fetchedAt.value : this.fetchedAt,
+      etag: data.etag.present ? data.etag.value : this.etag,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChartSnapshot(')
+          ..write('id: $id, ')
+          ..write('chartType: $chartType, ')
+          ..write('regionCode: $regionCode, ')
+          ..write('categoryId: $categoryId, ')
+          ..write('fetchedAt: $fetchedAt, ')
+          ..write('etag: $etag')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, chartType, regionCode, categoryId, fetchedAt, etag);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ChartSnapshot &&
+          other.id == this.id &&
+          other.chartType == this.chartType &&
+          other.regionCode == this.regionCode &&
+          other.categoryId == this.categoryId &&
+          other.fetchedAt == this.fetchedAt &&
+          other.etag == this.etag);
+}
+
+class ChartSnapshotsCompanion extends UpdateCompanion<ChartSnapshot> {
+  final Value<String> id;
+  final Value<String> chartType;
+  final Value<String> regionCode;
+  final Value<String?> categoryId;
+  final Value<int> fetchedAt;
+  final Value<String?> etag;
+  final Value<int> rowid;
+  const ChartSnapshotsCompanion({
+    this.id = const Value.absent(),
+    this.chartType = const Value.absent(),
+    this.regionCode = const Value.absent(),
+    this.categoryId = const Value.absent(),
+    this.fetchedAt = const Value.absent(),
+    this.etag = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ChartSnapshotsCompanion.insert({
+    required String id,
+    required String chartType,
+    required String regionCode,
+    this.categoryId = const Value.absent(),
+    required int fetchedAt,
+    this.etag = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       chartType = Value(chartType),
+       regionCode = Value(regionCode),
+       fetchedAt = Value(fetchedAt);
+  static Insertable<ChartSnapshot> custom({
+    Expression<String>? id,
+    Expression<String>? chartType,
+    Expression<String>? regionCode,
+    Expression<String>? categoryId,
+    Expression<int>? fetchedAt,
+    Expression<String>? etag,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (chartType != null) 'chart_type': chartType,
+      if (regionCode != null) 'region_code': regionCode,
+      if (categoryId != null) 'category_id': categoryId,
+      if (fetchedAt != null) 'fetched_at': fetchedAt,
+      if (etag != null) 'etag': etag,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ChartSnapshotsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? chartType,
+    Value<String>? regionCode,
+    Value<String?>? categoryId,
+    Value<int>? fetchedAt,
+    Value<String?>? etag,
+    Value<int>? rowid,
+  }) {
+    return ChartSnapshotsCompanion(
+      id: id ?? this.id,
+      chartType: chartType ?? this.chartType,
+      regionCode: regionCode ?? this.regionCode,
+      categoryId: categoryId ?? this.categoryId,
+      fetchedAt: fetchedAt ?? this.fetchedAt,
+      etag: etag ?? this.etag,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (chartType.present) {
+      map['chart_type'] = Variable<String>(chartType.value);
+    }
+    if (regionCode.present) {
+      map['region_code'] = Variable<String>(regionCode.value);
+    }
+    if (categoryId.present) {
+      map['category_id'] = Variable<String>(categoryId.value);
+    }
+    if (fetchedAt.present) {
+      map['fetched_at'] = Variable<int>(fetchedAt.value);
+    }
+    if (etag.present) {
+      map['etag'] = Variable<String>(etag.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChartSnapshotsCompanion(')
+          ..write('id: $id, ')
+          ..write('chartType: $chartType, ')
+          ..write('regionCode: $regionCode, ')
+          ..write('categoryId: $categoryId, ')
+          ..write('fetchedAt: $fetchedAt, ')
+          ..write('etag: $etag, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ChartEntriesTable extends ChartEntries
+    with TableInfo<$ChartEntriesTable, ChartEntry> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ChartEntriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _snapshotIdMeta = const VerificationMeta(
+    'snapshotId',
+  );
+  @override
+  late final GeneratedColumn<String> snapshotId = GeneratedColumn<String>(
+    'snapshot_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES chart_snapshots (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _rankMeta = const VerificationMeta('rank');
+  @override
+  late final GeneratedColumn<int> rank = GeneratedColumn<int>(
+    'rank',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _rankDeltaMeta = const VerificationMeta(
+    'rankDelta',
+  );
+  @override
+  late final GeneratedColumn<int> rankDelta = GeneratedColumn<int>(
+    'rank_delta',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _entityIdMeta = const VerificationMeta(
+    'entityId',
+  );
+  @override
+  late final GeneratedColumn<String> entityId = GeneratedColumn<String>(
+    'entity_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _artistOrChannelMeta = const VerificationMeta(
+    'artistOrChannel',
+  );
+  @override
+  late final GeneratedColumn<String> artistOrChannel = GeneratedColumn<String>(
+    'artist_or_channel',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _thumbnailUrlMeta = const VerificationMeta(
+    'thumbnailUrl',
+  );
+  @override
+  late final GeneratedColumn<String> thumbnailUrl = GeneratedColumn<String>(
+    'thumbnail_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    snapshotId,
+    rank,
+    rankDelta,
+    entityId,
+    title,
+    artistOrChannel,
+    thumbnailUrl,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'chart_entries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ChartEntry> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('snapshot_id')) {
+      context.handle(
+        _snapshotIdMeta,
+        snapshotId.isAcceptableOrUnknown(data['snapshot_id']!, _snapshotIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_snapshotIdMeta);
+    }
+    if (data.containsKey('rank')) {
+      context.handle(
+        _rankMeta,
+        rank.isAcceptableOrUnknown(data['rank']!, _rankMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_rankMeta);
+    }
+    if (data.containsKey('rank_delta')) {
+      context.handle(
+        _rankDeltaMeta,
+        rankDelta.isAcceptableOrUnknown(data['rank_delta']!, _rankDeltaMeta),
+      );
+    }
+    if (data.containsKey('entity_id')) {
+      context.handle(
+        _entityIdMeta,
+        entityId.isAcceptableOrUnknown(data['entity_id']!, _entityIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entityIdMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('artist_or_channel')) {
+      context.handle(
+        _artistOrChannelMeta,
+        artistOrChannel.isAcceptableOrUnknown(
+          data['artist_or_channel']!,
+          _artistOrChannelMeta,
+        ),
+      );
+    }
+    if (data.containsKey('thumbnail_url')) {
+      context.handle(
+        _thumbnailUrlMeta,
+        thumbnailUrl.isAcceptableOrUnknown(
+          data['thumbnail_url']!,
+          _thumbnailUrlMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {snapshotId, rank};
+  @override
+  ChartEntry map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ChartEntry(
+      snapshotId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}snapshot_id'],
+      )!,
+      rank: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}rank'],
+      )!,
+      rankDelta: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}rank_delta'],
+      ),
+      entityId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entity_id'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      artistOrChannel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}artist_or_channel'],
+      ),
+      thumbnailUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thumbnail_url'],
+      ),
+    );
+  }
+
+  @override
+  $ChartEntriesTable createAlias(String alias) {
+    return $ChartEntriesTable(attachedDatabase, alias);
+  }
+}
+
+class ChartEntry extends DataClass implements Insertable<ChartEntry> {
+  final String snapshotId;
+  final int rank;
+  final int? rankDelta;
+  final String entityId;
+  final String title;
+  final String? artistOrChannel;
+  final String? thumbnailUrl;
+  const ChartEntry({
+    required this.snapshotId,
+    required this.rank,
+    this.rankDelta,
+    required this.entityId,
+    required this.title,
+    this.artistOrChannel,
+    this.thumbnailUrl,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['snapshot_id'] = Variable<String>(snapshotId);
+    map['rank'] = Variable<int>(rank);
+    if (!nullToAbsent || rankDelta != null) {
+      map['rank_delta'] = Variable<int>(rankDelta);
+    }
+    map['entity_id'] = Variable<String>(entityId);
+    map['title'] = Variable<String>(title);
+    if (!nullToAbsent || artistOrChannel != null) {
+      map['artist_or_channel'] = Variable<String>(artistOrChannel);
+    }
+    if (!nullToAbsent || thumbnailUrl != null) {
+      map['thumbnail_url'] = Variable<String>(thumbnailUrl);
+    }
+    return map;
+  }
+
+  ChartEntriesCompanion toCompanion(bool nullToAbsent) {
+    return ChartEntriesCompanion(
+      snapshotId: Value(snapshotId),
+      rank: Value(rank),
+      rankDelta: rankDelta == null && nullToAbsent
+          ? const Value.absent()
+          : Value(rankDelta),
+      entityId: Value(entityId),
+      title: Value(title),
+      artistOrChannel: artistOrChannel == null && nullToAbsent
+          ? const Value.absent()
+          : Value(artistOrChannel),
+      thumbnailUrl: thumbnailUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(thumbnailUrl),
+    );
+  }
+
+  factory ChartEntry.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ChartEntry(
+      snapshotId: serializer.fromJson<String>(json['snapshotId']),
+      rank: serializer.fromJson<int>(json['rank']),
+      rankDelta: serializer.fromJson<int?>(json['rankDelta']),
+      entityId: serializer.fromJson<String>(json['entityId']),
+      title: serializer.fromJson<String>(json['title']),
+      artistOrChannel: serializer.fromJson<String?>(json['artistOrChannel']),
+      thumbnailUrl: serializer.fromJson<String?>(json['thumbnailUrl']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'snapshotId': serializer.toJson<String>(snapshotId),
+      'rank': serializer.toJson<int>(rank),
+      'rankDelta': serializer.toJson<int?>(rankDelta),
+      'entityId': serializer.toJson<String>(entityId),
+      'title': serializer.toJson<String>(title),
+      'artistOrChannel': serializer.toJson<String?>(artistOrChannel),
+      'thumbnailUrl': serializer.toJson<String?>(thumbnailUrl),
+    };
+  }
+
+  ChartEntry copyWith({
+    String? snapshotId,
+    int? rank,
+    Value<int?> rankDelta = const Value.absent(),
+    String? entityId,
+    String? title,
+    Value<String?> artistOrChannel = const Value.absent(),
+    Value<String?> thumbnailUrl = const Value.absent(),
+  }) => ChartEntry(
+    snapshotId: snapshotId ?? this.snapshotId,
+    rank: rank ?? this.rank,
+    rankDelta: rankDelta.present ? rankDelta.value : this.rankDelta,
+    entityId: entityId ?? this.entityId,
+    title: title ?? this.title,
+    artistOrChannel: artistOrChannel.present
+        ? artistOrChannel.value
+        : this.artistOrChannel,
+    thumbnailUrl: thumbnailUrl.present ? thumbnailUrl.value : this.thumbnailUrl,
+  );
+  ChartEntry copyWithCompanion(ChartEntriesCompanion data) {
+    return ChartEntry(
+      snapshotId: data.snapshotId.present
+          ? data.snapshotId.value
+          : this.snapshotId,
+      rank: data.rank.present ? data.rank.value : this.rank,
+      rankDelta: data.rankDelta.present ? data.rankDelta.value : this.rankDelta,
+      entityId: data.entityId.present ? data.entityId.value : this.entityId,
+      title: data.title.present ? data.title.value : this.title,
+      artistOrChannel: data.artistOrChannel.present
+          ? data.artistOrChannel.value
+          : this.artistOrChannel,
+      thumbnailUrl: data.thumbnailUrl.present
+          ? data.thumbnailUrl.value
+          : this.thumbnailUrl,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChartEntry(')
+          ..write('snapshotId: $snapshotId, ')
+          ..write('rank: $rank, ')
+          ..write('rankDelta: $rankDelta, ')
+          ..write('entityId: $entityId, ')
+          ..write('title: $title, ')
+          ..write('artistOrChannel: $artistOrChannel, ')
+          ..write('thumbnailUrl: $thumbnailUrl')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    snapshotId,
+    rank,
+    rankDelta,
+    entityId,
+    title,
+    artistOrChannel,
+    thumbnailUrl,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ChartEntry &&
+          other.snapshotId == this.snapshotId &&
+          other.rank == this.rank &&
+          other.rankDelta == this.rankDelta &&
+          other.entityId == this.entityId &&
+          other.title == this.title &&
+          other.artistOrChannel == this.artistOrChannel &&
+          other.thumbnailUrl == this.thumbnailUrl);
+}
+
+class ChartEntriesCompanion extends UpdateCompanion<ChartEntry> {
+  final Value<String> snapshotId;
+  final Value<int> rank;
+  final Value<int?> rankDelta;
+  final Value<String> entityId;
+  final Value<String> title;
+  final Value<String?> artistOrChannel;
+  final Value<String?> thumbnailUrl;
+  final Value<int> rowid;
+  const ChartEntriesCompanion({
+    this.snapshotId = const Value.absent(),
+    this.rank = const Value.absent(),
+    this.rankDelta = const Value.absent(),
+    this.entityId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.artistOrChannel = const Value.absent(),
+    this.thumbnailUrl = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ChartEntriesCompanion.insert({
+    required String snapshotId,
+    required int rank,
+    this.rankDelta = const Value.absent(),
+    required String entityId,
+    required String title,
+    this.artistOrChannel = const Value.absent(),
+    this.thumbnailUrl = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : snapshotId = Value(snapshotId),
+       rank = Value(rank),
+       entityId = Value(entityId),
+       title = Value(title);
+  static Insertable<ChartEntry> custom({
+    Expression<String>? snapshotId,
+    Expression<int>? rank,
+    Expression<int>? rankDelta,
+    Expression<String>? entityId,
+    Expression<String>? title,
+    Expression<String>? artistOrChannel,
+    Expression<String>? thumbnailUrl,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (snapshotId != null) 'snapshot_id': snapshotId,
+      if (rank != null) 'rank': rank,
+      if (rankDelta != null) 'rank_delta': rankDelta,
+      if (entityId != null) 'entity_id': entityId,
+      if (title != null) 'title': title,
+      if (artistOrChannel != null) 'artist_or_channel': artistOrChannel,
+      if (thumbnailUrl != null) 'thumbnail_url': thumbnailUrl,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ChartEntriesCompanion copyWith({
+    Value<String>? snapshotId,
+    Value<int>? rank,
+    Value<int?>? rankDelta,
+    Value<String>? entityId,
+    Value<String>? title,
+    Value<String?>? artistOrChannel,
+    Value<String?>? thumbnailUrl,
+    Value<int>? rowid,
+  }) {
+    return ChartEntriesCompanion(
+      snapshotId: snapshotId ?? this.snapshotId,
+      rank: rank ?? this.rank,
+      rankDelta: rankDelta ?? this.rankDelta,
+      entityId: entityId ?? this.entityId,
+      title: title ?? this.title,
+      artistOrChannel: artistOrChannel ?? this.artistOrChannel,
+      thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (snapshotId.present) {
+      map['snapshot_id'] = Variable<String>(snapshotId.value);
+    }
+    if (rank.present) {
+      map['rank'] = Variable<int>(rank.value);
+    }
+    if (rankDelta.present) {
+      map['rank_delta'] = Variable<int>(rankDelta.value);
+    }
+    if (entityId.present) {
+      map['entity_id'] = Variable<String>(entityId.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (artistOrChannel.present) {
+      map['artist_or_channel'] = Variable<String>(artistOrChannel.value);
+    }
+    if (thumbnailUrl.present) {
+      map['thumbnail_url'] = Variable<String>(thumbnailUrl.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChartEntriesCompanion(')
+          ..write('snapshotId: $snapshotId, ')
+          ..write('rank: $rank, ')
+          ..write('rankDelta: $rankDelta, ')
+          ..write('entityId: $entityId, ')
+          ..write('title: $title, ')
+          ..write('artistOrChannel: $artistOrChannel, ')
+          ..write('thumbnailUrl: $thumbnailUrl, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MediaMetricsTable extends MediaMetrics
+    with TableInfo<$MediaMetricsTable, MediaMetric> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MediaMetricsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _entityIdMeta = const VerificationMeta(
+    'entityId',
+  );
+  @override
+  late final GeneratedColumn<String> entityId = GeneratedColumn<String>(
+    'entity_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES tracks (track_id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _viewCountMeta = const VerificationMeta(
+    'viewCount',
+  );
+  @override
+  late final GeneratedColumn<int> viewCount = GeneratedColumn<int>(
+    'view_count',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _likeCountMeta = const VerificationMeta(
+    'likeCount',
+  );
+  @override
+  late final GeneratedColumn<int> likeCount = GeneratedColumn<int>(
+    'like_count',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _commentCountMeta = const VerificationMeta(
+    'commentCount',
+  );
+  @override
+  late final GeneratedColumn<int> commentCount = GeneratedColumn<int>(
+    'comment_count',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _monthlyAudienceMeta = const VerificationMeta(
+    'monthlyAudience',
+  );
+  @override
+  late final GeneratedColumn<int> monthlyAudience = GeneratedColumn<int>(
+    'monthly_audience',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _metricsUpdatedAtMeta = const VerificationMeta(
+    'metricsUpdatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> metricsUpdatedAt = GeneratedColumn<int>(
+    'metrics_updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    entityId,
+    viewCount,
+    likeCount,
+    commentCount,
+    monthlyAudience,
+    metricsUpdatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'media_metrics';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MediaMetric> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('entity_id')) {
+      context.handle(
+        _entityIdMeta,
+        entityId.isAcceptableOrUnknown(data['entity_id']!, _entityIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_entityIdMeta);
+    }
+    if (data.containsKey('view_count')) {
+      context.handle(
+        _viewCountMeta,
+        viewCount.isAcceptableOrUnknown(data['view_count']!, _viewCountMeta),
+      );
+    }
+    if (data.containsKey('like_count')) {
+      context.handle(
+        _likeCountMeta,
+        likeCount.isAcceptableOrUnknown(data['like_count']!, _likeCountMeta),
+      );
+    }
+    if (data.containsKey('comment_count')) {
+      context.handle(
+        _commentCountMeta,
+        commentCount.isAcceptableOrUnknown(
+          data['comment_count']!,
+          _commentCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('monthly_audience')) {
+      context.handle(
+        _monthlyAudienceMeta,
+        monthlyAudience.isAcceptableOrUnknown(
+          data['monthly_audience']!,
+          _monthlyAudienceMeta,
+        ),
+      );
+    }
+    if (data.containsKey('metrics_updated_at')) {
+      context.handle(
+        _metricsUpdatedAtMeta,
+        metricsUpdatedAt.isAcceptableOrUnknown(
+          data['metrics_updated_at']!,
+          _metricsUpdatedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_metricsUpdatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {entityId};
+  @override
+  MediaMetric map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MediaMetric(
+      entityId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entity_id'],
+      )!,
+      viewCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}view_count'],
+      ),
+      likeCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}like_count'],
+      ),
+      commentCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}comment_count'],
+      ),
+      monthlyAudience: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}monthly_audience'],
+      ),
+      metricsUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}metrics_updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $MediaMetricsTable createAlias(String alias) {
+    return $MediaMetricsTable(attachedDatabase, alias);
+  }
+}
+
+class MediaMetric extends DataClass implements Insertable<MediaMetric> {
+  final String entityId;
+  final int? viewCount;
+  final int? likeCount;
+  final int? commentCount;
+  final int? monthlyAudience;
+  final int metricsUpdatedAt;
+  const MediaMetric({
+    required this.entityId,
+    this.viewCount,
+    this.likeCount,
+    this.commentCount,
+    this.monthlyAudience,
+    required this.metricsUpdatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['entity_id'] = Variable<String>(entityId);
+    if (!nullToAbsent || viewCount != null) {
+      map['view_count'] = Variable<int>(viewCount);
+    }
+    if (!nullToAbsent || likeCount != null) {
+      map['like_count'] = Variable<int>(likeCount);
+    }
+    if (!nullToAbsent || commentCount != null) {
+      map['comment_count'] = Variable<int>(commentCount);
+    }
+    if (!nullToAbsent || monthlyAudience != null) {
+      map['monthly_audience'] = Variable<int>(monthlyAudience);
+    }
+    map['metrics_updated_at'] = Variable<int>(metricsUpdatedAt);
+    return map;
+  }
+
+  MediaMetricsCompanion toCompanion(bool nullToAbsent) {
+    return MediaMetricsCompanion(
+      entityId: Value(entityId),
+      viewCount: viewCount == null && nullToAbsent
+          ? const Value.absent()
+          : Value(viewCount),
+      likeCount: likeCount == null && nullToAbsent
+          ? const Value.absent()
+          : Value(likeCount),
+      commentCount: commentCount == null && nullToAbsent
+          ? const Value.absent()
+          : Value(commentCount),
+      monthlyAudience: monthlyAudience == null && nullToAbsent
+          ? const Value.absent()
+          : Value(monthlyAudience),
+      metricsUpdatedAt: Value(metricsUpdatedAt),
+    );
+  }
+
+  factory MediaMetric.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MediaMetric(
+      entityId: serializer.fromJson<String>(json['entityId']),
+      viewCount: serializer.fromJson<int?>(json['viewCount']),
+      likeCount: serializer.fromJson<int?>(json['likeCount']),
+      commentCount: serializer.fromJson<int?>(json['commentCount']),
+      monthlyAudience: serializer.fromJson<int?>(json['monthlyAudience']),
+      metricsUpdatedAt: serializer.fromJson<int>(json['metricsUpdatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'entityId': serializer.toJson<String>(entityId),
+      'viewCount': serializer.toJson<int?>(viewCount),
+      'likeCount': serializer.toJson<int?>(likeCount),
+      'commentCount': serializer.toJson<int?>(commentCount),
+      'monthlyAudience': serializer.toJson<int?>(monthlyAudience),
+      'metricsUpdatedAt': serializer.toJson<int>(metricsUpdatedAt),
+    };
+  }
+
+  MediaMetric copyWith({
+    String? entityId,
+    Value<int?> viewCount = const Value.absent(),
+    Value<int?> likeCount = const Value.absent(),
+    Value<int?> commentCount = const Value.absent(),
+    Value<int?> monthlyAudience = const Value.absent(),
+    int? metricsUpdatedAt,
+  }) => MediaMetric(
+    entityId: entityId ?? this.entityId,
+    viewCount: viewCount.present ? viewCount.value : this.viewCount,
+    likeCount: likeCount.present ? likeCount.value : this.likeCount,
+    commentCount: commentCount.present ? commentCount.value : this.commentCount,
+    monthlyAudience: monthlyAudience.present
+        ? monthlyAudience.value
+        : this.monthlyAudience,
+    metricsUpdatedAt: metricsUpdatedAt ?? this.metricsUpdatedAt,
+  );
+  MediaMetric copyWithCompanion(MediaMetricsCompanion data) {
+    return MediaMetric(
+      entityId: data.entityId.present ? data.entityId.value : this.entityId,
+      viewCount: data.viewCount.present ? data.viewCount.value : this.viewCount,
+      likeCount: data.likeCount.present ? data.likeCount.value : this.likeCount,
+      commentCount: data.commentCount.present
+          ? data.commentCount.value
+          : this.commentCount,
+      monthlyAudience: data.monthlyAudience.present
+          ? data.monthlyAudience.value
+          : this.monthlyAudience,
+      metricsUpdatedAt: data.metricsUpdatedAt.present
+          ? data.metricsUpdatedAt.value
+          : this.metricsUpdatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MediaMetric(')
+          ..write('entityId: $entityId, ')
+          ..write('viewCount: $viewCount, ')
+          ..write('likeCount: $likeCount, ')
+          ..write('commentCount: $commentCount, ')
+          ..write('monthlyAudience: $monthlyAudience, ')
+          ..write('metricsUpdatedAt: $metricsUpdatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    entityId,
+    viewCount,
+    likeCount,
+    commentCount,
+    monthlyAudience,
+    metricsUpdatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MediaMetric &&
+          other.entityId == this.entityId &&
+          other.viewCount == this.viewCount &&
+          other.likeCount == this.likeCount &&
+          other.commentCount == this.commentCount &&
+          other.monthlyAudience == this.monthlyAudience &&
+          other.metricsUpdatedAt == this.metricsUpdatedAt);
+}
+
+class MediaMetricsCompanion extends UpdateCompanion<MediaMetric> {
+  final Value<String> entityId;
+  final Value<int?> viewCount;
+  final Value<int?> likeCount;
+  final Value<int?> commentCount;
+  final Value<int?> monthlyAudience;
+  final Value<int> metricsUpdatedAt;
+  final Value<int> rowid;
+  const MediaMetricsCompanion({
+    this.entityId = const Value.absent(),
+    this.viewCount = const Value.absent(),
+    this.likeCount = const Value.absent(),
+    this.commentCount = const Value.absent(),
+    this.monthlyAudience = const Value.absent(),
+    this.metricsUpdatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  MediaMetricsCompanion.insert({
+    required String entityId,
+    this.viewCount = const Value.absent(),
+    this.likeCount = const Value.absent(),
+    this.commentCount = const Value.absent(),
+    this.monthlyAudience = const Value.absent(),
+    required int metricsUpdatedAt,
+    this.rowid = const Value.absent(),
+  }) : entityId = Value(entityId),
+       metricsUpdatedAt = Value(metricsUpdatedAt);
+  static Insertable<MediaMetric> custom({
+    Expression<String>? entityId,
+    Expression<int>? viewCount,
+    Expression<int>? likeCount,
+    Expression<int>? commentCount,
+    Expression<int>? monthlyAudience,
+    Expression<int>? metricsUpdatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (entityId != null) 'entity_id': entityId,
+      if (viewCount != null) 'view_count': viewCount,
+      if (likeCount != null) 'like_count': likeCount,
+      if (commentCount != null) 'comment_count': commentCount,
+      if (monthlyAudience != null) 'monthly_audience': monthlyAudience,
+      if (metricsUpdatedAt != null) 'metrics_updated_at': metricsUpdatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  MediaMetricsCompanion copyWith({
+    Value<String>? entityId,
+    Value<int?>? viewCount,
+    Value<int?>? likeCount,
+    Value<int?>? commentCount,
+    Value<int?>? monthlyAudience,
+    Value<int>? metricsUpdatedAt,
+    Value<int>? rowid,
+  }) {
+    return MediaMetricsCompanion(
+      entityId: entityId ?? this.entityId,
+      viewCount: viewCount ?? this.viewCount,
+      likeCount: likeCount ?? this.likeCount,
+      commentCount: commentCount ?? this.commentCount,
+      monthlyAudience: monthlyAudience ?? this.monthlyAudience,
+      metricsUpdatedAt: metricsUpdatedAt ?? this.metricsUpdatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (entityId.present) {
+      map['entity_id'] = Variable<String>(entityId.value);
+    }
+    if (viewCount.present) {
+      map['view_count'] = Variable<int>(viewCount.value);
+    }
+    if (likeCount.present) {
+      map['like_count'] = Variable<int>(likeCount.value);
+    }
+    if (commentCount.present) {
+      map['comment_count'] = Variable<int>(commentCount.value);
+    }
+    if (monthlyAudience.present) {
+      map['monthly_audience'] = Variable<int>(monthlyAudience.value);
+    }
+    if (metricsUpdatedAt.present) {
+      map['metrics_updated_at'] = Variable<int>(metricsUpdatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MediaMetricsCompanion(')
+          ..write('entityId: $entityId, ')
+          ..write('viewCount: $viewCount, ')
+          ..write('likeCount: $likeCount, ')
+          ..write('commentCount: $commentCount, ')
+          ..write('monthlyAudience: $monthlyAudience, ')
+          ..write('metricsUpdatedAt: $metricsUpdatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $SyncStateTable extends SyncState
+    with TableInfo<$SyncStateTable, SyncStateData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SyncStateTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _syncKeyMeta = const VerificationMeta(
+    'syncKey',
+  );
+  @override
+  late final GeneratedColumn<String> syncKey = GeneratedColumn<String>(
+    'sync_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastCursorMeta = const VerificationMeta(
+    'lastCursor',
+  );
+  @override
+  late final GeneratedColumn<int> lastCursor = GeneratedColumn<int>(
+    'last_cursor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastSyncedAtMeta = const VerificationMeta(
+    'lastSyncedAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastSyncedAt = GeneratedColumn<int>(
+    'last_synced_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ttlSecondsMeta = const VerificationMeta(
+    'ttlSeconds',
+  );
+  @override
+  late final GeneratedColumn<int> ttlSeconds = GeneratedColumn<int>(
+    'ttl_seconds',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    syncKey,
+    lastCursor,
+    lastSyncedAt,
+    ttlSeconds,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'sync_state';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SyncStateData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('sync_key')) {
+      context.handle(
+        _syncKeyMeta,
+        syncKey.isAcceptableOrUnknown(data['sync_key']!, _syncKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_syncKeyMeta);
+    }
+    if (data.containsKey('last_cursor')) {
+      context.handle(
+        _lastCursorMeta,
+        lastCursor.isAcceptableOrUnknown(data['last_cursor']!, _lastCursorMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_lastCursorMeta);
+    }
+    if (data.containsKey('last_synced_at')) {
+      context.handle(
+        _lastSyncedAtMeta,
+        lastSyncedAt.isAcceptableOrUnknown(
+          data['last_synced_at']!,
+          _lastSyncedAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_lastSyncedAtMeta);
+    }
+    if (data.containsKey('ttl_seconds')) {
+      context.handle(
+        _ttlSecondsMeta,
+        ttlSeconds.isAcceptableOrUnknown(data['ttl_seconds']!, _ttlSecondsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ttlSecondsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {syncKey};
+  @override
+  SyncStateData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SyncStateData(
+      syncKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sync_key'],
+      )!,
+      lastCursor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_cursor'],
+      )!,
+      lastSyncedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_synced_at'],
+      )!,
+      ttlSeconds: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}ttl_seconds'],
+      )!,
+    );
+  }
+
+  @override
+  $SyncStateTable createAlias(String alias) {
+    return $SyncStateTable(attachedDatabase, alias);
+  }
+}
+
+class SyncStateData extends DataClass implements Insertable<SyncStateData> {
+  final String syncKey;
+  final int lastCursor;
+  final int lastSyncedAt;
+  final int ttlSeconds;
+  const SyncStateData({
+    required this.syncKey,
+    required this.lastCursor,
+    required this.lastSyncedAt,
+    required this.ttlSeconds,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['sync_key'] = Variable<String>(syncKey);
+    map['last_cursor'] = Variable<int>(lastCursor);
+    map['last_synced_at'] = Variable<int>(lastSyncedAt);
+    map['ttl_seconds'] = Variable<int>(ttlSeconds);
+    return map;
+  }
+
+  SyncStateCompanion toCompanion(bool nullToAbsent) {
+    return SyncStateCompanion(
+      syncKey: Value(syncKey),
+      lastCursor: Value(lastCursor),
+      lastSyncedAt: Value(lastSyncedAt),
+      ttlSeconds: Value(ttlSeconds),
+    );
+  }
+
+  factory SyncStateData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SyncStateData(
+      syncKey: serializer.fromJson<String>(json['syncKey']),
+      lastCursor: serializer.fromJson<int>(json['lastCursor']),
+      lastSyncedAt: serializer.fromJson<int>(json['lastSyncedAt']),
+      ttlSeconds: serializer.fromJson<int>(json['ttlSeconds']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'syncKey': serializer.toJson<String>(syncKey),
+      'lastCursor': serializer.toJson<int>(lastCursor),
+      'lastSyncedAt': serializer.toJson<int>(lastSyncedAt),
+      'ttlSeconds': serializer.toJson<int>(ttlSeconds),
+    };
+  }
+
+  SyncStateData copyWith({
+    String? syncKey,
+    int? lastCursor,
+    int? lastSyncedAt,
+    int? ttlSeconds,
+  }) => SyncStateData(
+    syncKey: syncKey ?? this.syncKey,
+    lastCursor: lastCursor ?? this.lastCursor,
+    lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+    ttlSeconds: ttlSeconds ?? this.ttlSeconds,
+  );
+  SyncStateData copyWithCompanion(SyncStateCompanion data) {
+    return SyncStateData(
+      syncKey: data.syncKey.present ? data.syncKey.value : this.syncKey,
+      lastCursor: data.lastCursor.present
+          ? data.lastCursor.value
+          : this.lastCursor,
+      lastSyncedAt: data.lastSyncedAt.present
+          ? data.lastSyncedAt.value
+          : this.lastSyncedAt,
+      ttlSeconds: data.ttlSeconds.present
+          ? data.ttlSeconds.value
+          : this.ttlSeconds,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SyncStateData(')
+          ..write('syncKey: $syncKey, ')
+          ..write('lastCursor: $lastCursor, ')
+          ..write('lastSyncedAt: $lastSyncedAt, ')
+          ..write('ttlSeconds: $ttlSeconds')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(syncKey, lastCursor, lastSyncedAt, ttlSeconds);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SyncStateData &&
+          other.syncKey == this.syncKey &&
+          other.lastCursor == this.lastCursor &&
+          other.lastSyncedAt == this.lastSyncedAt &&
+          other.ttlSeconds == this.ttlSeconds);
+}
+
+class SyncStateCompanion extends UpdateCompanion<SyncStateData> {
+  final Value<String> syncKey;
+  final Value<int> lastCursor;
+  final Value<int> lastSyncedAt;
+  final Value<int> ttlSeconds;
+  final Value<int> rowid;
+  const SyncStateCompanion({
+    this.syncKey = const Value.absent(),
+    this.lastCursor = const Value.absent(),
+    this.lastSyncedAt = const Value.absent(),
+    this.ttlSeconds = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SyncStateCompanion.insert({
+    required String syncKey,
+    required int lastCursor,
+    required int lastSyncedAt,
+    required int ttlSeconds,
+    this.rowid = const Value.absent(),
+  }) : syncKey = Value(syncKey),
+       lastCursor = Value(lastCursor),
+       lastSyncedAt = Value(lastSyncedAt),
+       ttlSeconds = Value(ttlSeconds);
+  static Insertable<SyncStateData> custom({
+    Expression<String>? syncKey,
+    Expression<int>? lastCursor,
+    Expression<int>? lastSyncedAt,
+    Expression<int>? ttlSeconds,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (syncKey != null) 'sync_key': syncKey,
+      if (lastCursor != null) 'last_cursor': lastCursor,
+      if (lastSyncedAt != null) 'last_synced_at': lastSyncedAt,
+      if (ttlSeconds != null) 'ttl_seconds': ttlSeconds,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SyncStateCompanion copyWith({
+    Value<String>? syncKey,
+    Value<int>? lastCursor,
+    Value<int>? lastSyncedAt,
+    Value<int>? ttlSeconds,
+    Value<int>? rowid,
+  }) {
+    return SyncStateCompanion(
+      syncKey: syncKey ?? this.syncKey,
+      lastCursor: lastCursor ?? this.lastCursor,
+      lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+      ttlSeconds: ttlSeconds ?? this.ttlSeconds,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (syncKey.present) {
+      map['sync_key'] = Variable<String>(syncKey.value);
+    }
+    if (lastCursor.present) {
+      map['last_cursor'] = Variable<int>(lastCursor.value);
+    }
+    if (lastSyncedAt.present) {
+      map['last_synced_at'] = Variable<int>(lastSyncedAt.value);
+    }
+    if (ttlSeconds.present) {
+      map['ttl_seconds'] = Variable<int>(ttlSeconds.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SyncStateCompanion(')
+          ..write('syncKey: $syncKey, ')
+          ..write('lastCursor: $lastCursor, ')
+          ..write('lastSyncedAt: $lastSyncedAt, ')
+          ..write('ttlSeconds: $ttlSeconds, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $FieldAssertionTable extends FieldAssertion
     with TableInfo<$FieldAssertionTable, FieldAssertionData> {
   @override
@@ -13887,6 +15559,10 @@ abstract class _$LocalDatabase extends GeneratedDatabase {
   late final $TrackProvenanceTable trackProvenance = $TrackProvenanceTable(
     this,
   );
+  late final $ChartSnapshotsTable chartSnapshots = $ChartSnapshotsTable(this);
+  late final $ChartEntriesTable chartEntries = $ChartEntriesTable(this);
+  late final $MediaMetricsTable mediaMetrics = $MediaMetricsTable(this);
+  late final $SyncStateTable syncState = $SyncStateTable(this);
   late final $FieldAssertionTable fieldAssertion = $FieldAssertionTable(this);
   late final $FieldEffectiveTable fieldEffective = $FieldEffectiveTable(this);
   late final $ConflictEventTable conflictEvent = $ConflictEventTable(this);
@@ -13921,6 +15597,10 @@ abstract class _$LocalDatabase extends GeneratedDatabase {
     tracks,
     sourceRef,
     trackProvenance,
+    chartSnapshots,
+    chartEntries,
+    mediaMetrics,
+    syncState,
     fieldAssertion,
     fieldEffective,
     conflictEvent,
@@ -13966,6 +15646,20 @@ abstract class _$LocalDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('track_provenance', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'chart_snapshots',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('chart_entries', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'tracks',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('media_metrics', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -14634,6 +16328,25 @@ final class $$TracksTableReferences
     );
   }
 
+  static MultiTypedResultKey<$MediaMetricsTable, List<MediaMetric>>
+  _mediaMetricsRefsTable(_$LocalDatabase db) => MultiTypedResultKey.fromTable(
+    db.mediaMetrics,
+    aliasName: 'tracks__track_id__media_metrics__entity_id',
+  );
+
+  $$MediaMetricsTableProcessedTableManager get mediaMetricsRefs {
+    final manager = $$MediaMetricsTableTableManager($_db, $_db.mediaMetrics)
+        .filter(
+          (f) =>
+              f.entityId.trackId.sqlEquals($_itemColumn<String>('track_id')!),
+        );
+
+    final cache = $_typedResult.readTableOrNull(_mediaMetricsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
   static MultiTypedResultKey<$FieldAssertionTable, List<FieldAssertionData>>
   _fieldAssertionRefsTable(_$LocalDatabase db) => MultiTypedResultKey.fromTable(
     db.fieldAssertion,
@@ -14967,6 +16680,31 @@ class $$TracksTableFilterComposer
           }) => $$TrackProvenanceTableFilterComposer(
             $db: $db,
             $table: $db.trackProvenance,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> mediaMetricsRefs(
+    Expression<bool> Function($$MediaMetricsTableFilterComposer f) f,
+  ) {
+    final $$MediaMetricsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.trackId,
+      referencedTable: $db.mediaMetrics,
+      getReferencedColumn: (t) => t.entityId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MediaMetricsTableFilterComposer(
+            $db: $db,
+            $table: $db.mediaMetrics,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -15479,6 +17217,31 @@ class $$TracksTableAnnotationComposer
     return f(composer);
   }
 
+  Expression<T> mediaMetricsRefs<T extends Object>(
+    Expression<T> Function($$MediaMetricsTableAnnotationComposer a) f,
+  ) {
+    final $$MediaMetricsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.trackId,
+      referencedTable: $db.mediaMetrics,
+      getReferencedColumn: (t) => t.entityId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MediaMetricsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.mediaMetrics,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
   Expression<T> fieldAssertionRefs<T extends Object>(
     Expression<T> Function($$FieldAssertionTableAnnotationComposer a) f,
   ) {
@@ -15772,6 +17535,7 @@ class $$TracksTableTableManager
             bool folderId,
             bool sourceRefRefs,
             bool trackProvenanceRefs,
+            bool mediaMetricsRefs,
             bool fieldAssertionRefs,
             bool fieldEffectiveRefs,
             bool conflictEventRefs,
@@ -15873,6 +17637,7 @@ class $$TracksTableTableManager
                 folderId = false,
                 sourceRefRefs = false,
                 trackProvenanceRefs = false,
+                mediaMetricsRefs = false,
                 fieldAssertionRefs = false,
                 fieldEffectiveRefs = false,
                 conflictEventRefs = false,
@@ -15890,6 +17655,7 @@ class $$TracksTableTableManager
                   explicitlyWatchedTables: [
                     if (sourceRefRefs) db.sourceRef,
                     if (trackProvenanceRefs) db.trackProvenance,
+                    if (mediaMetricsRefs) db.mediaMetrics,
                     if (fieldAssertionRefs) db.fieldAssertion,
                     if (fieldEffectiveRefs) db.fieldEffective,
                     if (conflictEventRefs) db.conflictEvent,
@@ -15972,6 +17738,26 @@ class $$TracksTableTableManager
                               ).trackProvenanceRefs,
                           currentColumn: 'track_id',
                           referencedColumn: 'track_id',
+                          typedResults: items,
+                        ),
+                      if (mediaMetricsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          Track,
+                          $TracksTable,
+                          MediaMetric,
+                          $MediaMetricsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$TracksTableReferences
+                              ._mediaMetricsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$TracksTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).mediaMetricsRefs,
+                          currentColumn: 'track_id',
+                          referencedColumn: 'entity_id',
                           typedResults: items,
                         ),
                       if (fieldAssertionRefs)
@@ -16218,6 +18004,7 @@ typedef $$TracksTableProcessedTableManager =
         bool folderId,
         bool sourceRefRefs,
         bool trackProvenanceRefs,
+        bool mediaMetricsRefs,
         bool fieldAssertionRefs,
         bool fieldEffectiveRefs,
         bool conflictEventRefs,
@@ -17164,6 +18951,1230 @@ typedef $$TrackProvenanceTableProcessedTableManager =
       (TrackProvenanceData, $$TrackProvenanceTableReferences),
       TrackProvenanceData,
       PrefetchHooks Function({bool trackId})
+    >;
+typedef $$ChartSnapshotsTableCreateCompanionBuilder =
+    ChartSnapshotsCompanion Function({
+      required String id,
+      required String chartType,
+      required String regionCode,
+      Value<String?> categoryId,
+      required int fetchedAt,
+      Value<String?> etag,
+      Value<int> rowid,
+    });
+typedef $$ChartSnapshotsTableUpdateCompanionBuilder =
+    ChartSnapshotsCompanion Function({
+      Value<String> id,
+      Value<String> chartType,
+      Value<String> regionCode,
+      Value<String?> categoryId,
+      Value<int> fetchedAt,
+      Value<String?> etag,
+      Value<int> rowid,
+    });
+
+final class $$ChartSnapshotsTableReferences
+    extends
+        BaseReferences<_$LocalDatabase, $ChartSnapshotsTable, ChartSnapshot> {
+  $$ChartSnapshotsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static MultiTypedResultKey<$ChartEntriesTable, List<ChartEntry>>
+  _chartEntriesRefsTable(_$LocalDatabase db) => MultiTypedResultKey.fromTable(
+    db.chartEntries,
+    aliasName: 'chart_snapshots__id__chart_entries__snapshot_id',
+  );
+
+  $$ChartEntriesTableProcessedTableManager get chartEntriesRefs {
+    final manager = $$ChartEntriesTableTableManager(
+      $_db,
+      $_db.chartEntries,
+    ).filter((f) => f.snapshotId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_chartEntriesRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$ChartSnapshotsTableFilterComposer
+    extends Composer<_$LocalDatabase, $ChartSnapshotsTable> {
+  $$ChartSnapshotsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get chartType => $composableBuilder(
+    column: $table.chartType,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get regionCode => $composableBuilder(
+    column: $table.regionCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fetchedAt => $composableBuilder(
+    column: $table.fetchedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get etag => $composableBuilder(
+    column: $table.etag,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> chartEntriesRefs(
+    Expression<bool> Function($$ChartEntriesTableFilterComposer f) f,
+  ) {
+    final $$ChartEntriesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.chartEntries,
+      getReferencedColumn: (t) => t.snapshotId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ChartEntriesTableFilterComposer(
+            $db: $db,
+            $table: $db.chartEntries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$ChartSnapshotsTableOrderingComposer
+    extends Composer<_$LocalDatabase, $ChartSnapshotsTable> {
+  $$ChartSnapshotsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get chartType => $composableBuilder(
+    column: $table.chartType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get regionCode => $composableBuilder(
+    column: $table.regionCode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fetchedAt => $composableBuilder(
+    column: $table.fetchedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get etag => $composableBuilder(
+    column: $table.etag,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ChartSnapshotsTableAnnotationComposer
+    extends Composer<_$LocalDatabase, $ChartSnapshotsTable> {
+  $$ChartSnapshotsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get chartType =>
+      $composableBuilder(column: $table.chartType, builder: (column) => column);
+
+  GeneratedColumn<String> get regionCode => $composableBuilder(
+    column: $table.regionCode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get categoryId => $composableBuilder(
+    column: $table.categoryId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get fetchedAt =>
+      $composableBuilder(column: $table.fetchedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get etag =>
+      $composableBuilder(column: $table.etag, builder: (column) => column);
+
+  Expression<T> chartEntriesRefs<T extends Object>(
+    Expression<T> Function($$ChartEntriesTableAnnotationComposer a) f,
+  ) {
+    final $$ChartEntriesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.chartEntries,
+      getReferencedColumn: (t) => t.snapshotId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ChartEntriesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.chartEntries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$ChartSnapshotsTableTableManager
+    extends
+        RootTableManager<
+          _$LocalDatabase,
+          $ChartSnapshotsTable,
+          ChartSnapshot,
+          $$ChartSnapshotsTableFilterComposer,
+          $$ChartSnapshotsTableOrderingComposer,
+          $$ChartSnapshotsTableAnnotationComposer,
+          $$ChartSnapshotsTableCreateCompanionBuilder,
+          $$ChartSnapshotsTableUpdateCompanionBuilder,
+          (ChartSnapshot, $$ChartSnapshotsTableReferences),
+          ChartSnapshot,
+          PrefetchHooks Function({bool chartEntriesRefs})
+        > {
+  $$ChartSnapshotsTableTableManager(
+    _$LocalDatabase db,
+    $ChartSnapshotsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ChartSnapshotsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ChartSnapshotsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ChartSnapshotsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> chartType = const Value.absent(),
+                Value<String> regionCode = const Value.absent(),
+                Value<String?> categoryId = const Value.absent(),
+                Value<int> fetchedAt = const Value.absent(),
+                Value<String?> etag = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChartSnapshotsCompanion(
+                id: id,
+                chartType: chartType,
+                regionCode: regionCode,
+                categoryId: categoryId,
+                fetchedAt: fetchedAt,
+                etag: etag,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String chartType,
+                required String regionCode,
+                Value<String?> categoryId = const Value.absent(),
+                required int fetchedAt,
+                Value<String?> etag = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChartSnapshotsCompanion.insert(
+                id: id,
+                chartType: chartType,
+                regionCode: regionCode,
+                categoryId: categoryId,
+                fetchedAt: fetchedAt,
+                etag: etag,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ChartSnapshotsTable, ChartSnapshot>(table),
+                  $$ChartSnapshotsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({chartEntriesRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [if (chartEntriesRefs) db.chartEntries],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (chartEntriesRefs)
+                    await $_getPrefetchedDataByColumns<
+                      ChartSnapshot,
+                      $ChartSnapshotsTable,
+                      ChartEntry,
+                      $ChartEntriesTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$ChartSnapshotsTableReferences
+                          ._chartEntriesRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$ChartSnapshotsTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).chartEntriesRefs,
+                      currentColumn: 'id',
+                      referencedColumn: 'snapshot_id',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$ChartSnapshotsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LocalDatabase,
+      $ChartSnapshotsTable,
+      ChartSnapshot,
+      $$ChartSnapshotsTableFilterComposer,
+      $$ChartSnapshotsTableOrderingComposer,
+      $$ChartSnapshotsTableAnnotationComposer,
+      $$ChartSnapshotsTableCreateCompanionBuilder,
+      $$ChartSnapshotsTableUpdateCompanionBuilder,
+      (ChartSnapshot, $$ChartSnapshotsTableReferences),
+      ChartSnapshot,
+      PrefetchHooks Function({bool chartEntriesRefs})
+    >;
+typedef $$ChartEntriesTableCreateCompanionBuilder =
+    ChartEntriesCompanion Function({
+      required String snapshotId,
+      required int rank,
+      Value<int?> rankDelta,
+      required String entityId,
+      required String title,
+      Value<String?> artistOrChannel,
+      Value<String?> thumbnailUrl,
+      Value<int> rowid,
+    });
+typedef $$ChartEntriesTableUpdateCompanionBuilder =
+    ChartEntriesCompanion Function({
+      Value<String> snapshotId,
+      Value<int> rank,
+      Value<int?> rankDelta,
+      Value<String> entityId,
+      Value<String> title,
+      Value<String?> artistOrChannel,
+      Value<String?> thumbnailUrl,
+      Value<int> rowid,
+    });
+
+final class $$ChartEntriesTableReferences
+    extends BaseReferences<_$LocalDatabase, $ChartEntriesTable, ChartEntry> {
+  $$ChartEntriesTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $ChartSnapshotsTable _snapshotIdTable(_$LocalDatabase db) => db
+      .chartSnapshots
+      .createAlias('chart_entries__snapshot_id__chart_snapshots__id');
+
+  $$ChartSnapshotsTableProcessedTableManager get snapshotId {
+    final $_column = $_itemColumn<String>('snapshot_id')!;
+
+    final manager = $$ChartSnapshotsTableTableManager(
+      $_db,
+      $_db.chartSnapshots,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_snapshotIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$ChartEntriesTableFilterComposer
+    extends Composer<_$LocalDatabase, $ChartEntriesTable> {
+  $$ChartEntriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get rank => $composableBuilder(
+    column: $table.rank,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get rankDelta => $composableBuilder(
+    column: $table.rankDelta,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get entityId => $composableBuilder(
+    column: $table.entityId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get artistOrChannel => $composableBuilder(
+    column: $table.artistOrChannel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get thumbnailUrl => $composableBuilder(
+    column: $table.thumbnailUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$ChartSnapshotsTableFilterComposer get snapshotId {
+    final $$ChartSnapshotsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.snapshotId,
+      referencedTable: $db.chartSnapshots,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ChartSnapshotsTableFilterComposer(
+            $db: $db,
+            $table: $db.chartSnapshots,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ChartEntriesTableOrderingComposer
+    extends Composer<_$LocalDatabase, $ChartEntriesTable> {
+  $$ChartEntriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get rank => $composableBuilder(
+    column: $table.rank,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get rankDelta => $composableBuilder(
+    column: $table.rankDelta,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get entityId => $composableBuilder(
+    column: $table.entityId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get artistOrChannel => $composableBuilder(
+    column: $table.artistOrChannel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get thumbnailUrl => $composableBuilder(
+    column: $table.thumbnailUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$ChartSnapshotsTableOrderingComposer get snapshotId {
+    final $$ChartSnapshotsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.snapshotId,
+      referencedTable: $db.chartSnapshots,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ChartSnapshotsTableOrderingComposer(
+            $db: $db,
+            $table: $db.chartSnapshots,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ChartEntriesTableAnnotationComposer
+    extends Composer<_$LocalDatabase, $ChartEntriesTable> {
+  $$ChartEntriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get rank =>
+      $composableBuilder(column: $table.rank, builder: (column) => column);
+
+  GeneratedColumn<int> get rankDelta =>
+      $composableBuilder(column: $table.rankDelta, builder: (column) => column);
+
+  GeneratedColumn<String> get entityId =>
+      $composableBuilder(column: $table.entityId, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get artistOrChannel => $composableBuilder(
+    column: $table.artistOrChannel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get thumbnailUrl => $composableBuilder(
+    column: $table.thumbnailUrl,
+    builder: (column) => column,
+  );
+
+  $$ChartSnapshotsTableAnnotationComposer get snapshotId {
+    final $$ChartSnapshotsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.snapshotId,
+      referencedTable: $db.chartSnapshots,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$ChartSnapshotsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.chartSnapshots,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$ChartEntriesTableTableManager
+    extends
+        RootTableManager<
+          _$LocalDatabase,
+          $ChartEntriesTable,
+          ChartEntry,
+          $$ChartEntriesTableFilterComposer,
+          $$ChartEntriesTableOrderingComposer,
+          $$ChartEntriesTableAnnotationComposer,
+          $$ChartEntriesTableCreateCompanionBuilder,
+          $$ChartEntriesTableUpdateCompanionBuilder,
+          (ChartEntry, $$ChartEntriesTableReferences),
+          ChartEntry,
+          PrefetchHooks Function({bool snapshotId})
+        > {
+  $$ChartEntriesTableTableManager(_$LocalDatabase db, $ChartEntriesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ChartEntriesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ChartEntriesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ChartEntriesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> snapshotId = const Value.absent(),
+                Value<int> rank = const Value.absent(),
+                Value<int?> rankDelta = const Value.absent(),
+                Value<String> entityId = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String?> artistOrChannel = const Value.absent(),
+                Value<String?> thumbnailUrl = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChartEntriesCompanion(
+                snapshotId: snapshotId,
+                rank: rank,
+                rankDelta: rankDelta,
+                entityId: entityId,
+                title: title,
+                artistOrChannel: artistOrChannel,
+                thumbnailUrl: thumbnailUrl,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String snapshotId,
+                required int rank,
+                Value<int?> rankDelta = const Value.absent(),
+                required String entityId,
+                required String title,
+                Value<String?> artistOrChannel = const Value.absent(),
+                Value<String?> thumbnailUrl = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChartEntriesCompanion.insert(
+                snapshotId: snapshotId,
+                rank: rank,
+                rankDelta: rankDelta,
+                entityId: entityId,
+                title: title,
+                artistOrChannel: artistOrChannel,
+                thumbnailUrl: thumbnailUrl,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ChartEntriesTable, ChartEntry>(table),
+                  $$ChartEntriesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({snapshotId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (snapshotId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.snapshotId,
+                        referencedTable: $$ChartEntriesTableReferences
+                            ._snapshotIdTable(db),
+                        referencedColumn: $$ChartEntriesTableReferences
+                            ._snapshotIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$ChartEntriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LocalDatabase,
+      $ChartEntriesTable,
+      ChartEntry,
+      $$ChartEntriesTableFilterComposer,
+      $$ChartEntriesTableOrderingComposer,
+      $$ChartEntriesTableAnnotationComposer,
+      $$ChartEntriesTableCreateCompanionBuilder,
+      $$ChartEntriesTableUpdateCompanionBuilder,
+      (ChartEntry, $$ChartEntriesTableReferences),
+      ChartEntry,
+      PrefetchHooks Function({bool snapshotId})
+    >;
+typedef $$MediaMetricsTableCreateCompanionBuilder =
+    MediaMetricsCompanion Function({
+      required String entityId,
+      Value<int?> viewCount,
+      Value<int?> likeCount,
+      Value<int?> commentCount,
+      Value<int?> monthlyAudience,
+      required int metricsUpdatedAt,
+      Value<int> rowid,
+    });
+typedef $$MediaMetricsTableUpdateCompanionBuilder =
+    MediaMetricsCompanion Function({
+      Value<String> entityId,
+      Value<int?> viewCount,
+      Value<int?> likeCount,
+      Value<int?> commentCount,
+      Value<int?> monthlyAudience,
+      Value<int> metricsUpdatedAt,
+      Value<int> rowid,
+    });
+
+final class $$MediaMetricsTableReferences
+    extends BaseReferences<_$LocalDatabase, $MediaMetricsTable, MediaMetric> {
+  $$MediaMetricsTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $TracksTable _entityIdTable(_$LocalDatabase db) =>
+      db.tracks.createAlias('media_metrics__entity_id__tracks__track_id');
+
+  $$TracksTableProcessedTableManager get entityId {
+    final $_column = $_itemColumn<String>('entity_id')!;
+
+    final manager = $$TracksTableTableManager(
+      $_db,
+      $_db.tracks,
+    ).filter((f) => f.trackId.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_entityIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$MediaMetricsTableFilterComposer
+    extends Composer<_$LocalDatabase, $MediaMetricsTable> {
+  $$MediaMetricsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get viewCount => $composableBuilder(
+    column: $table.viewCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get likeCount => $composableBuilder(
+    column: $table.likeCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get commentCount => $composableBuilder(
+    column: $table.commentCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get monthlyAudience => $composableBuilder(
+    column: $table.monthlyAudience,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get metricsUpdatedAt => $composableBuilder(
+    column: $table.metricsUpdatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$TracksTableFilterComposer get entityId {
+    final $$TracksTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.entityId,
+      referencedTable: $db.tracks,
+      getReferencedColumn: (t) => t.trackId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TracksTableFilterComposer(
+            $db: $db,
+            $table: $db.tracks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MediaMetricsTableOrderingComposer
+    extends Composer<_$LocalDatabase, $MediaMetricsTable> {
+  $$MediaMetricsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get viewCount => $composableBuilder(
+    column: $table.viewCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get likeCount => $composableBuilder(
+    column: $table.likeCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get commentCount => $composableBuilder(
+    column: $table.commentCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get monthlyAudience => $composableBuilder(
+    column: $table.monthlyAudience,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get metricsUpdatedAt => $composableBuilder(
+    column: $table.metricsUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$TracksTableOrderingComposer get entityId {
+    final $$TracksTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.entityId,
+      referencedTable: $db.tracks,
+      getReferencedColumn: (t) => t.trackId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TracksTableOrderingComposer(
+            $db: $db,
+            $table: $db.tracks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MediaMetricsTableAnnotationComposer
+    extends Composer<_$LocalDatabase, $MediaMetricsTable> {
+  $$MediaMetricsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get viewCount =>
+      $composableBuilder(column: $table.viewCount, builder: (column) => column);
+
+  GeneratedColumn<int> get likeCount =>
+      $composableBuilder(column: $table.likeCount, builder: (column) => column);
+
+  GeneratedColumn<int> get commentCount => $composableBuilder(
+    column: $table.commentCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get monthlyAudience => $composableBuilder(
+    column: $table.monthlyAudience,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get metricsUpdatedAt => $composableBuilder(
+    column: $table.metricsUpdatedAt,
+    builder: (column) => column,
+  );
+
+  $$TracksTableAnnotationComposer get entityId {
+    final $$TracksTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.entityId,
+      referencedTable: $db.tracks,
+      getReferencedColumn: (t) => t.trackId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TracksTableAnnotationComposer(
+            $db: $db,
+            $table: $db.tracks,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MediaMetricsTableTableManager
+    extends
+        RootTableManager<
+          _$LocalDatabase,
+          $MediaMetricsTable,
+          MediaMetric,
+          $$MediaMetricsTableFilterComposer,
+          $$MediaMetricsTableOrderingComposer,
+          $$MediaMetricsTableAnnotationComposer,
+          $$MediaMetricsTableCreateCompanionBuilder,
+          $$MediaMetricsTableUpdateCompanionBuilder,
+          (MediaMetric, $$MediaMetricsTableReferences),
+          MediaMetric,
+          PrefetchHooks Function({bool entityId})
+        > {
+  $$MediaMetricsTableTableManager(_$LocalDatabase db, $MediaMetricsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MediaMetricsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MediaMetricsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$MediaMetricsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> entityId = const Value.absent(),
+                Value<int?> viewCount = const Value.absent(),
+                Value<int?> likeCount = const Value.absent(),
+                Value<int?> commentCount = const Value.absent(),
+                Value<int?> monthlyAudience = const Value.absent(),
+                Value<int> metricsUpdatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => MediaMetricsCompanion(
+                entityId: entityId,
+                viewCount: viewCount,
+                likeCount: likeCount,
+                commentCount: commentCount,
+                monthlyAudience: monthlyAudience,
+                metricsUpdatedAt: metricsUpdatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String entityId,
+                Value<int?> viewCount = const Value.absent(),
+                Value<int?> likeCount = const Value.absent(),
+                Value<int?> commentCount = const Value.absent(),
+                Value<int?> monthlyAudience = const Value.absent(),
+                required int metricsUpdatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => MediaMetricsCompanion.insert(
+                entityId: entityId,
+                viewCount: viewCount,
+                likeCount: likeCount,
+                commentCount: commentCount,
+                monthlyAudience: monthlyAudience,
+                metricsUpdatedAt: metricsUpdatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$MediaMetricsTable, MediaMetric>(table),
+                  $$MediaMetricsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({entityId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (entityId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.entityId,
+                        referencedTable: $$MediaMetricsTableReferences
+                            ._entityIdTable(db),
+                        referencedColumn: $$MediaMetricsTableReferences
+                            ._entityIdTable(db)
+                            .trackId,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$MediaMetricsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LocalDatabase,
+      $MediaMetricsTable,
+      MediaMetric,
+      $$MediaMetricsTableFilterComposer,
+      $$MediaMetricsTableOrderingComposer,
+      $$MediaMetricsTableAnnotationComposer,
+      $$MediaMetricsTableCreateCompanionBuilder,
+      $$MediaMetricsTableUpdateCompanionBuilder,
+      (MediaMetric, $$MediaMetricsTableReferences),
+      MediaMetric,
+      PrefetchHooks Function({bool entityId})
+    >;
+typedef $$SyncStateTableCreateCompanionBuilder = SyncStateCompanion Function({
+  required String syncKey,
+  required int lastCursor,
+  required int lastSyncedAt,
+  required int ttlSeconds,
+  Value<int> rowid,
+});
+typedef $$SyncStateTableUpdateCompanionBuilder = SyncStateCompanion Function({
+  Value<String> syncKey,
+  Value<int> lastCursor,
+  Value<int> lastSyncedAt,
+  Value<int> ttlSeconds,
+  Value<int> rowid,
+});
+
+class $$SyncStateTableFilterComposer
+    extends Composer<_$LocalDatabase, $SyncStateTable> {
+  $$SyncStateTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get syncKey => $composableBuilder(
+    column: $table.syncKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastCursor => $composableBuilder(
+    column: $table.lastCursor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastSyncedAt => $composableBuilder(
+    column: $table.lastSyncedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get ttlSeconds => $composableBuilder(
+    column: $table.ttlSeconds,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SyncStateTableOrderingComposer
+    extends Composer<_$LocalDatabase, $SyncStateTable> {
+  $$SyncStateTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get syncKey => $composableBuilder(
+    column: $table.syncKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastCursor => $composableBuilder(
+    column: $table.lastCursor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastSyncedAt => $composableBuilder(
+    column: $table.lastSyncedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get ttlSeconds => $composableBuilder(
+    column: $table.ttlSeconds,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SyncStateTableAnnotationComposer
+    extends Composer<_$LocalDatabase, $SyncStateTable> {
+  $$SyncStateTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get syncKey =>
+      $composableBuilder(column: $table.syncKey, builder: (column) => column);
+
+  GeneratedColumn<int> get lastCursor => $composableBuilder(
+    column: $table.lastCursor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastSyncedAt => $composableBuilder(
+    column: $table.lastSyncedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get ttlSeconds => $composableBuilder(
+    column: $table.ttlSeconds,
+    builder: (column) => column,
+  );
+}
+
+class $$SyncStateTableTableManager
+    extends
+        RootTableManager<
+          _$LocalDatabase,
+          $SyncStateTable,
+          SyncStateData,
+          $$SyncStateTableFilterComposer,
+          $$SyncStateTableOrderingComposer,
+          $$SyncStateTableAnnotationComposer,
+          $$SyncStateTableCreateCompanionBuilder,
+          $$SyncStateTableUpdateCompanionBuilder,
+          (
+            SyncStateData,
+            BaseReferences<_$LocalDatabase, $SyncStateTable, SyncStateData>,
+          ),
+          SyncStateData,
+          PrefetchHooks Function()
+        > {
+  $$SyncStateTableTableManager(_$LocalDatabase db, $SyncStateTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SyncStateTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SyncStateTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SyncStateTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> syncKey = const Value.absent(),
+                Value<int> lastCursor = const Value.absent(),
+                Value<int> lastSyncedAt = const Value.absent(),
+                Value<int> ttlSeconds = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SyncStateCompanion(
+                syncKey: syncKey,
+                lastCursor: lastCursor,
+                lastSyncedAt: lastSyncedAt,
+                ttlSeconds: ttlSeconds,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String syncKey,
+                required int lastCursor,
+                required int lastSyncedAt,
+                required int ttlSeconds,
+                Value<int> rowid = const Value.absent(),
+              }) => SyncStateCompanion.insert(
+                syncKey: syncKey,
+                lastCursor: lastCursor,
+                lastSyncedAt: lastSyncedAt,
+                ttlSeconds: ttlSeconds,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SyncStateTable, SyncStateData>(table),
+                  BaseReferences<
+                    _$LocalDatabase,
+                    $SyncStateTable,
+                    SyncStateData
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SyncStateTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LocalDatabase,
+      $SyncStateTable,
+      SyncStateData,
+      $$SyncStateTableFilterComposer,
+      $$SyncStateTableOrderingComposer,
+      $$SyncStateTableAnnotationComposer,
+      $$SyncStateTableCreateCompanionBuilder,
+      $$SyncStateTableUpdateCompanionBuilder,
+      (
+        SyncStateData,
+        BaseReferences<_$LocalDatabase, $SyncStateTable, SyncStateData>,
+      ),
+      SyncStateData,
+      PrefetchHooks Function()
     >;
 typedef $$FieldAssertionTableCreateCompanionBuilder =
     FieldAssertionCompanion Function({
@@ -25936,6 +28947,14 @@ class $LocalDatabaseManager {
       $$SourceRefTableTableManager(_db, _db.sourceRef);
   $$TrackProvenanceTableTableManager get trackProvenance =>
       $$TrackProvenanceTableTableManager(_db, _db.trackProvenance);
+  $$ChartSnapshotsTableTableManager get chartSnapshots =>
+      $$ChartSnapshotsTableTableManager(_db, _db.chartSnapshots);
+  $$ChartEntriesTableTableManager get chartEntries =>
+      $$ChartEntriesTableTableManager(_db, _db.chartEntries);
+  $$MediaMetricsTableTableManager get mediaMetrics =>
+      $$MediaMetricsTableTableManager(_db, _db.mediaMetrics);
+  $$SyncStateTableTableManager get syncState =>
+      $$SyncStateTableTableManager(_db, _db.syncState);
   $$FieldAssertionTableTableManager get fieldAssertion =>
       $$FieldAssertionTableTableManager(_db, _db.fieldAssertion);
   $$FieldEffectiveTableTableManager get fieldEffective =>

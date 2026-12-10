@@ -2307,6 +2307,7 @@ mod tests {
             tags,
             watch,
             jobs: HashMap::<String, Job>::new(),
+            chart_snapshots: Vec::new(),
         }
     }
 

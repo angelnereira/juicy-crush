@@ -3,6 +3,7 @@
 library;
 
 export 'api.dart';
+export 'chart_sync.dart' show ChartSyncService, ChartSyncFetcher;
 export 'assertions.dart' show applyAssertionInTx;
 export 'batches.dart'
     show

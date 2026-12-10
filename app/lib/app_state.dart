@@ -230,6 +230,19 @@ class _JobRecord {
 class LocalFallbackApi extends JuicyApi {
   LocalFallbackApi(super.baseUrl, super.token, this.data);
 
+  @override
+  Future<Map<String, dynamic>> chartsSync({
+    String region = 'PA',
+    int since = 0,
+  }) async =>
+      <String, dynamic>{
+        'region': region,
+        'since': since,
+        'cursor': since,
+        'count': 0,
+        'snapshots': <dynamic>[],
+      };
+
   final LocalDataApi? data;
 
   @override

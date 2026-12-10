@@ -316,6 +316,14 @@ class JuicyApi {
   // ADR-00Y: `startDownload` se retiró. `/download` responde 410 Gone.
   Future<Map<String, dynamic>> job(String id) => _getJson('/jobs/$id');
 
+  /// Delta de charts desde el motor (`/charts/sync`): snapshots posteriores
+  /// al cursor, con `rank_delta` ya calculado en el servidor.
+  Future<Map<String, dynamic>> chartsSync({
+    String region = 'PA',
+    int since = 0,
+  }) =>
+      _getJson('/charts/sync', {'region': region, 'since': '$since'});
+
   /// Cancelación real (202, idempotente).
   Future<Map<String, dynamic>> cancelJob(String id) =>
       _postJson('/jobs/$id/cancel', null, accepted: true);

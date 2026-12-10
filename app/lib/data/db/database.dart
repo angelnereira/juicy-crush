@@ -17,6 +17,10 @@ part 'database.g.dart';
     Tracks,
     SourceRef,
     TrackProvenance,
+    ChartSnapshots,
+    ChartEntries,
+    MediaMetrics,
+    SyncState,
     FieldAssertion,
     FieldEffective,
     ConflictEvent,
@@ -63,7 +67,7 @@ class LocalDatabase extends _$LocalDatabase {
         );
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -75,10 +79,16 @@ class LocalDatabase extends _$LocalDatabase {
             await m.database.customStatement(kDropAll);
             return;
           }
-          // v1 es la primera versión; v2 añade procedencia por pista.
+          // v1 base; v2 procedencia por pista; v3 charts/sync (D-MET-05).
           if (from < 1 && to >= 1) await createSchema(m);
           if (from >= 1 && from < 2 && to >= 2) {
             await m.createTable(trackProvenance);
+          }
+          if (from >= 1 && from < 3 && to >= 3) {
+            await m.createTable(chartSnapshots);
+            await m.createTable(chartEntries);
+            await m.createTable(mediaMetrics);
+            await m.createTable(syncState);
           }
         },
         beforeOpen: (details) async {

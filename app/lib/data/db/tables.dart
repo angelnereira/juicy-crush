@@ -470,3 +470,68 @@ class TrackProvenance extends Table {
   @override
   Set<Column> get primaryKey => {trackId};
 }
+
+/// D-MET-04/05 (esquema v3): snapshots fechados de charts. La posición es una
+/// señal declarada de la fuente configurada; jamás se deriva de `view_count`.
+class ChartSnapshots extends Table {
+  TextColumn get id => text()();
+  TextColumn get chartType => text().named('chart_type')();
+  TextColumn get regionCode => text().named('region_code')();
+  TextColumn get categoryId => text().named('category_id').nullable()();
+  IntColumn get fetchedAt => integer().named('fetched_at')();
+  TextColumn get etag => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Entradas de un snapshot con su movimiento contra el ciclo anterior.
+class ChartEntries extends Table {
+  TextColumn get snapshotId => text().named('snapshot_id').references(
+        ChartSnapshots,
+        #id,
+        onDelete: KeyAction.cascade,
+      )();
+  IntColumn get rank => integer()();
+  IntColumn get rankDelta => integer().named('rank_delta').nullable()();
+  TextColumn get entityId => text().named('entity_id')();
+  TextColumn get title => text()();
+  TextColumn get artistOrChannel =>
+      text().named('artist_or_channel').nullable()();
+  TextColumn get thumbnailUrl => text().named('thumbnail_url').nullable()();
+
+  @override
+  Set<Column> get primaryKey => {snapshotId, rank};
+}
+
+/// Métricas públicas por entidad (audiencia mensual a nivel de artista en
+/// `monthlyAudience`). Sincaducidad: se purga a los 30 días (D-MET-04).
+class MediaMetrics extends Table {
+  TextColumn get entityId => text().named('entity_id').references(
+        Tracks,
+        #trackId,
+        onDelete: KeyAction.cascade,
+      )();
+  IntColumn get viewCount => integer().named('view_count').nullable()();
+  IntColumn get likeCount => integer().named('like_count').nullable()();
+  IntColumn get commentCount => integer().named('comment_count').nullable()();
+  IntColumn get monthlyAudience =>
+      integer().named('monthly_audience').nullable()();
+  IntColumn get metricsUpdatedAt =>
+      integer().named('metrics_updated_at')();
+
+  @override
+  Set<Column> get primaryKey => {entityId};
+}
+
+/// Estado de sincronización por clave (`PA:most_popular`): cursor del último
+/// snapshot aplicado, cuándo y su TTL para stale-while-revalidate.
+class SyncState extends Table {
+  TextColumn get syncKey => text().named('sync_key')();
+  IntColumn get lastCursor => integer().named('last_cursor')();
+  IntColumn get lastSyncedAt => integer().named('last_synced_at')();
+  IntColumn get ttlSeconds => integer().named('ttl_seconds')();
+
+  @override
+  Set<Column> get primaryKey => {syncKey};
+}
