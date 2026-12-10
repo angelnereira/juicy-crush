@@ -7,7 +7,9 @@ import '../app_state.dart';
 import '../local_engine.dart';
 import '../local_share_server.dart';
 import '../theme.dart';
+import '../data/quality_option.dart';
 import '../widgets/appearance.dart';
+import '../widgets/quality_selector.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.settings});
@@ -32,9 +34,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   ThemeData get _themeData => JuicyAppearance.instance.themeData;
 
   String get _qualityDescription => switch (_quality) {
-        'max' => 'El mejor sonido disponible.',
-        'optimized' => 'Ocupa menos espacio en tu dispositivo.',
-        'both' => 'Guarda las dos versiones: mejor sonido y menos espacio.',
+        'max' => 'Preferencia para fuentes autorizadas: el mejor sonido disponible.',
+        'optimized' => 'Preferencia para fuentes autorizadas: ocupa menos espacio.',
+        'both' => 'Preferencia para fuentes autorizadas: guarda las dos versiones.',
         'wav' => 'Sin pérdida, PCM sin comprimir para edición DJ.',
         _ => '',
       };
@@ -391,6 +393,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               setState(() => _quality = values.first);
               await JuicyAppearance.instance.setQuality(_quality);
             },
+          ),
+          SizedBox(height: m.xs),
+          // Calidades reales del catálogo local: sin procedencia autorizada
+          // no hay opciones y el control lo dice explícitamente (B-9).
+          QualitySelector(
+            candidates: const <QualityOption>[],
+            authorizationRef: null,
+            catalog: QualityCatalog.unknown,
           ),
           SizedBox(height: m.xs),
           Text(
