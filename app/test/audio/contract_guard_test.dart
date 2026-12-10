@@ -10,11 +10,13 @@ void main() {
   final handler = File('lib/audio_handler.dart').readAsStringSync();
 
   group('reglas de la capa de audio', () {
-    test('descarga de audio de YouTube retirada (ADR-00Y)', () {
+    test('sin descarga persistente; spool temporal sólo como búfer (D-STREAM-01)', () {
       expect(youtube, isNot(contains('FileMode.append')));
       expect(audio, isNot(contains('FileMode.append')));
+      // Nunca la descarga persistente retirada; el spool a temporal sí está
+      // permitido como respaldo del buffer en memoria.
       expect(youtube, isNot(contains('downloadAudio(')));
-      expect(youtube, isNot(contains('FFmpegKit')));
+      expect(youtube, contains('spoolToBuffer'));
       expect(audio, isNot(contains('downloadYouTube')));
     });
 

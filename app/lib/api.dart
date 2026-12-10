@@ -384,6 +384,15 @@ class JuicyApi {
   Future<Map<String, dynamic>> reorderPlaylist(String id, List<String> ids) =>
       _postJson('/playlists/${Uri.encodeComponent(id)}/reorder', {'ids': ids});
 
+  /// Añade una referencia (sin audio) a una playlist; idempotente por id.
+  Future<Map<String, dynamic>> addTrackToPlaylist(
+    String id,
+    Map<String, dynamic> track,
+  ) =>
+      _postJson('/playlists/${Uri.encodeComponent(id)}/tracks', {
+        'track': track,
+      });
+
   Future<Map<String, dynamic>> restorePlaylistOrder(String id) =>
       _postJson('/playlists/${Uri.encodeComponent(id)}/restore', null);
 

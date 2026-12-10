@@ -176,6 +176,77 @@ class LocalLibrary {
     await _write(data);
   }
 
+  /// Añade una referencia a una playlist sin duplicar por id (idempotente).
+  Future<bool> addTrackToPlaylist(
+    String playlistId,
+    Map<String, dynamic> track,
+  ) async {
+    final data = await _read();
+    final list = List<Map<String, dynamic>>.from(
+      (data['playlists'] as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>(),
+    );
+    final index = list.indexWhere((p) => p['id']?.toString() == playlistId);
+    if (index < 0) return false;
+    final playlist = list[index];
+    final id = track['id']?.toString() ?? '';
+    if (id.isEmpty) return false;
+    final tracks = List<Map<String, dynamic>>.from(
+      (playlist['tracks'] as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>(),
+    );
+    if (tracks.any((t) => t['id']?.toString() == id)) return false;
+    tracks.add(<String, dynamic>{...track});
+    playlist['tracks'] = tracks;
+    playlist['track_count'] = tracks.length;
+    playlist['updated_at'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    data['playlists'] = list;
+    await _write(data);
+    try {
+      final indexDb = await LocalLibraryIndex.instance();
+      await indexDb.importPlaylist(playlist);
+    } catch (_) {}
+    return true;
+  }
+
+  /// Reordena las referencias de una playlist según `ids` (sin copiar audio).
+  Future<bool> reorderPlaylist(String playlistId, List<String> ids) async {
+    final data = await _read();
+    final list = List<Map<String, dynamic>>.from(
+      (data['playlists'] as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>(),
+    );
+    final index = list.indexWhere((p) => p['id']?.toString() == playlistId);
+    if (index < 0) return false;
+    final playlist = list[index];
+    final tracks = List<Map<String, dynamic>>.from(
+      (playlist['tracks'] as List? ?? const <dynamic>[])
+          .whereType<Map<String, dynamic>>(),
+    );
+    final byId = <String, Map<String, dynamic>>{
+      for (final t in tracks) (t['id']?.toString() ?? ''): t,
+    };
+    final used = <String>{};
+    final ordered = <Map<String, dynamic>>[];
+    for (final id in ids) {
+      final track = byId[id];
+      if (track != null && used.add(id)) ordered.add(track);
+    }
+    for (final track in tracks) {
+      final id = track['id']?.toString() ?? '';
+      if (used.add(id)) ordered.add(track);
+    }
+    playlist['tracks'] = ordered;
+    playlist['updated_at'] = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    data['playlists'] = list;
+    await _write(data);
+    try {
+      final indexDb = await LocalLibraryIndex.instance();
+      await indexDb.importPlaylist(playlist);
+    } catch (_) {}
+    return true;
+  }
+
   Future<Map<String, dynamic>?> findTrack(String id) async {
     for (final playlist in await playlists()) {
       if (playlist is! Map<String, dynamic>) continue;

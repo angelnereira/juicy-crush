@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:ffmpeg_kit_flutter_minimal/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_minimal/return_code.dart';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
@@ -430,16 +432,79 @@ class LocalYouTube {
   /// eso nunca se persiste: se pide al reproducir y just_audio la bufa en
   /// memoria. Si no hay pista de audio, lanza StateError tipado por el
   /// llamador; ningún mensaje expone la URL.
+  /// Audio preferido para buffer: contenedor MP4 (AAC, el que ExoPlayer
+  /// abre siempre) antes que WebM/Opus; dentro de cada grupo, mayor bitrate.
+  dynamic _preferredAudio(dynamic manifest) {
+    final audios = manifest.audioOnly.toList();
+    if (audios.isEmpty) {
+      throw StateError('Sin pista de audio disponible');
+    }
+    final mp4 = audios
+        .where((a) => a.container == StreamContainer.mp4)
+        .toList();
+    return (mp4.isNotEmpty ? mp4 : audios).withHighestBitrate();
+  }
+
   Future<Uri> streamManifest(String urlOrId) async {
     final id = _extractId(urlOrId) ?? urlOrId;
     final manifest = await _yt.videos.streamsClient.getManifest(id);
-    final audio = manifest.audioOnly.withHighestBitrate();
-    return audio.url;
+    return _preferredAudio(manifest).url as Uri;
   }
+
+  /// Buffer local temporal: descarga el audio a [destination], convierte a
+  /// MP3 si el contenedor no lo es y devuelve la ruta. Es un búfer volátil
+  /// para reproducir ya (se borra al cambiar de pista), no una descarga a
+  /// la biblioteca: nunca toca Music Lake ni el índice de pistas.
+  Future<String> spoolToBuffer(String urlOrId, String destination) async {
+    final id = _extractId(urlOrId) ?? urlOrId;
+    final target = File(destination);
+    if (!target.parent.existsSync()) {
+      target.parent.createSync(recursive: true);
+    }
+    const downloader = ChunkedDownloader();
+    final path = await downloader.download(
+      manifest: () async {
+        final manifest = await _yt.videos.streamsClient.getManifest(id);
+        final audio = _preferredAudio(manifest);
+        return DownloadManifest(audio.url, audio.size.totalBytes);
+      },
+      fetch: (uri, start, end) async {
+        final response = await http.get(
+          uri,
+          headers: {'Range': 'bytes=$start-$end'},
+        );
+        return ChunkResponse(response.statusCode, response.bodyBytes);
+      },
+      sink: FileByteSink('$destination.part'),
+      destination: destination,
+    );
+    final downloaded = File(path);
+    if (downloaded.path.toLowerCase().endsWith('.mp3')) return path;
+    // just_audio en Android no abre Opus/WebM por archivo: se convierte el
+    // búfer a MP3 en el propio dispositivo antes de reproducir.
+    final mp3 = File(destination.replaceFirst(RegExp(r'\.[^.]+$'), '.mp3'));
+    final session = await FFmpegKit.execute(
+      '-y -i "${downloaded.path}" -vn -codec:a libmp3lame -q:a 2 "${mp3.path}"',
+    );
+    final code = await session.getReturnCode();
+    if (ReturnCode.isSuccess(code) && mp3.existsSync() && mp3.lengthSync() > 0) {
+      if (downloaded.path != mp3.path && downloaded.existsSync()) {
+        downloaded.deleteSync();
+      }
+      return mp3.path;
+    }
+    return downloaded.path;
+  }
+
+  /// Canción (pista de audio oficial) frente a vídeo musical: los canales
+  /// «Artista - Topic» publican canciones; el resto, vídeos.
+  static bool isSongAuthor(String? author) =>
+      (author ?? '').trim().endsWith('- Topic');
 
   Future<List<Map<String, dynamic>>> search(String query) async {
     final list = await _yt.search.search(query);
-    return list.take(12).map((v) {
+    final results = list.take(12).map((v) {
+      final isSong = isSongAuthor(v.author);
       return <String, dynamic>{
         'id': v.id.value,
         'title': v.title,
@@ -447,8 +512,14 @@ class LocalYouTube {
         'url': 'https://www.youtube.com/watch?v=${v.id.value}',
         'duration_secs': v.duration?.inSeconds,
         'thumbnail': 'https://img.youtube.com/vi/${v.id.value}/hqdefault.jpg',
+        'media_type': isSong ? 'song' : 'video',
+        'is_song': isSong,
       };
     }).toList();
+    // Canciones primero (YouTube Music), vídeos después; orden estable.
+    final songs = results.where((r) => r['is_song'] == true).toList();
+    final videos = results.where((r) => r['is_song'] != true).toList();
+    return <Map<String, dynamic>>[...songs, ...videos];
   }
 
   Future<Map<String, dynamic>> playlist(String url) async {
@@ -496,6 +567,8 @@ class LocalYouTube {
         'id': videoId,
         'title': title,
         'channel': channel,
+        'media_type': isSongAuthor(channel) ? 'song' : 'video',
+        'is_song': isSongAuthor(channel),
         'url': 'https://www.youtube.com/watch?v=$videoId',
         'duration_secs': duration,
         'published_at': publishedAt,
@@ -520,6 +593,8 @@ class LocalYouTube {
       'id': v.id.value,
       'title': v.title,
       'channel': v.author,
+      'media_type': isSongAuthor(v.author) ? 'song' : 'video',
+      'is_song': isSongAuthor(v.author),
       'url': 'https://www.youtube.com/watch?v=${v.id.value}',
       'duration_secs': v.duration?.inSeconds,
       'thumbnail': 'https://img.youtube.com/vi/${v.id.value}/hqdefault.jpg',
@@ -528,15 +603,16 @@ class LocalYouTube {
     };
   }
 
-  // ADR-00Y: `downloadAudio` se retiró. Esta clase queda sólo como capa de
-  // descubrimiento (búsqueda, playlists y metadata).
+  // Reproducción en buffer: el tap manda sobre la lista. En un enlace de
+  // canción (`watch?v=…&list=…`) se quiere el vídeo, no la playlist; las
+  // URLs de playlist no llevan `v`, así que el orden no las afecta.
   String? _extractId(String value) {
     final uri = Uri.tryParse(value);
     if (uri != null) {
-      final listId = uri.queryParameters['list'];
-      if (listId != null && listId.isNotEmpty) return listId;
       final videoId = uri.queryParameters['v'];
       if (videoId != null && videoId.isNotEmpty) return videoId;
+      final listId = uri.queryParameters['list'];
+      if (listId != null && listId.isNotEmpty) return listId;
     }
     final match = RegExp(r'(?:v=|list=|youtu\.be/|shorts/)([\w-]{11,})')
         .firstMatch(value);

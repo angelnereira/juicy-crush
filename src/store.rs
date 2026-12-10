@@ -490,6 +490,37 @@ impl Store {
         Ok(())
     }
 
+    /// Añade una referencia a una playlist sin duplicar por id. Devuelve
+    /// `false` si la pista ya estaba (idempotente). Nunca copia audio.
+    pub async fn add_track_to_playlist(
+        &self,
+        playlist_id: &str,
+        track: StoredTrack,
+    ) -> Result<bool> {
+        let mut changed = false;
+        let mut added = false;
+        {
+            let mut data = self.data.write().await;
+            let playlist = data
+                .playlists
+                .get_mut(playlist_id)
+                .ok_or_else(|| anyhow::anyhow!("playlist no encontrada"))?;
+            if !playlist.tracks.iter().any(|t| t.id == track.id) {
+                if !playlist.original_ids.contains(&track.id) {
+                    playlist.original_ids.push(track.id.clone());
+                }
+                playlist.tracks.push(track);
+                playlist.updated_at = now();
+                changed = true;
+                added = true;
+            }
+        }
+        if changed {
+            self.save().await?;
+        }
+        Ok(added)
+    }
+
     /// Actualiza los metadatos de un track en todas las playlists donde aparece.
     /// Sólo se modifican los campos presentes en `patch` (`null` los limpia).
     pub async fn update_track_meta(&self, track_id: &str, patch: Value) -> Result<()> {

@@ -23,6 +23,7 @@ import '../widgets/juicy_chip_rail.dart';
 import '../widgets/local_status_dot.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
+import '../widgets/track_options_sheet.dart';
 
 /// Convierte la lista `tracks` del manifiesto en mapas seguros.
 List<Map<String, dynamic>> _maps(dynamic value) => value is List
@@ -150,7 +151,7 @@ Widget _statusSlot(BuildContext context, Map<String, dynamic> track) {
   );
 }
 
-class PlaylistDetailScreen extends StatelessWidget {
+class PlaylistDetailScreen extends StatefulWidget {
   const PlaylistDetailScreen({
     super.key,
     required this.settings,
@@ -192,25 +193,124 @@ class PlaylistDetailScreen extends StatelessWidget {
   final ValueChanged<Map<String, dynamic>>? onTrackTap;
   final ValueChanged<Map<String, dynamic>>? onTrackMore;
 
-  List<Map<String, dynamic>> get _tracks => _maps(playlist['tracks']);
+  @override
+  State<PlaylistDetailScreen> createState() =>
+      _PlaylistDetailScreenState();
+}
+
+class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
+  late List<Map<String, dynamic>> _tracks;
+
+  @override
+  void initState() {
+    super.initState();
+    _tracks = _maps(widget.playlist['tracks']);
+  }
 
   /// Sin callback, «play» sólo publica la selección: jamás descarga audio.
   void _safePlay() {
-    final callback = onPlay;
+    final callback = widget.onPlay;
     if (callback != null) {
       callback();
       return;
     }
-    if (_tracks.isNotEmpty) selectTrack(_tracks.first);
+    if (_tracks.isNotEmpty) {
+      selectTrack(_tracks.first);
+      requestPlayback(_tracks.first);
+    }
   }
 
   void _safeTrackTap(Map<String, dynamic> track) {
-    final callback = onTrackTap;
+    final callback = widget.onTrackTap;
     if (callback != null) {
       callback(track);
       return;
     }
     selectTrack(track);
+    requestPlayback(track);
+  }
+
+  void _openTrackOptions(Map<String, dynamic> track) {
+    final callback = widget.onTrackMore;
+    if (callback != null) {
+      callback(track);
+      return;
+    }
+    unawaited(
+      TrackOptionsSheet.show(
+        context,
+        api: widget.settings.api,
+        track: track,
+      ),
+    );
+  }
+
+  Future<void> _reorderTracks(int oldIndex, int newIndex) async {
+    if (!mounted || oldIndex < 0 || oldIndex >= _tracks.length) return;
+    final target = newIndex;
+    if (target < 0 || target >= _tracks.length || target == oldIndex) return;
+    final previous = List<Map<String, dynamic>>.from(_tracks);
+    setState(() {
+      final moved = _tracks.removeAt(oldIndex);
+      _tracks.insert(target, moved);
+    });
+    final playlistId = widget.playlist['id']?.toString() ?? '';
+    if (playlistId.isEmpty) return;
+    try {
+      await widget.settings.api.reorderPlaylist(
+        playlistId,
+        _tracks.map((t) => t['id']?.toString() ?? '').toList(),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _tracks = previous);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No se pudo reordenar la playlist')),
+      );
+    }
+  }
+
+  Future<void> _openAddSong() async {
+    final callback = widget.onAddSong;
+    if (callback != null) {
+      callback();
+      return;
+    }
+    final picked = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => _AddSongSheet(settings: widget.settings),
+    );
+    if (picked == null || !mounted) return;
+    final pickedId = picked['id']?.toString() ?? '';
+    if (pickedId.isEmpty) return;
+    if (_tracks.any((t) => t['id']?.toString() == pickedId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Esa canción ya está en la playlist')),
+      );
+      return;
+    }
+    final playlistId = widget.playlist['id']?.toString() ?? '';
+    if (playlistId.isEmpty) return;
+    try {
+      final result = await widget.settings.api.addTrackToPlaylist(
+        playlistId,
+        picked,
+      );
+      if (!mounted) return;
+      if (result['added'] == false) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Esa canción ya está en la playlist')),
+        );
+        return;
+      }
+      setState(() => _tracks.add(picked));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No se pudo añadir la canción')),
+      );
+    }
   }
 
   @override
@@ -249,7 +349,7 @@ class PlaylistDetailScreen extends StatelessWidget {
   Widget _collage(BuildContext context) {
     final m = context.metrics;
     final tracks = _tracks;
-    final seed = playlist['id']?.toString() ?? homeTitle(playlist);
+    final seed = widget.playlist['id']?.toString() ?? homeTitle(widget.playlist);
     final first = tracks.isNotEmpty ? homeArtworkUrl(tracks.first) : null;
     final second = tracks.length > 1 ? homeArtworkUrl(tracks[1]) : null;
 
@@ -305,16 +405,16 @@ class PlaylistDetailScreen extends StatelessWidget {
                 context,
                 Icons.arrow_back_rounded,
                 'Volver',
-                onBack ?? () => Navigator.of(context).maybePop(),
+                widget.onBack ?? () => Navigator.of(context).maybePop(),
               ),
               const Spacer(),
-              _overlayIcon(context, Icons.cast_rounded, 'Emitir', onCast),
+              _overlayIcon(context, Icons.cast_rounded, 'Emitir', widget.onCast),
               _overlayIcon(context, Icons.play_arrow_rounded, 'Reproducir',
                   _safePlay),
               _overlayIcon(
-                  context, Icons.auto_awesome_rounded, 'Sugerencias', onSparkle),
+                  context, Icons.auto_awesome_rounded, 'Sugerencias', widget.onSparkle),
               _overlayIcon(
-                  context, Icons.more_vert_rounded, 'Más opciones', onMore),
+                  context, Icons.more_vert_rounded, 'Más opciones', widget.onMore),
             ],
           ),
         ),
@@ -360,7 +460,7 @@ class PlaylistDetailScreen extends StatelessWidget {
       child: Semantics(
         header: true,
         child: Text(
-          homeTitle(playlist, fallback: 'Playlist'),
+          homeTitle(widget.playlist, fallback: 'Playlist'),
           textAlign: TextAlign.center,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
@@ -374,7 +474,7 @@ class PlaylistDetailScreen extends StatelessWidget {
 
   Widget _metadata(BuildContext context) {
     final m = context.metrics;
-    final owner = (playlist['owner'] ?? playlist['author'] ?? '')
+    final owner = (widget.playlist['owner'] ?? widget.playlist['author'] ?? '')
         .toString()
         .trim();
     final total = _tracks.fold<int>(
@@ -384,7 +484,7 @@ class PlaylistDetailScreen extends StatelessWidget {
     final line = <String>[
       owner.isEmpty ? 'Biblioteca local' : owner,
       'Public',
-      _viewsLabel(playlist),
+      _viewsLabel(widget.playlist),
       _longDuration(total),
     ].join(' · ');
 
@@ -458,28 +558,28 @@ class PlaylistDetailScreen extends StatelessWidget {
             context,
             icon: Icons.download_rounded,
             label: 'Descargar',
-            onPressed: onDownload,
+            onPressed: widget.onDownload,
           ),
           SizedBox(width: m.xs),
           _circleButton(
             context,
             icon: Icons.edit_rounded,
             label: 'Editar',
-            onPressed: onEdit,
+            onPressed: widget.onEdit,
           ),
           SizedBox(width: m.xs),
           _circleButton(
             context,
             icon: Icons.comment_outlined,
             label: 'Comentarios',
-            onPressed: onComment,
+            onPressed: widget.onComment,
           ),
           const Spacer(),
           _circleButton(
             context,
             icon: Icons.shuffle_rounded,
             label: 'Aleatorio',
-            onPressed: onShuffle,
+            onPressed: widget.onShuffle,
             filled: false,
             foreground: context.colors.onSurfaceVariant,
           ),
@@ -508,7 +608,7 @@ class PlaylistDetailScreen extends StatelessWidget {
             button: true,
             label: 'Añadir canción',
             child: InkWell(
-              onTap: onAddSong ?? () {},
+              onTap: _openAddSong,
               borderRadius: BorderRadius.circular(m.cardRadius),
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -534,7 +634,7 @@ class PlaylistDetailScreen extends StatelessWidget {
           // altura fija y centrada en la misma fila que «Add a song».
           JuicyRailItem(
             child: OutlinedButton(
-              onPressed: onRefine ?? () {},
+              onPressed: widget.onRefine ?? () {},
               style: OutlinedButton.styleFrom(
                 side: BorderSide(color: context.colors.outline),
                 foregroundColor: context.colors.onSurface,
@@ -565,13 +665,24 @@ class PlaylistDetailScreen extends StatelessWidget {
         ),
       );
     }
-    return ListView.separated(
+    return ReorderableListView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.only(bottom: context.metrics.lg),
       itemCount: tracks.length,
-      separatorBuilder: (_, _) => SizedBox(height: context.metrics.xxs),
-      itemBuilder: (context, index) => _trackRow(context, tracks[index]),
+      onReorderItem: _reorderTracks,
+      itemBuilder: (context, index) {
+        final track = tracks[index];
+        return KeyedSubtree(
+          key: ValueKey<String>(
+            'detail-track-${track['id'] ?? index}',
+          ),
+          child: Padding(
+            padding: EdgeInsets.only(bottom: context.metrics.xxs),
+            child: _trackRow(context, track, index),
+          ),
+        );
+      },
     );
   }
 
@@ -595,7 +706,7 @@ class PlaylistDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget _trackRow(BuildContext context, Map<String, dynamic> track) {
+  Widget _trackRow(BuildContext context, Map<String, dynamic> track, [int index = 0]) {
     final m = context.metrics;
     final title = homeTitle(track);
     final artist = homeArtist(track, fallback: 'Artista desconocido');
@@ -605,7 +716,9 @@ class PlaylistDetailScreen extends StatelessWidget {
     return ListTile(
       contentPadding: EdgeInsets.symmetric(horizontal: m.md, vertical: m.xxs),
       minTileHeight: m.touchTarget + m.sm,
-      leading: SizedBox.square(
+      leading: ReorderableDragStartListener(
+        index: index,
+        child: SizedBox.square(
         dimension: m.touchTarget,
         child: Stack(
           children: <Widget>[
@@ -618,6 +731,7 @@ class PlaylistDetailScreen extends StatelessWidget {
             // Un punto por pista, siempre en el mismo hueco alineado.
             Positioned(right: 0, bottom: 0, child: _statusSlot(context, track)),
           ],
+        ),
         ),
       ),
       title: Text(
@@ -674,7 +788,7 @@ class PlaylistDetailScreen extends StatelessWidget {
         label: 'Opciones de $title',
         child: IconButton(
           tooltip: 'Opciones de $title',
-          onPressed: onTrackMore == null ? () {} : () => onTrackMore!(track),
+          onPressed: () => _openTrackOptions(track),
           icon: const Icon(Icons.more_vert_rounded),
           color: context.colors.onSurfaceVariant,
           style: IconButton.styleFrom(
@@ -713,6 +827,156 @@ class PlaylistDetailScreen extends StatelessWidget {
                   onExpand: () => Navigator.of(context).maybePop(),
                 );
               },
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+
+/// Buscador para añadir una referencia a la playlist (sin audio).
+class _AddSongSheet extends StatefulWidget {
+  const _AddSongSheet({required this.settings});
+
+  final AppSettings settings;
+
+  @override
+  State<_AddSongSheet> createState() => _AddSongSheetState();
+}
+
+class _AddSongSheetState extends State<_AddSongSheet> {
+  final TextEditingController _controller = TextEditingController();
+  Future<List<Map<String, dynamic>>>? _future;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _search(String query) {
+    final q = query.trim();
+    if (q.isEmpty) return;
+    setState(() {
+      _future = widget.settings.api.search(q).then((data) {
+        final raw = data['tracks'] ?? data['results'];
+        if (raw is! List) return <Map<String, dynamic>>[];
+        return raw
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .where((m) => (m['id']?.toString() ?? '').isNotEmpty)
+            .toList();
+      });
+    });
+  }
+
+  Map<String, dynamic> _picked(Map<String, dynamic> track) => <String, dynamic>{
+        'id': track['id']?.toString() ?? '',
+        'title': homeTitle(track),
+        'channel': track['channel']?.toString() ??
+            track['artist']?.toString(),
+        'url': track['url']?.toString() ??
+            'https://www.youtube.com/watch?v=${track['id']}',
+        'duration_secs': track['duration_secs'],
+        'thumbnail': homeArtworkUrl(track),
+        if (track['is_song'] != null) 'is_song': track['is_song'],
+        if (track['media_type'] != null) 'media_type': track['media_type'],
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final m = context.metrics;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(m.md, m.sm, m.md, m.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Semantics(
+              header: true,
+              child: Text(
+                'Añadir a la playlist',
+                style: context.type.titleMedium,
+              ),
+            ),
+            SizedBox(height: m.sm),
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              decoration: const InputDecoration(
+                labelText: 'Buscar canciones',
+                prefixIcon: Icon(Icons.search_rounded),
+              ),
+              onSubmitted: _search,
+            ),
+            SizedBox(height: m.sm),
+            Expanded(child: _results(context)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _results(BuildContext context) {
+    final future = _future;
+    if (future == null) {
+      return Text(
+        'Escribe un título o un artista y pulsa Enter.',
+        style: context.type.bodyMedium?.copyWith(
+          color: context.colors.onSurfaceVariant,
+        ),
+      );
+    }
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Text(
+            'No se pudo buscar ahora. Revisa tu conexión e inténtalo de nuevo.',
+            style: context.type.bodyMedium?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          );
+        }
+        final results = snapshot.data ?? const <Map<String, dynamic>>[];
+        if (results.isEmpty) {
+          return Text(
+            'Sin resultados para esa búsqueda.',
+            style: context.type.bodyMedium?.copyWith(
+              color: context.colors.onSurfaceVariant,
+            ),
+          );
+        }
+        return ListView.builder(
+          itemCount: results.length,
+          itemBuilder: (context, index) {
+            final track = results[index];
+            return ListTile(
+              leading: JuicyArtwork(
+                url: homeArtworkUrl(track),
+                seed: track['id']?.toString() ?? '',
+                size: context.metrics.touchTarget,
+                borderRadius:
+                    BorderRadius.circular(context.metrics.cardRadius),
+              ),
+              title: Text(
+                homeTitle(track),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                homeArtist(track, fallback: 'Artista desconocido'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(Icons.add_rounded),
+              onTap: () => Navigator.of(context).pop(_picked(track)),
             );
           },
         );

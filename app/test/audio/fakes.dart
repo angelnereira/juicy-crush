@@ -186,6 +186,7 @@ class CountingResolver extends AudioSourceResolver {
 LocalAudio makeAudio({
   required FakeMainPlayer player,
   required AudioSourceResolver resolver,
+  StreamSpooler? streamSpooler,
 }) =>
     LocalAudio(
       AppSettings(autoAnalyzeOnDownload: false),
@@ -193,6 +194,7 @@ LocalAudio makeAudio({
       resolver: resolver,
       previewPlayerFactory: FakePreviewPlayer.new,
       player: player,
+      streamSpooler: streamSpooler,
     );
 
 Directory? _tempDir;

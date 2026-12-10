@@ -468,6 +468,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/playlists/{id}/refresh", post(refresh_playlist))
         .route("/playlists/{id}/sync", post(refresh_playlist))
         .route("/playlists/{id}/reorder", post(reorder_playlist))
+        .route("/playlists/{id}/tracks", post(add_track_to_playlist))
         .route("/playlists/{id}/restore", post(restore_playlist_order))
         .route("/tracks/{id}", patch(patch_track))
         .route("/tracks/{id}/info", get(track_info))
@@ -1324,6 +1325,28 @@ struct ReorderBody {
     ids: Vec<String>,
 }
 
+#[derive(Deserialize, Default)]
+struct AddTrackBody {
+    #[serde(default)]
+    track: AddTrackInput,
+}
+
+#[derive(Deserialize, Default)]
+struct AddTrackInput {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    duration_secs: Option<u64>,
+    #[serde(default)]
+    published_at: Option<String>,
+}
+
 fn default_export_format() -> String {
     "json".into()
 }
@@ -1674,6 +1697,50 @@ async fn import_playlist(
 }
 
 /// Reordena las canciones de un mix/playlist según la lista de IDs recibida.
+/// Añade una referencia (sin audio) a una playlist de forma idempotente.
+async fn add_track_to_playlist(
+    State(st): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<AddTrackBody>,
+) -> Result<Json<Value>, ApiError> {
+    let input = body.track;
+    if input.id.trim().is_empty() || input.title.trim().is_empty() {
+        return Err(human_error(
+            StatusCode::BAD_REQUEST,
+            "No se pudo añadir la canción",
+            "Elige una canción de la lista e inténtalo de nuevo.",
+        ));
+    }
+    if !st.store.snapshot().await.playlists.contains_key(&id) {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "playlist no encontrada".into(),
+        ));
+    }
+    let url = if input.url.trim().is_empty() && !input.id.contains(':') && !input.id.contains('/') {
+        format!("https://www.youtube.com/watch?v={}", input.id)
+    } else {
+        input.url
+    };
+    let added = st
+        .store
+        .add_track_to_playlist(
+            &id,
+            StoredTrack {
+                id: input.id,
+                title: input.title,
+                url,
+                channel: input.channel,
+                duration_secs: input.duration_secs,
+                published_at: input.published_at,
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(json!({ "ok": true, "added": added, "id": id })))
+}
+
 async fn reorder_playlist(
     State(st): State<Arc<AppState>>,
     Path(id): Path<String>,

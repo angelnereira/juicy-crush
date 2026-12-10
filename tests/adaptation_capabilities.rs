@@ -367,3 +367,45 @@ async fn chart_snapshot_calcula_rank_delta_y_respeta_cursor() {
     assert_eq!(store.chart_snapshots_since("US", 0).await.len(), 0);
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[tokio::test]
+async fn add_track_a_playlist_es_idempotente() {
+    let dir = std::env::temp_dir().join(format!("juicy-addtrack-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = juicy_crush::store::Store::open(dir.join("state.json"))
+        .await
+        .unwrap();
+    let playlist = juicy_crush::model::Playlist {
+        source_url: "https://example.invalid/list".into(),
+        kind: juicy_crush::model::SourceKind::Playlist,
+        id: Some("p1".into()),
+        title: Some("Lista".into()),
+        channel: None,
+        tracks: vec![],
+    };
+    store.upsert_playlist(&playlist).await.unwrap();
+    let track = juicy_crush::store::StoredTrack {
+        id: "nueva".into(),
+        title: "Nueva".into(),
+        url: "https://www.youtube.com/watch?v=nueva".into(),
+        ..Default::default()
+    };
+    assert!(store
+        .add_track_to_playlist("p1", track.clone())
+        .await
+        .unwrap());
+    assert!(!store.add_track_to_playlist("p1", track).await.unwrap());
+    let snapshot = store.snapshot().await;
+    assert_eq!(snapshot.playlists["p1"].tracks.len(), 1);
+    assert!(store
+        .add_track_to_playlist(
+            "inexistente",
+            juicy_crush::store::StoredTrack {
+                id: "x".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .is_err());
+    std::fs::remove_dir_all(dir).ok();
+}

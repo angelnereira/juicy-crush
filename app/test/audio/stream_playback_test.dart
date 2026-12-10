@@ -56,9 +56,39 @@ void main() {
     await audio.dispose();
   });
 
+  test('si la URI directa no abre, el spool temporal reproduce', () async {
+    final player = FakeMainPlayer()..failSetUri = true;
+    var spoolCalls = 0;
+    final audio = makeAudio(
+      player: player,
+      resolver: streamingResolver(player),
+      streamSpooler: (urlOrId) async {
+        spoolCalls++;
+        expect(urlOrId, contains('youtube.com/watch?v='));
+        return tempAudioFile('spool');
+      },
+    );
+    audio.setQueue([onlineTrack()]);
+
+    await audio.playIndex(0).timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(player.streamCalls, 1);
+    expect(spoolCalls, 1);
+    expect(audio.currentSource, AudioSourceKind.streaming);
+    expect(audio.currentFilePath, contains('spool'));
+    expect(audio.isPlaying, isTrue);
+
+    await audio.dispose();
+  });
+
   test('si play() falla en buffer no se publica playing', () async {
     final player = FakeMainPlayer()..failPlay = true;
-    final audio = makeAudio(player: player, resolver: streamingResolver(player));
+    final audio = makeAudio(
+      player: player,
+      resolver: streamingResolver(player),
+      streamSpooler: (_) async => throw StateError('spool simulado'),
+    );
     final states = <AudioPlaybackState>[];
     final failures = <AudioFailure>[];
     final sub = audio.statusStream.listen(states.add);

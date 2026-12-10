@@ -318,6 +318,10 @@ typedef YouTubeAudioDownloader = Future<String> Function(
 /// Manifiesto de audio para buffer en memoria: URI temporal, sin archivo.
 typedef StreamManifestFetcher = Future<Uri> Function(String urlOrId);
 
+/// Respaldo del buffer: vuelca el audio a un temporal y lo devuelve como
+/// MP3 reproducible. Es búfer volátil, nunca biblioteca.
+typedef StreamSpooler = Future<String> Function(String urlOrId);
+
 /// Fuente resuelta: ya está en disco, así que nunca debe volver a descargarse.
 class AudioSourceResolution {
   const AudioSourceResolution(this.path, this.kind, {this.streamUri});
@@ -808,7 +812,8 @@ class LocalAudio {
     AudioSourceResolver? resolver,
     PreviewPlayerPort Function()? previewPlayerFactory,
     MainPlayerPort? player,
-  })  : _persistence = persistence ?? SharedPrefsAudioPersistence(),
+    this._streamSpooler,
+  })  :        _persistence = persistence ?? SharedPrefsAudioPersistence(),
         _resolverOverride = resolver,
         _player = player ?? JustAudioMainPlayer(AudioPlayer()) {
     _playerStateSub = _player.playerStateStream.listen(_onPlayerState);
@@ -832,6 +837,10 @@ class LocalAudio {
 
   final AppSettings settings;
   final MainPlayerPort _player;
+  final StreamSpooler? _streamSpooler;
+
+  /// Búfer temporal en disco de la pista actual (sólo streaming).
+  File? _bufferFile;
 
   StreamSubscription<PlayerState>? _playerStateSub;
   StreamSubscription<PlayerState>? _subscription;
@@ -1115,8 +1124,10 @@ class LocalAudio {
     if (target == _index &&
         _currentStream != null &&
         _currentSource == AudioSourceKind.streaming) {
-      await _openStreamAndPlay(_currentStream!, target, id, generation);
-      return;
+      final opened =
+          await _openStreamAndPlay(_currentStream!, target, id, generation);
+      if (opened || _isStale(generation)) return;
+      // La URI caducó o ya no abre: se re-resuelve abajo (manifiesto/spool).
     }
 
     // Pausa → play sin re-resolver si el archivo sigue siendo válido.
@@ -1168,12 +1179,14 @@ class LocalAudio {
     if (_isStale(generation)) return;
 
     if (resolution.isStream) {
-      await _openStreamAndPlay(
+      final opened = await _openStreamAndPlay(
         resolution.streamUri!,
         target,
         id,
         generation,
       );
+      if (opened || _isStale(generation)) return;
+      await _spoolAndPlay(track, target, id, generation);
       return;
     }
     final file = File(resolution.path);
@@ -1185,9 +1198,9 @@ class LocalAudio {
   }
 
   /// Buffer en memoria: carga la URI temporal SIN escribir ningún archivo.
-  /// La pista sigue figurando como no descargada; al cambiar de pista la
-  /// URI se descarta.
-  Future<void> _openStreamAndPlay(
+  /// Devuelve false sin emitir fallo cuando la URI ya no abre, para que el
+  /// llamador pueda caer al spool temporal de respaldo.
+  Future<bool> _openStreamAndPlay(
     Uri uri,
     int target,
     String id,
@@ -1195,24 +1208,21 @@ class LocalAudio {
   ) async {
     try {
       await _player.setUri(uri).timeout(openTimeout);
-    } on TimeoutException {
-      if (!_isStale(generation)) {
-        _emitFailure(AudioFailure.openFailed(trackId: id));
-      }
-      return;
-    } catch (error) {
-      if (!_isStale(generation)) {
-        _emitFailure(AudioFailure.openFailed(trackId: id));
-      }
-      return;
+    } catch (_) {
+      return false;
     }
-    if (_isStale(generation)) return;
+    if (_isStale(generation)) return false;
 
+    final previousBuffer = _bufferFile;
     _current = null;
     _currentStream = uri;
+    _bufferFile = null;
     _downloaded.remove(id);
     _index = target;
     _indexController.add(_index);
+    if (previousBuffer != null) {
+      unawaited(_deleteBufferFile(previousBuffer));
+    }
     _emitState(
       AudioPlaybackState.ready,
       trackId: id,
@@ -1220,18 +1230,10 @@ class LocalAudio {
     );
     try {
       await _player.play().timeout(openTimeout);
-    } on TimeoutException {
-      if (!_isStale(generation)) {
-        _emitFailure(AudioFailure.openFailed(trackId: id));
-      }
-      return;
-    } catch (error) {
-      if (!_isStale(generation)) {
-        _emitFailure(AudioFailure.openFailed(trackId: id));
-      }
-      return;
+    } catch (_) {
+      return false;
     }
-    if (_isStale(generation)) return;
+    if (_isStale(generation)) return false;
     if (_confirmedPlaying) {
       _emitState(
         AudioPlaybackState.playing,
@@ -1240,6 +1242,65 @@ class LocalAudio {
       );
     }
     await _persistResume();
+    return true;
+  }
+
+  /// Respaldo del buffer: vuelca el audio a un temporal reproducible
+  /// (`spool`), lo abre como archivo y lo borra al cambiar de pista. La
+  /// pista sigue sin descargarse: nada entra en Music Lake ni en el índice.
+  Future<void> _spoolAndPlay(
+    Map<String, dynamic> track,
+    int target,
+    String id,
+    int generation,
+  ) async {
+    final spooler = _streamSpooler ?? _spoolToBufferFile;
+    final rawUrl = track['url']?.toString().trim() ?? '';
+    final targetRef = rawUrl.isNotEmpty ? rawUrl : id;
+    try {
+      final path = await spooler(targetRef).timeout(preparingTimeout);
+      if (_isStale(generation)) return;
+      final file = File(path);
+      if (!_fileValid(file)) {
+        _emitFailure(
+          AudioFailure.corrupt(trackId: id, source: 'streaming'),
+        );
+        return;
+      }
+      await _openAndPlay(
+        file,
+        target,
+        AudioSourceKind.streaming,
+        id,
+        generation,
+      );
+    } catch (_) {
+      if (!_isStale(generation)) {
+        _emitFailure(AudioFailure.openFailed(trackId: id));
+      }
+    }
+  }
+
+  Future<String> _spoolToBufferFile(String urlOrId) async {
+    final docs = await getApplicationDocumentsDirectory();
+    final dir = Directory('${docs.path}/juicy-crush/stream-buffer');
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    final safe = juicyAudioFileName(urlOrId).replaceAll('.mp3', '.audio');
+    final engine = LocalYouTube();
+    try {
+      return await engine.spoolToBuffer(urlOrId, '${dir.path}/$safe');
+    } finally {
+      engine.close();
+    }
+  }
+
+  Future<void> _deleteBufferFile(File? file) async {
+    if (file == null) return;
+    try {
+      if (await file.exists()) await file.delete();
+    } catch (_) {
+      // Búfer volátil: si no se pudo borrar, no afecta a la biblioteca.
+    }
   }
 
   Future<void> _openAndPlay(
@@ -1260,9 +1321,19 @@ class LocalAudio {
     }
     if (_isStale(generation)) return;
 
+    final previousBuffer = _bufferFile;
     _current = file;
     _currentStream = null;
-    _downloaded[id] = file;
+    if (kind == AudioSourceKind.streaming) {
+      _bufferFile = file;
+      _downloaded.remove(id);
+    } else {
+      _bufferFile = null;
+      _downloaded[id] = file;
+    }
+    if (previousBuffer != null && previousBuffer.path != file.path) {
+      unawaited(_deleteBufferFile(previousBuffer));
+    }
     _index = target;
     _indexController.add(_index);
     _emitState(
@@ -1272,7 +1343,9 @@ class LocalAudio {
       trackId: id,
       source: kind,
     );
-    unawaited(_maybeAnalyze(id, file, target));
+    if (kind != AudioSourceKind.streaming) {
+      unawaited(_maybeAnalyze(id, file, target));
+    }
     try {
       await _player.play().timeout(openTimeout);
     } on TimeoutException {
@@ -1699,6 +1772,8 @@ class LocalAudio {
     await _subscription?.cancel();
     await _errorSub?.cancel();
     await preview.dispose();
+    await _deleteBufferFile(_bufferFile);
+    _bufferFile = null;
     await _indexController.close();
     await _repeatController.close();
     await _shuffleController.close();

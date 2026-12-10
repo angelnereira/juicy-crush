@@ -15,6 +15,7 @@ import 'data/data.dart';
 import 'design/design.dart';
 import 'domain/sets.dart' as djsets;
 import 'local_engine.dart';
+import 'local_library.dart';
 import 'widgets/appearance.dart';
 
 /// Clases de fallo. Nunca se muestra una dirección, puerto, URI ni stack.
@@ -242,6 +243,32 @@ class LocalFallbackApi extends JuicyApi {
         'count': 0,
         'snapshots': <dynamic>[],
       };
+  @override
+  Future<Map<String, dynamic>> addTrackToPlaylist(
+    String id,
+    Map<String, dynamic> track,
+  ) async {
+    try {
+      return await super.addTrackToPlaylist(id, track);
+    } catch (_) {
+      final added = await LocalLibrary().addTrackToPlaylist(id, track);
+      return <String, dynamic>{'ok': true, 'added': added, 'id': id};
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> reorderPlaylist(
+    String id,
+    List<String> ids,
+  ) async {
+    try {
+      return await super.reorderPlaylist(id, ids);
+    } catch (_) {
+      await LocalLibrary().reorderPlaylist(id, ids);
+      return <String, dynamic>{'ok': true, 'order': ids};
+    }
+  }
+
 
   final LocalDataApi? data;
 

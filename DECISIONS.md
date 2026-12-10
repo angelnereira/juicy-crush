@@ -293,3 +293,11 @@ Especificación completa: `docs/auditoria-v0.1/METRICAS_Y_CHARTS.md`.
 Rust, Drift v3 y SWR en Flutter implementados y verificados (148 Rust, 263
 Flutter). Workmanager diferido: sin backend remoto configurado no hay delta
 que pedir en segundo plano; el contrato `/charts/sync` ya es el estable.
+
+## Tap-to-play en buffer, canciones y playlists (2026-12-10)
+
+| ID | Decisión | Estado |
+|----|----------|--------|
+| D-STREAM-02 | Si la URI directa de buffer no abre en el dispositivo, se usa un spool temporal a MP3 (búfer volátil en caché, borrado al cambiar de pista/dispose); sigue sin persistir en biblioteca ni Music Lake | **APROBADO_HUMANO 2026-12-10** |
+| D-YTM-01 | La búsqueda estilo YouTube Music clasifica canciones (canal «Artista - Topic») frente a vídeos y las pone primero, con `media_type`/`is_song` en los resultados | **APROBADO_HUMANO 2026-12-10** |
+| D-LIST-01 | Añadir canciones a una playlist (referencia idempotente) y reordenarlas desde el detalle, con fallback local sin servidor | **APROBADO_HUMANO 2026-12-10** |
