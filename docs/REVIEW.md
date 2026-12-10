@@ -39,19 +39,17 @@ Fecha: 2026-12-05
 
 ## Oportunidades pendientes (ordenadas)
 
-1. **Formato WAV opcional** además de MP3 (perfil de salida sin pérdida) en downloader.
-2. **Watcher en segundo plano** real para detectar cambios hechos en la app de YouTube
-   (nuevas canciones, orden y borrados) y notificarlas sin ruido.
-3. **Rediseño visual completo** estilo referencias: Home tipo YouTube Music, Library con
-   pestañas/grids, Search con categorías y búsquedas recientes.
-4. **Stems reales con modelos**: Demucs/Spleeter bajo demanda en escritorio; en móvil
-   mantener la aproximación etiquetada. ADR ya escrito.
-5. **Persistencia única**: migrar `SharedPreferences` a Drift para unificar modelos y
-   permitir consultas complejas (bpm/key/rango/compatibilidad armónica).
-6. **Autenticación simplificada**: modo local sin token visible para el DJ; diagnóstico
-   escondido como ya está.
-7. **Indexación semántica**: index global `tracksById` para compatibilidad armónica,
-   recomendación del siguiente track del set y exportar set como M3U ordenado.
+Actualizado 2026-12-10 (`v0.7.0`). Lo que ya se hizo no se repite como pendiente:
+
+| # | Oportunidad original | Estado actual |
+|---|----------------------|---------------|
+| 1 | Formato WAV opcional además de MP3 | **Hecho como preferencia**: `QualityProfile::Wav` y opción WAV en Ajustes; ya no es perfil de un downloader (retirado, ADR-00Y) |
+| 2 | Watcher en segundo plano de cambios en YouTube | **Hecho**: endpoints `/watch` y `/watch/check` en el motor Rust con detección de altas/bajas/reordenamientos; la actualización de métricas está congelada (H-2) |
+| 3 | Rediseño visual estilo referencias | **Hecho**: UI completa según las 8 capturas reales, con 9 capturas regeneradas y guardas (`docs/auditoria-v0.1/UI_GAPS.md`) |
+| 4 | Stems reales con modelos (Demucs/Spleeter) | **Pendiente** (D-09): la aproximación DSP sigue etiquetada como aproximada en móvil; falta motor, licencia y presupuesto de cómputo |
+| 5 | Persistencia única SharedPreferences → Drift | **Parcial**: índice Drift v2 con procedencia, Music Lake y búsqueda FTS5; el blob JSON de biblioteca sigue siendo fuente en Flutter |
+| 6 | Autenticación simplificada | **Hecho en lo esencial**: sesión embebida por loopback/FD, token redactado y diagnóstico sin valor visible |
+| 7 | Indexación semántica (`tracksById`, compatibilidad armónica, siguiente track, exportar set M3U) | **Parcial**: `searchMetadata` (título/artista/tags/notas/letra), recomendador por BPM/key/tags y exportación M3U existen; falta sincronización real entre dispositivos (FR-017) y prueba a 100.000 pistas |
 
 ## Notas honestas
 

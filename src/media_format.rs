@@ -218,10 +218,8 @@ impl FormatClassifier {
     pub fn tracks(&self, f: &Format) -> TrackPresence {
         let mime = f.mime_type.as_deref().unwrap_or("");
         let audio_hint = f.audio_quality.is_some() || f.audio_channels.is_some();
-        let video_hint = f.width.is_some()
-            || f.height.is_some()
-            || f.fps.is_some()
-            || f.quality_label.is_some();
+        let video_hint =
+            f.width.is_some() || f.height.is_some() || f.fps.is_some() || f.quality_label.is_some();
         TrackPresence {
             audio: mime.starts_with("audio/") || audio_hint,
             video: mime.starts_with("video/") || video_hint,
@@ -440,7 +438,11 @@ impl DescriptorValidator {
             report.descriptors.push(d);
         }
 
-        if report.descriptors.iter().all(|d| d.catalog == FormatCatalog::Unknown) {
+        if report
+            .descriptors
+            .iter()
+            .all(|d| d.catalog == FormatCatalog::Unknown)
+        {
             reasons.insert("unknown(catalog)".to_string());
         }
         report.reasons = reasons.into_iter().collect();
@@ -455,7 +457,9 @@ impl DescriptorValidator {
             Ok(data) => self.validate(&data.all()),
             Err(_) => {
                 let mut report = ValidationReport::default();
-                report.reasons.push("invalid(payload=streaming_data)".to_string());
+                report
+                    .reasons
+                    .push("invalid(payload=streaming_data)".to_string());
                 report
             }
         };

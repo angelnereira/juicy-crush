@@ -149,7 +149,10 @@ impl FeatureFlagRegistry {
         clock: &dyn Clock,
         ttl: Timestamp,
     ) -> Result<bool, FlagError> {
-        let schema = self.schemas.get(name).ok_or_else(|| FlagError::UnknownFlag(name.to_string()))?;
+        let schema = self
+            .schemas
+            .get(name)
+            .ok_or_else(|| FlagError::UnknownFlag(name.to_string()))?;
         let Some(snapshot) = snapshot else {
             return Ok(!schema.default_off);
         };
@@ -159,7 +162,11 @@ impl FeatureFlagRegistry {
         if clock.now().saturating_sub(snapshot.as_of) >= ttl {
             return Ok(!schema.default_off);
         }
-        Ok(snapshot.values.get(name).copied().unwrap_or(!schema.default_off))
+        Ok(snapshot
+            .values
+            .get(name)
+            .copied()
+            .unwrap_or(!schema.default_off))
     }
 }
 
@@ -173,11 +180,7 @@ pub struct FlagEvaluator {
 }
 
 impl FlagEvaluator {
-    pub fn new(
-        registry: FeatureFlagRegistry,
-        clock: Arc<dyn Clock>,
-        ttl: Timestamp,
-    ) -> Self {
+    pub fn new(registry: FeatureFlagRegistry, clock: Arc<dyn Clock>, ttl: Timestamp) -> Self {
         Self {
             registry,
             clock,
@@ -219,13 +222,21 @@ mod tests {
     fn off_by_default_and_expired_snapshot() {
         let clock = Arc::new(FakeClock::new(100));
         let mut registry = FeatureFlagRegistry::new();
-        registry.register(FlagSchema::new("range_transport", "humano")).unwrap();
-        assert!(!registry.evaluate("range_transport", None, clock.as_ref(), 10).unwrap());
+        registry
+            .register(FlagSchema::new("range_transport", "humano"))
+            .unwrap();
+        assert!(!registry
+            .evaluate("range_transport", None, clock.as_ref(), 10)
+            .unwrap());
         let values = BTreeMap::from([("range_transport".to_string(), true)]);
         let snap = FlagSnapshot::new(100, values);
-        assert!(registry.evaluate("range_transport", Some(&snap), clock.as_ref(), 10).unwrap());
+        assert!(registry
+            .evaluate("range_transport", Some(&snap), clock.as_ref(), 10)
+            .unwrap());
         clock.advance(10);
-        assert!(!registry.evaluate("range_transport", Some(&snap), clock.as_ref(), 10).unwrap());
+        assert!(!registry
+            .evaluate("range_transport", Some(&snap), clock.as_ref(), 10)
+            .unwrap());
     }
 
     #[test]

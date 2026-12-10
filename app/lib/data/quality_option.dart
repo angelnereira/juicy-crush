@@ -157,6 +157,5 @@ class QualityLister {
   List<QualityOption> list(
     Iterable<QualityOption> candidates, {
     String? authorizationRef,
-  }) =>
-      policy.list(candidates, authorizationRef: authorizationRef);
+  }) => policy.list(candidates, authorizationRef: authorizationRef);
 }

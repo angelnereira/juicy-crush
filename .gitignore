@@ -11,3 +11,5 @@ app/android/local.properties
 /releases/
 
 /dist
+# Artefactos locales de goldens de Flutter.
+app/test/captures/failures/

@@ -50,7 +50,9 @@ impl fmt::Display for AcquisitionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let msg = match self {
             AcquisitionError::Unauthorized => "Fuente sin autorización explícita",
-            AcquisitionError::AuthorizationMismatch => "La autorización no corresponde a esta fuente",
+            AcquisitionError::AuthorizationMismatch => {
+                "La autorización no corresponde a esta fuente"
+            }
             AcquisitionError::InvalidSource(detail) => {
                 return write!(f, "Fuente no válida: {}", detail)
             }
@@ -346,10 +348,7 @@ mod tests {
 
     fn adapter(state: GrantState) -> (UserFileAdapter, Arc<FakeGrants>) {
         let grants = Arc::new(FakeGrants::new(state));
-        (
-            UserFileAdapter::with_resolver(grants.clone()),
-            grants,
-        )
+        (UserFileAdapter::with_resolver(grants.clone()), grants)
     }
 
     #[test]

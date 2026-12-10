@@ -94,7 +94,7 @@ fn fixture_sintetico_formats_y_adaptive_formats_con_campos_opcionales() {
 #[test]
 fn campos_ausentes_declaran_unknown_y_no_inventan_valores() {
     let f: Format = serde_json::from_str("{}").expect("contrato con defaults");
-    let report = DescriptorValidator::default().validate(&[f.clone()]);
+    let report = DescriptorValidator::default().validate(std::slice::from_ref(&f));
     assert_eq!(report.catalog, FormatCatalog::Unknown);
     assert_eq!(report.descriptors.len(), 1);
 
@@ -163,7 +163,8 @@ fn contrato_no_transporta_url_firma_ni_campos_de_cipher() {
     let value = serde_json::to_value(&f).expect("serializa");
     let d = FormatDescriptor::from_format(&f);
     let descriptor = serde_json::to_value(&d).expect("serializa");
-    let opcion = serde_json::to_value(QualityOption::from_format(&f).expect("opción")).expect("serializa");
+    let opcion =
+        serde_json::to_value(QualityOption::from_format(&f).expect("opción")).expect("serializa");
     for prohibido in DENIED_FIELDS {
         assert!(value.get(prohibido).is_none());
         assert!(descriptor.get(prohibido).is_none());
@@ -223,8 +224,20 @@ fn clasificador_audio_video_por_prefijo_y_presencia_de_pistas() {
     assert_eq!(c.classify(&ambas), FormatClass::AudioVideo);
     assert_eq!(c.classify(&indicios), FormatClass::AudioVideo);
     assert_eq!(c.classify(&sin_pistas), FormatClass::Unknown);
-    assert_eq!(c.tracks(&ambas), TrackPresence { audio: true, video: true });
-    assert_eq!(c.tracks(&audio), TrackPresence { audio: true, video: false });
+    assert_eq!(
+        c.tracks(&ambas),
+        TrackPresence {
+            audio: true,
+            video: true
+        }
+    );
+    assert_eq!(
+        c.tracks(&audio),
+        TrackPresence {
+            audio: true,
+            video: false
+        }
+    );
 
     let data = streaming();
     assert_eq!(c.classify(&data.formats[0]), FormatClass::AudioVideo);
@@ -304,13 +317,19 @@ fn roundtrip_conserva_anotaciones_y_procedencia() {
     assert!(!d.unknown.is_empty());
 
     let json = serde_json::to_value(&d).expect("serializa");
-    assert_eq!(json.get("x-unknown"), Some(&serde_json::to_value(&d.unknown).expect("anotaciones")));
+    assert_eq!(
+        json.get("x-unknown"),
+        Some(&serde_json::to_value(&d.unknown).expect("anotaciones"))
+    );
     let vuelta: FormatDescriptor = serde_json::from_value(json).expect("deserializa");
     assert_eq!(vuelta, d);
 
     let opcion = QualityOption::from_format(&f).expect("opción");
     let json = serde_json::to_value(&opcion).expect("serializa");
-    assert_eq!(json.get("origin"), Some(&Value::String("fixture:sintetico".to_string())));
+    assert_eq!(
+        json.get("origin"),
+        Some(&Value::String("fixture:sintetico".to_string()))
+    );
     let vuelta: QualityOption = serde_json::from_value(json).expect("deserializa");
     assert_eq!(vuelta, opcion);
     assert_eq!(vuelta.origin, opcion.origin);
@@ -346,7 +365,20 @@ fn numeric_binding(line: &str, id_word: &str) -> bool {
         let trimmed = tail.trim_start_matches(|c: char| {
             matches!(
                 c,
-                '"' | '\'' | ' ' | '=' | ':' | '>' | '-' | '→' | ',' | '(' | ')' | '`' | '[' | ']' | '}'
+                '"' | '\''
+                    | ' '
+                    | '='
+                    | ':'
+                    | '>'
+                    | '-'
+                    | '→'
+                    | ','
+                    | '('
+                    | ')'
+                    | '`'
+                    | '['
+                    | ']'
+                    | '}'
             )
         });
         if trimmed.starts_with(|c: char| c.is_ascii_digit()) {

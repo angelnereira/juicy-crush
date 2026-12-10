@@ -458,7 +458,13 @@ mod tests {
             "played_at": crate::store::now() - 10
         });
         let events = [event];
-        let first = recommend(&data, &[analysis.clone()], "target", 10, &events);
+        let first = recommend(
+            &data,
+            std::slice::from_ref(&analysis),
+            "target",
+            10,
+            &events,
+        );
         let second = recommend(&data, &[analysis], "target", 10, &events);
         assert_eq!(first, second);
         assert_eq!(first.len(), 1);

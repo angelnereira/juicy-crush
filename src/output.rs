@@ -57,36 +57,33 @@ fn print_table<W: Write>(out: &mut W, p: &Playlist) -> Result<()> {
         .map(|t| t.title.chars().count())
         .max()
         .unwrap_or(5)
-        .min(60)
-        .max(5);
+        .clamp(5, 60);
     let ch_w = p
         .tracks
         .iter()
         .filter_map(|t| t.channel.as_ref().map(|c| c.chars().count()))
         .max()
         .unwrap_or(7)
-        .min(30)
-        .max(7);
+        .clamp(7, 30);
 
     writeln!(
         out,
-        "{:<iw$}  {:<iw2$}  {:<tw$}  {:<cw$}  {:>8}  {}",
+        "{:<iw$}  {:<iw2$}  {:<tw$}  {:<cw$}  {:>8}  URL",
         "#",
         "ID",
         "TITULO",
         "CANAL",
         "DURACION",
-        "URL",
         iw = idx_w,
         iw2 = id_w.min(16),
         tw = title_w,
         cw = ch_w
     )?;
-    writeln!(
-        out,
-        "{}",
+    out.write_all(
         "-".repeat(idx_w + id_w.min(16) + title_w + ch_w + 8 + 12)
+            .as_bytes(),
     )?;
+    writeln!(out)?;
 
     for t in &p.tracks {
         let title: String = t.title.chars().take(title_w).collect();

@@ -3,9 +3,9 @@
 //! Criterios B-01/B-02 (`ADAPTACION_RUST.md`) y B-2/B-3 (`ADAPTACION_FLUTTER.md`).
 
 use juicy_crush::range_transport::{
-    ContentRange, FetchOutcome, FixtureBehavior, HeaderRecord, HeaderStore, HttpRangeDownloader,
-    LocalHttpFixture, MemoryByteSink, RangePlanner, ResumeManager, ResumeOutcome, StoreMutation,
-    TransportError, ByteRange, DEFAULT_CHUNK_SIZE, HEADER_STORE_VERSION,
+    ByteRange, ContentRange, FetchOutcome, FixtureBehavior, HeaderRecord, HeaderStore,
+    HttpRangeDownloader, LocalHttpFixture, MemoryByteSink, RangePlanner, ResumeManager,
+    ResumeOutcome, StoreMutation, TransportError, DEFAULT_CHUNK_SIZE, HEADER_STORE_VERSION,
 };
 
 const LEN: u64 = 10_000;
@@ -25,13 +25,16 @@ fn assert_contiguous(ranges: &[ByteRange], from: u64, len: u64) {
 #[test]
 fn planner_is_deterministic_without_gaps_or_overlaps() {
     let planner = RangePlanner::new(LEN, CHUNK).unwrap();
+    assert_eq!(planner.plan(), vec![(0, 4095), (4096, 8191), (8192, 9999)]);
     assert_eq!(
         planner.plan(),
-        vec![(0, 4095), (4096, 8191), (8192, 9999)]
+        RangePlanner::new(LEN, CHUNK).unwrap().plan()
     );
-    assert_eq!(planner.plan(), RangePlanner::new(LEN, CHUNK).unwrap().plan());
     assert_contiguous(&planner.plan(), 0, LEN);
-    assert_eq!(RangePlanner::with_default_chunk(LEN).chunk_size(), DEFAULT_CHUNK_SIZE);
+    assert_eq!(
+        RangePlanner::with_default_chunk(LEN).chunk_size(),
+        DEFAULT_CHUNK_SIZE
+    );
 
     // Chunk configurable (decisión propia) y longitudes límite.
     let other = RangePlanner::new(LEN, 3_000).unwrap();
@@ -100,11 +103,7 @@ fn downloader_assembles_in_order_and_matches_sha256() {
     assert_eq!(sink.bytes_written(), LEN);
     assert_eq!(
         fixture.requests(),
-        &[
-            Some((0, 4095)),
-            Some((4096, 8191)),
-            Some((8192, 9999))
-        ]
+        &[Some((0, 4095)), Some((4096, 8191)), Some((8192, 9999))]
     );
     match outcome {
         FetchOutcome::Completed {
@@ -126,9 +125,7 @@ fn synthetic_416_aborts_without_corrupting_file() {
     };
 
     let downloader = HttpRangeDownloader::new(LEN, CHUNK).unwrap();
-    let error = downloader
-        .fetch(&mut fixture, &mut sink, 4096)
-        .unwrap_err();
+    let error = downloader.fetch(&mut fixture, &mut sink, 4096).unwrap_err();
     assert!(matches!(error, TransportError::Abort(_)));
     assert!(error.reason().contains("416"));
     assert_eq!(sink.writes(), 1, "0 escrituras nuevas");
@@ -199,10 +196,20 @@ fn header_store_is_idempotent_and_rejects_bad_offset() {
     assert_eq!(store.version(), HEADER_STORE_VERSION);
     let record = HeaderRecord::new("k", "application/octet-stream", LEN);
 
-    assert_eq!(store.insert(record.clone()).unwrap(), StoreMutation::Inserted);
+    assert_eq!(
+        store.insert(record.clone()).unwrap(),
+        StoreMutation::Inserted
+    );
     assert_eq!(store.writes(), 1);
-    assert_eq!(store.insert(record.clone()).unwrap(), StoreMutation::Unchanged);
-    assert_eq!(store.writes(), 1, "inserción idempotente: 0 escrituras nuevas");
+    assert_eq!(
+        store.insert(record.clone()).unwrap(),
+        StoreMutation::Unchanged
+    );
+    assert_eq!(
+        store.writes(),
+        1,
+        "inserción idempotente: 0 escrituras nuevas"
+    );
     assert_eq!(store.len(), 1);
     assert_eq!(store.get("k"), Some(&record));
 
@@ -221,18 +228,29 @@ fn header_store_is_idempotent_and_rejects_bad_offset() {
     assert_eq!(store.writes(), 1);
 
     assert_eq!(store.set_offset("k", 4096).unwrap(), StoreMutation::Updated);
-    assert_eq!(store.set_offset("k", 4096).unwrap(), StoreMutation::Unchanged);
-    assert_eq!(store.writes(), 2, "dos reanudaciones convergen al mismo offset");
+    assert_eq!(
+        store.set_offset("k", 4096).unwrap(),
+        StoreMutation::Unchanged
+    );
+    assert_eq!(
+        store.writes(),
+        2,
+        "dos reanudaciones convergen al mismo offset"
+    );
     assert_eq!(store.get("k").unwrap().offset, 4096);
 
     // Serializable, con versión; corrupto o versión desconocida ⇒ Invalid.
     let json = store.to_json().unwrap();
     assert_eq!(HeaderStore::from_json(&json).unwrap(), store);
-    assert_eq!(HeaderStore::from_json(&json).unwrap().get("k").unwrap().offset, 4096);
-    assert!(matches!(
-        HeaderStore::from_json("{\"version\":1,\"records\":{}}"),
-        Ok(_)
-    ));
+    assert_eq!(
+        HeaderStore::from_json(&json)
+            .unwrap()
+            .get("k")
+            .unwrap()
+            .offset,
+        4096
+    );
+    assert!(HeaderStore::from_json("{\"version\":1,\"records\":{}}").is_ok());
     assert!(matches!(
         HeaderStore::from_json("{\"version\":99,\"records\":{}}"),
         Err(TransportError::Invalid(_))
@@ -249,9 +267,7 @@ fn resume_after_synthetic_interruption_matches_sha256_and_offset() {
     let mut manager = ResumeManager::new("k", &fixture, CHUNK).unwrap();
     let mut sink = MemoryByteSink::default();
 
-    manager
-        .interrupt("k", &fixture, &mut sink, 4096)
-        .unwrap();
+    manager.interrupt("k", &fixture, &mut sink, 4096).unwrap();
     assert_eq!(manager.offset("k"), Some(4096));
     assert_eq!(manager.offset("k").unwrap(), sink.bytes_written());
     assert_eq!(sink.len(), 4096);
@@ -300,8 +316,8 @@ fn resume_survives_serialized_cut() {
         .interrupt("k", &fixture, &mut partial, 8192)
         .unwrap();
     let json = interrupted.store().to_json().unwrap();
-    let mut restored = ResumeManager::from_store(HeaderStore::from_json(&json).unwrap(), CHUNK)
-        .unwrap();
+    let mut restored =
+        ResumeManager::from_store(HeaderStore::from_json(&json).unwrap(), CHUNK).unwrap();
     assert_eq!(restored.offset("k"), Some(8192));
     assert_eq!(manager.store().version(), restored.store().version());
 
@@ -348,7 +364,13 @@ fn content_range_parser_handles_unsatisfied_and_rejects_garbage() {
     assert_eq!(unsatisfied.total(), 10000);
     assert_eq!(unsatisfied.start(), None);
     assert_eq!(unsatisfied.format(), "bytes */10000");
-    for raw in ["", "items 0-1/2", "bytes 5-1/100", "bytes 0-100/100", "bytes 0-n/100"] {
+    for raw in [
+        "",
+        "items 0-1/2",
+        "bytes 5-1/100",
+        "bytes 0-100/100",
+        "bytes 0-n/100",
+    ] {
         assert!(matches!(
             ContentRange::parse(raw),
             Err(TransportError::Invalid(_))

@@ -394,7 +394,7 @@ impl Store {
                         track.title = value.clone();
                     }
                     if let Some(value) = &bpm {
-                        track.bpm = value.clone();
+                        track.bpm = *value;
                     }
                     if let Some(value) = &musical_key {
                         track.musical_key = value.clone();

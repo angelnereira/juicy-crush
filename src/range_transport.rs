@@ -79,8 +79,7 @@ impl RangePlanner {
     }
 
     pub fn with_default_chunk(content_length: u64) -> Self {
-        Self::new(content_length, DEFAULT_CHUNK_SIZE)
-            .expect("DEFAULT_CHUNK_SIZE es mayor que 0")
+        Self::new(content_length, DEFAULT_CHUNK_SIZE).expect("DEFAULT_CHUNK_SIZE es mayor que 0")
     }
 
     pub fn content_length(&self) -> u64 {
@@ -308,7 +307,12 @@ impl LocalHttpFixture {
         let header = ContentRange::Bytes { start, end, total }.format();
         RangeResponse {
             status: PARTIAL_CONTENT,
-            content_range: Some(self.behavior.content_range_override.clone().unwrap_or(header)),
+            content_range: Some(
+                self.behavior
+                    .content_range_override
+                    .clone()
+                    .unwrap_or(header),
+            ),
             accept_ranges,
             body: self.bytes[start as usize..=end as usize].to_vec(),
         }
@@ -530,9 +534,7 @@ impl HttpRangeDownloader {
         requested: ByteRange,
     ) -> Result<ContentRange, TransportError> {
         if response.accept_ranges.as_deref() != Some(ACCEPT_RANGES_BYTES) {
-            return Err(TransportError::Abort(
-                "206 sin Accept-Ranges: bytes".into(),
-            ));
+            return Err(TransportError::Abort("206 sin Accept-Ranges: bytes".into()));
         }
         let raw = response
             .content_range
@@ -793,7 +795,11 @@ impl ResumeManager {
     ) -> Result<Self, TransportError> {
         RangePlanner::new(fixture.content_length(), chunk_size)?;
         let mut store = HeaderStore::new();
-        store.insert(HeaderRecord::new(key, fixture.mime(), fixture.content_length()))?;
+        store.insert(HeaderRecord::new(
+            key,
+            fixture.mime(),
+            fixture.content_length(),
+        ))?;
         Ok(Self { store, chunk_size })
     }
 

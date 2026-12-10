@@ -374,8 +374,10 @@ fn decode_mono_f32le(ffmpeg: &Path, audio: &Path) -> Result<(Vec<f32>, bool)> {
     }
     let truncated = bytes.len() >= max_bytes;
     let samples: Vec<f32> = bytes
-        .chunks_exact(4)
-        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| f32::from_le_bytes(*chunk))
         .collect();
     if samples.is_empty() {
         bail!("El archivo no contiene muestras de audio");
@@ -478,7 +480,8 @@ pub fn detect_onsets_and_bpm(samples: &[f32], sample_rate: u32) -> (Vec<f64>, Op
 
     // BPM: autocorrelación normalizada de la novedad en el rango 60..180.
     let lag_min = ((60.0 / 180.0) / frame_secs).round().max(2.0) as usize;
-    let lag_max = ((60.0 / 60.0) / frame_secs)
+    // Periodo a 60 BPM = 1 s; el lag mayor corresponde al BPM minimo.
+    let lag_max = (1.0 / frame_secs)
         .round()
         .min((smooth.len() / 2).max(2) as f64) as usize;
     let mut correlations = vec![0.0f64; lag_max + 1];
@@ -497,18 +500,18 @@ pub fn detect_onsets_and_bpm(samples: &[f32], sample_rate: u32) -> (Vec<f64>, Op
         }
     }
     let mut best_lag = lag_min;
-    for lag in lag_min..=lag_max {
-        if correlations[lag] > correlations[best_lag] {
-            best_lag = lag;
+    for (offset, corr) in correlations[lag_min..=lag_max].iter().enumerate() {
+        if *corr > correlations[best_lag] {
+            best_lag = lag_min + offset;
         }
     }
     let best_corr = correlations[best_lag];
     // Evita bajar de octava (120 -> 60 BPM): entre correlations casi iguales
     // se prefiere el periodo más corto. Es determinista y reproducible.
     let mut chosen_lag = best_lag;
-    for lag in lag_min..best_lag {
-        if correlations[lag] >= best_corr * 0.90 {
-            chosen_lag = lag;
+    for (offset, corr) in correlations[lag_min..best_lag].iter().enumerate() {
+        if *corr >= best_corr * 0.90 {
+            chosen_lag = lag_min + offset;
             break;
         }
     }
@@ -571,11 +574,11 @@ pub fn estimate_key(samples: &[f32], sample_rate: u32) -> (Option<String>, Optio
             continue;
         }
         for octave in 2u32..=4 {
-            for pc in 0usize..12 {
+            for (pc, slot) in chroma.iter_mut().enumerate() {
                 // A4 = 440 Hz; MIDI 69 = A4. Octavas 2..4 => C2..B4.
                 let midi = 12 * (octave + 1) + pc as u32;
                 let freq = 440.0 * 2.0f64.powf((midi as f64 - 69.0) / 12.0);
-                chroma[pc] += goertzel_magnitude(block, &window, freq, sample_rate as f64);
+                *slot += goertzel_magnitude(block, &window, freq, sample_rate as f64);
             }
         }
         frames += 1;
@@ -787,11 +790,13 @@ mod tests {
 
     #[test]
     fn sidecar_roundtrip_keeps_version_and_confidence() {
-        let mut result = AnalysisResult::default();
-        result.track_id = "abc".into();
-        result.bpm = Some(128.0);
-        result.musical_key = Some("A".into());
-        result.confidence = 0.81;
+        let result = AnalysisResult {
+            track_id: "abc".into(),
+            bpm: Some(128.0),
+            musical_key: Some("A".into()),
+            confidence: 0.81,
+            ..Default::default()
+        };
         let dir = std::env::temp_dir().join(format!("juicy-analysis-test-{}", std::process::id()));
         let path = write_sidecar(&result, &dir, "01 - Prueba").unwrap();
         let loaded =

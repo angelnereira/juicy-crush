@@ -43,8 +43,7 @@ use tokio_stream::wrappers::{BroadcastStream, UnboundedReceiverStream};
 use self::paths::LibraryRoot;
 use crate::acquisition::{self, Authorization, UserFileAdapter};
 use crate::downloader::{
-    classify_failure, download_all, DownloadOptions, ProgressEvent, QualityProfile,
-    Summary,
+    classify_failure, download_all, DownloadOptions, ProgressEvent, QualityProfile, Summary,
 };
 use crate::export;
 use crate::extractor::{dedupe, extract, merge, ExtractOptions};
@@ -54,6 +53,21 @@ use crate::music_lake;
 use crate::store::{self, Job, Provenance, Store, StoredPlaylist, StoredTrack, WatchEntry};
 use crate::util::normalize_url;
 use music_source::MusicSource;
+
+/// Callback de progreso de importaciones locales (extraído para legibilidad).
+type ProgressCallback<'a> = dyn Fn(u8, &str) + Send + Sync + 'a;
+/// Callback de progreso compartido para el análisis en segundo plano.
+type SharedProgressCallback = Arc<dyn Fn(u8, &str) + Send + Sync>;
+/// Metadata local por pista rehidratada tras una reimportación remota.
+type LocalMetaByTrack = HashMap<
+    String,
+    (
+        Option<f64>,
+        Option<String>,
+        Option<String>,
+        Vec<store::CuePoint>,
+    ),
+>;
 
 // ---------------------------------------------------------------------------
 // Estado y trabajos
@@ -709,15 +723,7 @@ fn find_info_sidecar(out_dir: &FsPath, track_id: &str) -> Option<Value> {
 async fn rehydrate_local_metadata(st: &Arc<AppState>) {
     let links = export::read_link_index(&st.default_out_dir);
     let data = st.store.snapshot().await;
-    let mut current: HashMap<
-        String,
-        (
-            Option<f64>,
-            Option<String>,
-            Option<String>,
-            Vec<store::CuePoint>,
-        ),
-    > = HashMap::new();
+    let mut current: LocalMetaByTrack = HashMap::new();
     for playlist in data.playlists.values() {
         for track in &playlist.tracks {
             current.insert(
@@ -1179,12 +1185,12 @@ async fn job_events(
                 item = live.next() => {
                     match item {
                         Some(Ok(ev)) if ev.job_id == wanted => {
-                            if let Some(seq) = ev.seq {
-                                if seq > last && seen.insert(seq) {
-                                    if tx.send(Ok(sse_event(seq, &wanted, &ev.signal))).is_err() {
-                                        return;
-                                    }
-                                }
+                            let Some(seq) = ev.seq else { continue };
+                            if seq > last
+                                && seen.insert(seq)
+                                && tx.send(Ok(sse_event(seq, &wanted, &ev.signal))).is_err()
+                            {
+                                return;
                             }
                         }
                         Some(Err(_)) => continue,
@@ -1768,7 +1774,7 @@ async fn export_playlist_text(
         "playlist no encontrada".into(),
     ))?;
     let text = if q.format.eq_ignore_ascii_case("m3u") {
-        let mut out = String::from("#EXTM3U\n#PLAYLIST:".to_string() + &playlist.title + "\n");
+        let mut out = format!("#EXTM3U\n#PLAYLIST:{}\n", playlist.title);
         for (i, t) in playlist.tracks.iter().enumerate() {
             out.push_str(&format!(
                 "#EXTINF:{},{}\n{:02} - {}.mp3\n",
@@ -1874,7 +1880,7 @@ async fn import_local_core(
     st: &Arc<AppState>,
     body: LocalImportBody,
     source: PathBuf,
-    progress: Option<&(dyn Fn(u8, &str) + Send + Sync)>,
+    progress: Option<&ProgressCallback<'_>>,
     cancel: &AtomicBool,
 ) -> Result<Value, ApiError> {
     let report = |pct: u8, stage: &str| {
@@ -1959,7 +1965,7 @@ async fn import_local_core(
         }
     };
 
-    let mut stem = sanitize_filename::sanitize(&format!("{id} - {title}"));
+    let mut stem = sanitize_filename::sanitize(format!("{id} - {title}"));
     if stem.len() > 120 {
         stem.truncate(120);
         stem = stem.trim_end().to_string();
@@ -2969,7 +2975,7 @@ async fn run_analysis(
     id: &str,
     audio: PathBuf,
     buckets: usize,
-    progress: Option<Arc<dyn Fn(u8, &str) + Send + Sync>>,
+    progress: Option<SharedProgressCallback>,
     cancel: Arc<AtomicBool>,
 ) -> Result<analysis::AnalysisResult, ApiError> {
     let ffmpeg = st.ffmpeg.clone();
@@ -3656,7 +3662,10 @@ mod tests {
             .find(|t| t.id == "t1")
             .expect("la pista importada debe existir");
         assert_eq!(imported.provenance.origin_kind, "user_file");
-        assert_eq!(imported.provenance.license.as_deref(), Some("user-provided"));
+        assert_eq!(
+            imported.provenance.license.as_deref(),
+            Some("user-provided")
+        );
         assert!(imported.provenance.authorization_ref.is_some());
         assert!(imported.provenance.acquired_at.is_some());
         std::fs::remove_dir_all(dir).ok();

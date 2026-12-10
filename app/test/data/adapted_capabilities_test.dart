@@ -13,16 +13,22 @@ void main() {
     const normalizer = UrlNormalizer();
 
     test('reconoce las 3 formas y youtu.be sin red', () {
-      final watch = normalizer.normalize('https://www.youtube.com/watch?v=abc123');
+      final watch = normalizer.normalize(
+        'https://www.youtube.com/watch?v=abc123',
+      );
       expect(watch.isAccepted, isTrue);
       expect(watch.id, 'abc123');
       expect(watch.kind, NormalizedKind.video);
 
-      final playlist = normalizer.normalize('https://music.youtube.com/playlist?list=PLabc');
+      final playlist = normalizer.normalize(
+        'https://music.youtube.com/playlist?list=PLabc',
+      );
       expect(playlist.kind, NormalizedKind.playlist);
       expect(playlist.id, 'PLabc');
 
-      final short = normalizer.normalize('https://www.youtube.com/shorts/abc123');
+      final short = normalizer.normalize(
+        'https://www.youtube.com/shorts/abc123',
+      );
       expect(short.kind, NormalizedKind.short);
 
       final youtu = normalizer.normalize('https://youtu.be/abc123');
@@ -44,8 +50,12 @@ void main() {
     });
 
     test('es determinista ante el orden de query params', () {
-      final a = normalizer.normalize('https://www.youtube.com/watch?v=abc&list=PLx');
-      final b = normalizer.normalize('https://www.youtube.com/watch?list=PLx&v=abc');
+      final a = normalizer.normalize(
+        'https://www.youtube.com/watch?v=abc&list=PLx',
+      );
+      final b = normalizer.normalize(
+        'https://www.youtube.com/watch?list=PLx&v=abc',
+      );
       expect(a.id, b.id);
       expect(a.kind, b.kind);
     });
@@ -84,15 +94,28 @@ void main() {
   group('QualityOption / QualitySelector', () {
     test('catálogo unknown devuelve lista vacía y sin valores inventados', () {
       const policy = QualityPolicy();
-      expect(policy.list(<QualityOption>[QualityOption(id: 'a')], authorizationRef: 'grant-1'), isEmpty);
+      expect(
+        policy.list(<QualityOption>[
+          QualityOption(id: 'a'),
+        ], authorizationRef: 'grant-1'),
+        isEmpty,
+      );
       expect(QualityOption.unknown.isUnknown, isTrue);
     });
 
     test('Fuente autorizada y catálogo local lista opciones deterministas', () {
       const policy = QualityPolicy(catalog: QualityCatalog.local);
       final options = <QualityOption>[
-        const QualityOption(id: 'a', bitrate: 128000, catalog: QualityCatalog.local),
-        const QualityOption(id: 'b', bitrate: 320000, catalog: QualityCatalog.local),
+        const QualityOption(
+          id: 'a',
+          bitrate: 128000,
+          catalog: QualityCatalog.local,
+        ),
+        const QualityOption(
+          id: 'b',
+          bitrate: 320000,
+          catalog: QualityCatalog.local,
+        ),
         const QualityOption(id: 'c', catalog: QualityCatalog.local),
       ];
       final listed = policy.list(options, authorizationRef: 'grant-1');
@@ -100,12 +123,19 @@ void main() {
       expect(policy.list(options, authorizationRef: null), isEmpty);
     });
 
-    testWidgets('El selector muestra texto honesto sin procedencia', (tester) async {
-      await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(
-          body: QualitySelector(candidates: <QualityOption>[], authorizationRef: null),
+    testWidgets('El selector muestra texto honesto sin procedencia', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: QualitySelector(
+              candidates: <QualityOption>[],
+              authorizationRef: null,
+            ),
+          ),
         ),
-      ));
+      );
       expect(find.text('Sin fuente autorizada'), findsOneWidget);
     });
   });

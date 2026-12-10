@@ -2,20 +2,18 @@
 //! Sólo datos sintéticos propios: 0 sockets, 0 endpoints de terceros,
 //! 0 tablas `itag→calidad`, 0 tokens reales.
 
-use juicy_crush::feature_flags::{
-    FeatureFlagRegistry, FlagError, FlagSchema, FlagSnapshot,
-};
+use juicy_crush::feature_flags::{FeatureFlagRegistry, FlagError, FlagSchema, FlagSnapshot};
 use juicy_crush::media_format::{
-    DescriptorValidator, Format, FormatCatalog, FormatClassifier, FormatClass, FormatDescriptor,
+    DescriptorValidator, Format, FormatCatalog, FormatClass, FormatClassifier, FormatDescriptor,
     NoOpQualityCatalog, QualityOption, QualityPolicy, StreamingData,
 };
 use juicy_crush::range_transport::{
-    FixtureBehavior, HeaderRecord, HeaderStore, HttpRangeDownloader,
-    LocalHttpFixture, MemoryByteSink, RangePlanner, ResumeManager, TransportError,
+    FixtureBehavior, HeaderRecord, HeaderStore, HttpRangeDownloader, LocalHttpFixture,
+    MemoryByteSink, RangePlanner, ResumeManager, TransportError,
 };
 use juicy_crush::session_cache::{
-    CacheLookup, DownloadJob, FakeClock, InventoryIndex, InventoryRow, JobState,
-    MissReason, PermissionState, StoragePermissionPort, TtlCache,
+    CacheLookup, DownloadJob, FakeClock, InventoryIndex, InventoryRow, JobState, MissReason,
+    PermissionState, StoragePermissionPort, TtlCache,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -35,7 +33,10 @@ fn streaming_data_normaliza_sin_fabricar_valores() {
     assert_eq!(data.all().len(), 2);
     let classifier = FormatClassifier::new();
     assert_eq!(classifier.classify(&data.formats[0]), FormatClass::Audio);
-    assert_eq!(classifier.classify(&data.adaptive_formats[0]), FormatClass::Video);
+    assert_eq!(
+        classifier.classify(&data.adaptive_formats[0]),
+        FormatClass::Video
+    );
 
     let empty = StreamingData::from_json(r#"{"formats":[{}]}"#).unwrap();
     assert_eq!(classifier.classify(&empty.formats[0]), FormatClass::Unknown);
@@ -68,16 +69,25 @@ fn noop_catalog_devuelve_unknown_y_politica_es_determinista() {
     assert!(selection.reasons.iter().any(|r| r.contains("unknown")));
 
     let mk = |id: &str, bitrate: Option<u64>| {
-        let mut f = Format::default();
-        f.id = Some(id.to_string());
-        f.mime_type = Some("audio/mp4".to_string());
-        f.bitrate = bitrate;
-        f.catalog = FormatCatalog::Local;
+        let f = Format {
+            id: Some(id.to_string()),
+            mime_type: Some("audio/mp4".to_string()),
+            bitrate,
+            catalog: FormatCatalog::Local,
+            ..Default::default()
+        };
         QualityOption::from_format(&f).unwrap()
     };
-    let options = vec![mk("b", Some(128_000)), mk("a", Some(128_000)), mk("c", None)];
+    let options = vec![
+        mk("b", Some(128_000)),
+        mk("a", Some(128_000)),
+        mk("c", None),
+    ];
     let ranked = QualityPolicy::default().rank(options.clone());
-    assert_eq!(ranked.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+    assert_eq!(
+        ranked.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(),
+        ["a", "b", "c"]
+    );
     assert_eq!(ranked, QualityPolicy::default().rank(options));
     let denied = QualityPolicy::new(&["a"]).rank(vec![mk("a", Some(1)), mk("b", Some(2))]);
     assert_eq!(denied.len(), 1);
@@ -168,9 +178,17 @@ fn reanudacion_desde_offset_persistido() {
 fn header_store_es_idempotente_y_valida_offset() {
     let mut store = HeaderStore::new();
     let record = HeaderRecord::new("k", "audio/mp4", 100);
-    assert_eq!(store.insert(record).unwrap(), juicy_crush::range_transport::StoreMutation::Inserted);
+    assert_eq!(
+        store.insert(record).unwrap(),
+        juicy_crush::range_transport::StoreMutation::Inserted
+    );
     let before = store.writes;
-    assert_eq!(store.insert(HeaderRecord::new("k", "audio/mp4", 100)).unwrap(), juicy_crush::range_transport::StoreMutation::Unchanged);
+    assert_eq!(
+        store
+            .insert(HeaderRecord::new("k", "audio/mp4", 100))
+            .unwrap(),
+        juicy_crush::range_transport::StoreMutation::Unchanged
+    );
     assert_eq!(store.writes, before);
     assert!(store.set_offset("k", 101).is_err());
 }
@@ -190,7 +208,10 @@ fn ttl_con_reloj_sintetico_es_determinista() {
     clock.advance(1);
     assert_eq!(cache.lookup("k"), CacheLookup::Miss(MissReason::Expired));
     cache.invalidate("otro");
-    assert_eq!(cache.lookup("otro"), CacheLookup::Miss(MissReason::Invalidated));
+    assert_eq!(
+        cache.lookup("otro"),
+        CacheLookup::Miss(MissReason::Invalidated)
+    );
 }
 
 #[test]
@@ -221,7 +242,9 @@ fn job_avanza_en_orden_y_no_retrocede() {
 fn flags_off_por_defecto_y_snapshot_alterado_se_rechaza() {
     let clock = Arc::new(FakeClock::new(100));
     let mut registry = FeatureFlagRegistry::new();
-    registry.register(FlagSchema::new("range_transport", "humano")).unwrap();
+    registry
+        .register(FlagSchema::new("range_transport", "humano"))
+        .unwrap();
     assert!(!registry
         .evaluate("range_transport", None, clock.as_ref(), 10)
         .unwrap());

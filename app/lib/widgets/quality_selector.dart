@@ -29,10 +29,7 @@ class QualitySelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final policy = QualityPolicy(
-      catalog: catalog,
-      deniedIds: deniedIds,
-    );
+    final policy = QualityPolicy(catalog: catalog, deniedIds: deniedIds);
     final options = policy.list(candidates, authorizationRef: authorizationRef);
     if (options.isEmpty) {
       return Semantics(
@@ -54,7 +51,9 @@ class QualitySelector extends StatelessWidget {
             child: ChoiceChip(
               label: Text(option.label ?? 'Sin etiqueta'),
               selected: option.id == selected,
-              onSelected: onSelected == null ? null : (_) => onSelected!(option),
+              onSelected: onSelected == null
+                  ? null
+                  : (_) => onSelected!(option),
             ),
           ),
       ],

@@ -45,7 +45,9 @@ class MetadataMapper {
     final channel = _text(payload['channel'] ?? payload['artist']);
     if (channel == null) return const Unmapped('channel');
     final views = _int(payload['view_count'] ?? payload['viewCount']);
-    if (views == null) return const Unmapped('viewCount', 'productor desconocido');
+    if (views == null) {
+      return const Unmapped('viewCount', 'productor desconocido');
+    }
     return MetadataModel(
       title: title,
       channel: channel,

@@ -834,7 +834,7 @@ pub async fn verify_counts(
     expected: &MigrationCounts,
 ) -> Result<MigrationReport> {
     let mut tx = pool.begin().await?;
-    let actual = actual_counts(&mut *tx).await?;
+    let actual = actual_counts(&mut tx).await?;
     tx.commit().await?;
     Ok(MigrationReport {
         expected: *expected,
@@ -971,7 +971,7 @@ pub async fn migrate_snapshot(
 
         for (index, track) in playlist.tracks.iter().enumerate() {
             insert_track_from_snapshot(
-                &mut *tx,
+                &mut tx,
                 track,
                 playlist_id,
                 index,
@@ -986,7 +986,7 @@ pub async fn migrate_snapshot(
     global_tags.sort_by(|a, b| a.0.cmp(b.0));
     for (track_id, labels) in global_tags {
         for label in labels {
-            insert_tag(&mut *tx, track_id, "user", label, 1.0, "user").await?;
+            insert_tag(&mut tx, track_id, "user", label, 1.0, "user").await?;
         }
     }
 
@@ -1007,7 +1007,7 @@ pub async fn migrate_snapshot(
     .execute(&mut *tx)
     .await?;
 
-    let actual = actual_counts(&mut *tx).await?;
+    let actual = actual_counts(&mut tx).await?;
     let report = MigrationReport {
         expected,
         actual,
@@ -1670,7 +1670,7 @@ pub async fn import_id3_metadata(
     }
     if let Some(year) = id3.year {
         insert_assertion(
-            &mut *tx,
+            &mut tx,
             track_id,
             "year",
             json!(year),
@@ -1687,7 +1687,7 @@ pub async fn import_id3_metadata(
         match canonical_bpm {
             Some(bpm) => {
                 insert_assertion(
-                    &mut *tx,
+                    &mut tx,
                     track_id,
                     "bpm",
                     json!(bpm.bpm),
@@ -1723,7 +1723,7 @@ pub async fn import_id3_metadata(
     }
     if canonical_bpm.is_some() || parsed_key.is_some() {
         upsert_id3_analysis(
-            &mut *tx,
+            &mut tx,
             track_id,
             canonical_bpm,
             parsed_key.as_ref(),

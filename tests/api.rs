@@ -387,7 +387,9 @@ async fn download_route_is_retired() {
                     .method("POST")
                     .header("content-type", "application/json"),
             )
-            .body(Body::from(r#"{"urls":["https://example.invalid/watch?v=x"]}"#))
+            .body(Body::from(
+                r#"{"urls":["https://example.invalid/watch?v=x"]}"#,
+            ))
             .unwrap(),
         )
         .await

@@ -51,50 +51,90 @@ class UrlNormalizer {
 
   NormalizedResult normalize(String raw) {
     final trimmed = raw.trim();
-    if (trimmed.isEmpty) return NormalizedResult.reject('URL vacía');
+    if (trimmed.isEmpty) {
+      return NormalizedResult.reject('URL vacía');
+    }
     final uri = Uri.tryParse(trimmed);
-    if (uri == null || !uri.hasScheme) return NormalizedResult.reject('URL inválida');
+    if (uri == null || !uri.hasScheme) {
+      return NormalizedResult.reject('URL inválida');
+    }
     final scheme = uri.scheme.toLowerCase();
     if (scheme != 'https' && scheme != 'http') {
       return NormalizedResult.reject('Esquema no admitido: $scheme');
     }
     final host = uri.host.toLowerCase();
-    if (!_hosts.contains(host)) return NormalizedResult.reject('Dominio no admitido');
+    if (!_hosts.contains(host)) {
+      return NormalizedResult.reject('Dominio no admitido');
+    }
 
     if (host == 'youtu.be') {
-      final id = _cleanSegment(uri.pathSegments.where((s) => s.isNotEmpty).firstOrNull);
-      if (id == null) return NormalizedResult.reject('Falta el identificador');
-      return NormalizedResult.ok(id: id, kind: NormalizedKind.video, rawUrl: trimmed);
+      final id = _cleanSegment(
+        uri.pathSegments.where((s) => s.isNotEmpty).firstOrNull,
+      );
+      if (id == null) {
+        return NormalizedResult.reject('Falta el identificador');
+      }
+      return NormalizedResult.ok(
+        id: id,
+        kind: NormalizedKind.video,
+        rawUrl: trimmed,
+      );
     }
 
     final path = uri.path;
     final listId = _cleanParam(uri.queryParameters['list']);
     if (path == '/playlist' || path.endsWith('/playlist')) {
-      if (listId == null) return NormalizedResult.reject('Falta el identificador de playlist');
-      return NormalizedResult.ok(id: listId, kind: NormalizedKind.playlist, rawUrl: trimmed);
+      if (listId == null) {
+        return NormalizedResult.reject('Falta el identificador de playlist');
+      }
+      return NormalizedResult.ok(
+        id: listId,
+        kind: NormalizedKind.playlist,
+        rawUrl: trimmed,
+      );
     }
 
     final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
     if (segments.isNotEmpty && segments.first == 'shorts') {
-      if (segments.length < 2) return NormalizedResult.reject('Falta el identificador de short');
+      if (segments.length < 2) {
+        return NormalizedResult.reject('Falta el identificador de short');
+      }
       final id = _cleanSegment(segments[1]);
-      if (id == null) return NormalizedResult.reject('Identificador de short inválido');
-      return NormalizedResult.ok(id: id, kind: NormalizedKind.short, rawUrl: trimmed);
+      if (id == null) {
+        return NormalizedResult.reject('Identificador de short inválido');
+      }
+      return NormalizedResult.ok(
+        id: id,
+        kind: NormalizedKind.short,
+        rawUrl: trimmed,
+      );
     }
 
     if (path == '/watch' || path.endsWith('/watch')) {
       final videoId = _cleanParam(uri.queryParameters['v']);
       if (videoId != null) {
-        return NormalizedResult.ok(id: videoId, kind: NormalizedKind.video, rawUrl: trimmed);
+        return NormalizedResult.ok(
+          id: videoId,
+          kind: NormalizedKind.video,
+          rawUrl: trimmed,
+        );
       }
       if (listId != null) {
-        return NormalizedResult.ok(id: listId, kind: NormalizedKind.playlist, rawUrl: trimmed);
+        return NormalizedResult.ok(
+          id: listId,
+          kind: NormalizedKind.playlist,
+          rawUrl: trimmed,
+        );
       }
       return NormalizedResult.reject('Falta v y list');
     }
 
     if (listId != null) {
-      return NormalizedResult.ok(id: listId, kind: NormalizedKind.playlist, rawUrl: trimmed);
+      return NormalizedResult.ok(
+        id: listId,
+        kind: NormalizedKind.playlist,
+        rawUrl: trimmed,
+      );
     }
     return NormalizedResult.reject('Forma de URL no reconocida');
   }

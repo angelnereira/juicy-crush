@@ -10,18 +10,18 @@ use juicy_crush::http::{router, AppState, JobManager};
 use juicy_crush::music_lake::{MusicLake, LAKE_DIR};
 use juicy_crush::store::Store;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tower::ServiceExt;
 
 const TOKEN: &str = "lake-test-token-0123456789abcdef0123456789abcdef";
 
-async fn state(dir: &PathBuf) -> Arc<AppState> {
+async fn state(dir: &Path) -> Arc<AppState> {
     let store = Arc::new(Store::open(dir.join("state.json")).await.unwrap());
     Arc::new(AppState {
         yt_dlp: PathBuf::from("/bin/true"),
         ffmpeg: PathBuf::from("/bin/true"),
-        default_out_dir: dir.clone(),
+        default_out_dir: dir.to_path_buf(),
         default_quality: "max".into(),
         default_jobs: 1,
         default_max_retries: 0,

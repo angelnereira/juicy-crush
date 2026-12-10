@@ -95,7 +95,9 @@ pub enum Confidence {
     VerifiedLocal,
     Inferred,
     /// No verificable: se declara el productor, no se silencia ni se promueve.
-    Unknown { producer: String },
+    Unknown {
+        producer: String,
+    },
 }
 
 impl Confidence {
@@ -167,13 +169,7 @@ pub struct DecisionRecorder {
 }
 
 impl DecisionRecorder {
-    fn record(
-        &self,
-        at: Timestamp,
-        decision: &str,
-        confidence: Confidence,
-        reason: &str,
-    ) -> u64 {
+    fn record(&self, at: Timestamp, decision: &str, confidence: Confidence, reason: &str) -> u64 {
         let mut trace = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let seq = trace.entries.len() as u64 + 1;
         trace.entries.push(DecisionEntry {
@@ -205,10 +201,7 @@ impl DecisionRecorder {
     }
 
     pub fn trace(&self) -> DecisionTrace {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn len(&self) -> usize {
@@ -373,7 +366,8 @@ impl TtlCache {
             // La procedencia de una sesion externa no es verificable aqui.
             confidence: Confidence::unknown("session-origin"),
         };
-        self.trace.record_unknown(at, &format!("put:{key}"), "session-origin");
+        self.trace
+            .record_unknown(at, &format!("put:{key}"), "session-origin");
         self.entries.insert(key.to_string(), entry.clone());
         self.invalidated.remove(key);
         self.rejected_timeouts.remove(key);
@@ -410,7 +404,8 @@ impl TtlCache {
         if requested == 0 || requested > MAX_TIMEOUT_SECS {
             self.entries.remove(key);
             self.rejected_timeouts.insert(key.to_string());
-            self.trace.record_unknown(self.now(), &format!("timeout:{key}"), "timeout-policy");
+            self.trace
+                .record_unknown(self.now(), &format!("timeout:{key}"), "timeout-policy");
             return CacheLookup::Miss(MissReason::TimeoutExceeded);
         }
         self.lookup(key)
@@ -653,7 +648,7 @@ fn normalize_relative(requested: &str) -> Result<String, StorageError> {
         .split('/')
         .filter(|c| !c.is_empty() && *c != ".")
         .collect();
-    if parts.is_empty() || parts.iter().any(|c| *c == "..") {
+    if parts.is_empty() || parts.contains(&"..") {
         return Err(StorageError::OutsideLibrary);
     }
     Ok(parts.join("/"))
@@ -685,7 +680,10 @@ impl JobState {
     }
 
     pub fn is_terminal(self) -> bool {
-        matches!(self, JobState::Done | JobState::Failed | JobState::Cancelled)
+        matches!(
+            self,
+            JobState::Done | JobState::Failed | JobState::Cancelled
+        )
     }
 
     pub fn label(self) -> &'static str {
@@ -743,7 +741,11 @@ impl fmt::Display for JobError {
             JobError::Terminal(s) => write!(f, "El trabajo ya termino en {}", s.label()),
             JobError::MissingReason => write!(f, "Falta la razon humana del evento"),
             JobError::NotPartial(s) => {
-                write!(f, "Solo se reanuda desde partial, estado actual {}", s.label())
+                write!(
+                    f,
+                    "Solo se reanuda desde partial, estado actual {}",
+                    s.label()
+                )
             }
             JobError::NonMonotonicTrace => write!(f, "La traza del trabajo no es monotona"),
         }
@@ -890,7 +892,8 @@ impl DownloadJob {
         }
         self.attempt = self.attempt.saturating_add(1);
         let at = self.clock.now();
-        self.trace.record_unknown(at, "offset-reanudacion", "interrupcion-sintetica");
+        self.trace
+            .record_unknown(at, "offset-reanudacion", "interrupcion-sintetica");
         Ok(self.push(
             JobEventKind::Resumed,
             self.state,
@@ -1013,11 +1016,10 @@ impl InventoryIndex {
         if row.categoria == TRAFFIC_CATEGORY {
             return Err(IndexError::ForbiddenCategory);
         }
-        let normalized = normalize_relative(&row.source_file)
-            .map_err(|e| match e {
-                StorageError::OutsideLibrary => IndexError::AbsoluteSource,
-                _ => IndexError::InvalidSource,
-            })?;
+        let normalized = normalize_relative(&row.source_file).map_err(|e| match e {
+            StorageError::OutsideLibrary => IndexError::AbsoluteSource,
+            _ => IndexError::InvalidSource,
+        })?;
         let mut row = row;
         row.source_file = normalized;
         self.rows.push(row);
@@ -1089,7 +1091,10 @@ mod tests {
         clock.set(119);
         assert_eq!(cache.lookup("local"), CacheLookup::Hit);
         clock.set(120);
-        assert_eq!(cache.lookup("local"), CacheLookup::Miss(MissReason::Expired));
+        assert_eq!(
+            cache.lookup("local"),
+            CacheLookup::Miss(MissReason::Expired)
+        );
     }
 
     #[test]

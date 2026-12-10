@@ -298,10 +298,8 @@ mod tests {
     #[test]
     fn snapshot_keeps_current_figures_and_date_but_freezes_trend() {
         let entry = json!({"view_count": 200, "like_count": 7});
-        let ranks = std::collections::HashMap::from([(
-            "t1".to_string(),
-            ("Top".to_string(), 3u64),
-        )]);
+        let ranks =
+            std::collections::HashMap::from([("t1".to_string(), ("Top".to_string(), 3u64))]);
         let m = frozen_metrics(&entry, &ranks, "t1", 9_000);
         assert_eq!(m.view_count, Some(200));
         assert_eq!(m.like_count, Some(7));
