@@ -1,0 +1,256 @@
+//! Verificación de las capacidades `R` adaptadas del análisis SnapTube.
+//! Sólo datos sintéticos propios: 0 sockets, 0 endpoints de terceros,
+//! 0 tablas `itag→calidad`, 0 tokens reales.
+
+use juicy_crush::feature_flags::{
+    FeatureFlagRegistry, FlagError, FlagSchema, FlagSnapshot,
+};
+use juicy_crush::media_format::{
+    DescriptorValidator, Format, FormatCatalog, FormatClassifier, FormatClass, FormatDescriptor,
+    NoOpQualityCatalog, QualityOption, QualityPolicy, StreamingData,
+};
+use juicy_crush::range_transport::{
+    FixtureBehavior, HeaderRecord, HeaderStore, HttpRangeDownloader,
+    LocalHttpFixture, MemoryByteSink, RangePlanner, ResumeManager, TransportError,
+};
+use juicy_crush::session_cache::{
+    CacheLookup, DownloadJob, FakeClock, InventoryIndex, InventoryRow, JobState,
+    MissReason, PermissionState, StoragePermissionPort, TtlCache,
+};
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+// ---------------------------------------------------------------------------
+// C04/C08 · contrato de formato/calidad
+// ---------------------------------------------------------------------------
+
+#[test]
+fn streaming_data_normaliza_sin_fabricar_valores() {
+    let raw = r#"{
+      "formats":[{"id":"local-a","mimeType":"audio/mp4","bitrate":128000}],
+      "adaptiveFormats":[{"id":"local-v","mimeType":"video/mp4","height":720}]
+    }"#;
+    let data = StreamingData::from_json(raw).unwrap();
+    assert_eq!(data.all().len(), 2);
+    let classifier = FormatClassifier::new();
+    assert_eq!(classifier.classify(&data.formats[0]), FormatClass::Audio);
+    assert_eq!(classifier.classify(&data.adaptive_formats[0]), FormatClass::Video);
+
+    let empty = StreamingData::from_json(r#"{"formats":[{}]}"#).unwrap();
+    assert_eq!(classifier.classify(&empty.formats[0]), FormatClass::Unknown);
+    assert_eq!(empty.formats[0].catalog, FormatCatalog::Unknown);
+    let descriptor = FormatDescriptor::from_format(&empty.formats[0]);
+    assert!(!descriptor.unknown.is_empty(), "campos ausentes => unknown");
+}
+
+#[test]
+fn validador_rechaza_campos_prohibidos_y_duplicados() {
+    let payload = json!({
+      "formats":[
+        {"id":"a","mimeType":"audio/mp4","url":"https://example.invalid/x"},
+        {"id":"a","mimeType":"audio/mp4"}
+      ]
+    });
+    let report = DescriptorValidator::new(&[]).validate_payload(&payload);
+    assert!(report.denied_fields.iter().any(|f| f.contains("url")));
+    assert!(report
+        .reasons
+        .iter()
+        .any(|r| r.contains("denylist") || r.contains("duplicate")));
+}
+
+#[test]
+fn noop_catalog_devuelve_unknown_y_politica_es_determinista() {
+    let selection = QualityPolicy::default().select(&NoOpQualityCatalog);
+    assert_eq!(selection.catalog, FormatCatalog::Unknown);
+    assert!(selection.options.is_empty());
+    assert!(selection.reasons.iter().any(|r| r.contains("unknown")));
+
+    let mk = |id: &str, bitrate: Option<u64>| {
+        let mut f = Format::default();
+        f.id = Some(id.to_string());
+        f.mime_type = Some("audio/mp4".to_string());
+        f.bitrate = bitrate;
+        f.catalog = FormatCatalog::Local;
+        QualityOption::from_format(&f).unwrap()
+    };
+    let options = vec![mk("b", Some(128_000)), mk("a", Some(128_000)), mk("c", None)];
+    let ranked = QualityPolicy::default().rank(options.clone());
+    assert_eq!(ranked.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+    assert_eq!(ranked, QualityPolicy::default().rank(options));
+    let denied = QualityPolicy::new(&["a"]).rank(vec![mk("a", Some(1)), mk("b", Some(2))]);
+    assert_eq!(denied.len(), 1);
+    assert_eq!(denied[0].id, "b");
+}
+
+// ---------------------------------------------------------------------------
+// C06/C10 · transporte por rangos y reanudación
+// ---------------------------------------------------------------------------
+
+#[test]
+fn plan_de_rangos_no_tiene_solapes_ni_huecos() {
+    let plan = RangePlanner::new(10, 4).unwrap().plan();
+    assert_eq!(plan, vec![(0, 3), (4, 7), (8, 9)]);
+    let resumed = RangePlanner::new(10, 4).unwrap().plan_from(5).unwrap();
+    assert_eq!(resumed[0].0, 5, "el primer rango empieza en el offset");
+    assert!(resumed.iter().all(|&(a, b)| a <= b && b < 10));
+    assert!(RangePlanner::new(10, 4).unwrap().plan_from(11).is_err());
+    assert!(RangePlanner::new(10, 0).is_err());
+}
+
+#[test]
+fn descarga_por_rangos_ensambla_y_verifica_hash() {
+    let mut fixture = LocalHttpFixture::new(10_000);
+    let expected = fixture.sha256_hex();
+    let mut sink = MemoryByteSink::default();
+    let outcome = HttpRangeDownloader::new(10_000, 512)
+        .unwrap()
+        .fetch(&mut fixture, &mut sink, 0)
+        .unwrap();
+    assert_eq!(outcome.sha256(), expected);
+    assert_eq!(sink.data(), fixture.bytes());
+    assert_eq!(sink.len(), 10_000);
+}
+
+#[test]
+fn unsatisfiable_y_content_range_incoherente_no_escriben() {
+    let bytes = LocalHttpFixture::new(64).bytes().to_vec();
+    let mut fixture = LocalHttpFixture::with_behavior(
+        bytes.clone(),
+        FixtureBehavior {
+            force_unsatisfiable: true,
+            ..Default::default()
+        },
+    );
+    let mut sink = MemoryByteSink::default();
+    let err = HttpRangeDownloader::new(64, 16)
+        .unwrap()
+        .fetch(&mut fixture, &mut sink, 0)
+        .unwrap_err();
+    assert!(matches!(err, TransportError::Abort(_)));
+    assert_eq!(sink.writes(), 0);
+
+    let mut fixture = LocalHttpFixture::with_behavior(
+        bytes,
+        FixtureBehavior {
+            content_range_override: Some("bytes 1-2/64".into()),
+            ..Default::default()
+        },
+    );
+    let mut sink = MemoryByteSink::default();
+    assert!(HttpRangeDownloader::new(64, 16)
+        .unwrap()
+        .fetch(&mut fixture, &mut sink, 0)
+        .is_err());
+    assert_eq!(sink.writes(), 0);
+}
+
+#[test]
+fn reanudacion_desde_offset_persistido() {
+    let mut fixture = LocalHttpFixture::new(2_000);
+    let expected = fixture.sha256_hex();
+    let mut manager = ResumeManager::new("k", &fixture, 256).unwrap();
+    let mut sink = MemoryByteSink::default();
+    manager.interrupt("k", &fixture, &mut sink, 700).unwrap();
+    assert_eq!(manager.offset("k"), Some(700));
+    let outcome = manager.resume("k", &mut fixture, &mut sink).unwrap();
+    let sha = match outcome {
+        juicy_crush::range_transport::ResumeOutcome::Completed { sha256, .. } => sha256,
+        juicy_crush::range_transport::ResumeOutcome::AlreadyComplete { sha256, .. } => sha256,
+    };
+    assert_eq!(sha, expected);
+    assert_eq!(manager.offset("k"), Some(2_000));
+    assert_eq!(sink.len(), 2_000);
+}
+
+#[test]
+fn header_store_es_idempotente_y_valida_offset() {
+    let mut store = HeaderStore::new();
+    let record = HeaderRecord::new("k", "audio/mp4", 100);
+    assert_eq!(store.insert(record).unwrap(), juicy_crush::range_transport::StoreMutation::Inserted);
+    let before = store.writes;
+    assert_eq!(store.insert(HeaderRecord::new("k", "audio/mp4", 100)).unwrap(), juicy_crush::range_transport::StoreMutation::Unchanged);
+    assert_eq!(store.writes, before);
+    assert!(store.set_offset("k", 101).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// C02/C05/C10/C12/C13 · caché, permisos, jobs, flags e inventario
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ttl_con_reloj_sintetico_es_determinista() {
+    let clock = Arc::new(FakeClock::new(100));
+    let mut cache = TtlCache::with_clock(clock.clone(), 120).unwrap();
+    cache.put("k").unwrap();
+    assert_eq!(cache.lookup("k"), CacheLookup::Hit);
+    clock.advance(119);
+    assert_eq!(cache.lookup("k"), CacheLookup::Hit);
+    clock.advance(1);
+    assert_eq!(cache.lookup("k"), CacheLookup::Miss(MissReason::Expired));
+    cache.invalidate("otro");
+    assert_eq!(cache.lookup("otro"), CacheLookup::Miss(MissReason::Invalidated));
+}
+
+#[test]
+fn permiso_denied_no_escribe_y_scoped_confina() {
+    let denied = StoragePermissionPort::new(PermissionState::Denied);
+    assert!(denied.write("a.mp3", b"x").is_err());
+    assert_eq!(denied.writes(), 0);
+    let scoped = StoragePermissionPort::new(PermissionState::Scoped);
+    let path = scoped.write("a.mp3", b"x").unwrap();
+    assert!(path.as_str().starts_with("library/"));
+    assert_eq!(scoped.writes(), 1);
+}
+
+#[test]
+fn job_avanza_en_orden_y_no_retrocede() {
+    let clock = Arc::new(FakeClock::new(1));
+    let mut job = DownloadJob::new("job-1", clock);
+    assert_eq!(job.state(), JobState::Queued);
+    job.transition_to(JobState::Running, "inicio").unwrap();
+    job.advance_offset(10);
+    assert_eq!(job.offset(), 10);
+    job.transition_to(JobState::Done, "fin").unwrap();
+    assert!(job.transition_to(JobState::Running, "retroceso").is_err());
+    assert!(job.seqs().windows(2).all(|w| w[0] < w[1]));
+}
+
+#[test]
+fn flags_off_por_defecto_y_snapshot_alterado_se_rechaza() {
+    let clock = Arc::new(FakeClock::new(100));
+    let mut registry = FeatureFlagRegistry::new();
+    registry.register(FlagSchema::new("range_transport", "humano")).unwrap();
+    assert!(!registry
+        .evaluate("range_transport", None, clock.as_ref(), 10)
+        .unwrap());
+    let mut values = BTreeMap::new();
+    values.insert("range_transport".to_string(), true);
+    let snapshot = FlagSnapshot::new(100, values);
+    assert!(registry
+        .evaluate("range_transport", Some(&snapshot), clock.as_ref(), 10)
+        .unwrap());
+    clock.advance(10);
+    assert!(!registry
+        .evaluate("range_transport", Some(&snapshot), clock.as_ref(), 10)
+        .unwrap());
+
+    let mut altered = snapshot.clone();
+    altered.values.insert("range_transport".to_string(), false);
+    assert_eq!(
+        registry.evaluate("range_transport", Some(&altered), clock.as_ref(), 10),
+        Err(FlagError::RejectedSnapshot)
+    );
+}
+
+#[test]
+fn inventario_rechaza_trafico_observado() {
+    let mut index = InventoryIndex::new(100);
+    let mut row = InventoryRow::unknown("literal", "contracts/api.yaml", "LOCAL-005");
+    row.categoria = juicy_crush::session_cache::TRAFFIC_CATEGORY.to_string();
+    assert!(index.push(row).is_err());
+    let ok = InventoryRow::unknown("literal", "contracts/api.yaml", "LOCAL-005");
+    index.push(ok).unwrap();
+    assert_eq!(index.canonical_rows().len(), 1);
+}

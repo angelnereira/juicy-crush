@@ -21,7 +21,9 @@ export 'export.dart'
         LibraryExportApi,
         buildLibraryExportFrom,
         writeLibraryExportFiles;
+export 'metadata_mapper.dart' show MetadataModel, MetadataMapper, Unmapped;
 export 'models.dart';
+export 'quality_option.dart' show QualityOption, QualityCatalog, QualityPolicy;
 export 'provenance.dart' show TrackProvenanceApi, TrackProvenanceInfo;
 export 'search.dart'
     show

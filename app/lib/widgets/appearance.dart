@@ -55,7 +55,8 @@ class JuicyAppearance extends ChangeNotifier {
       }
       if (values['pref_quality'] == 'max' ||
           values['pref_quality'] == 'optimized' ||
-          values['pref_quality'] == 'both') {
+          values['pref_quality'] == 'both' ||
+          values['pref_quality'] == 'wav') {
         _quality = values['pref_quality']!;
       }
       _autoDownload = values['pref_auto_download'] == 'true';

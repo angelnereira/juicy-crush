@@ -238,4 +238,34 @@ Resultados completos en `docs/architecture/ADR/ADR-00W-music-lake.md`.
   (`app/lib/widgets/appearance.dart:56-60`) sólo acepta `max`/`optimized`/`both`.
   Detectado en `ADAPTACION_FLUTTER.md` B-9. Se registra como **pregunta/ADR**, no
   la decide un agente: ¿WAV es perfil de exportación, de importación o se retira
-  del selector? Estado: **PENDIENTE_HUMANO**.
+  del selector? Estado: **RESUELTA 2026-12-09** por la consistencia aplicada en
+  la ejecución F1–F3 (orden explícita del humano): la UI ofrece `wav` y
+  `JuicyAppearance.load()` pasa a aceptarlo. Ver §«Ejecución F1–F3» más abajo;
+  no es una decisión nueva emitida por un agente.
+
+## Ejecución F1–F3 de las capacidades adaptadas (2026-12-09)
+
+Append de registro de la orden explícita del humano de implementar las capacidades
+aprovechables. **La aprobación es humana** (`APROBADO_HUMANO 2026-12-09`); este
+registro no la emite, no la amplía y no decide nada nuevo. Contrato técnico:
+`docs/architecture/ADR/ADR-00V-capacidades-adaptadas.md`. Evidencia de contraste:
+`docs/auditoria-v0.1/ADAPTACION_SNAPTUBE.md:57-66`, `ADAPTACION_RUST.md:122-136`,
+`ADAPTACION_FLUTTER.md:117-143`.
+
+| ID | Registro | Estado | Dueño / evidencia |
+|----|----------|--------|-------------------|
+| E-ADAPT-01 | Ejecutar **F1** (contratos `Format`/`QualityOption`/`DownloadJob` con fixtures sintéticos), **F2** (transporte por rangos y reanudación sobre fuentes autorizadas) y **F3** (caché TTL, flags, `MetadataMapper`, permisos), con escuadras paralelas y archivos disjuntos | **APROBADO_HUMANO 2026-12-09** | Orden explícita del humano; ADR-00V; `ADAPTACION_SNAPTUBE.md:99` |
+| E-ADAPT-02 | Adoptar sólo los patrones `R` (contrato `Format`/`QualityOption`, rangos/reanudación/`HeaderStore` RFC 9110, caché TTL con reloj sintético, flags versionados, `UrlNormalizer`, `MetadataMapper`, `StoragePermissionPort`, inventario); **no** adoptar la pipa de adquisición de YouTube | **REGISTRADA** (desarrollo de E-ADAPT-01) | ADR-00V §Decisión y §«Lo que NO se adopta»; `DECISIONS.md:210-213`, `:222`; `ADR-00Y` |
+| A-ADAPT-01 | Consistencia aplicada: la UI ofrece `wav` y `JuicyAppearance.load()` pasa a aceptarlo; la ambigüedad queda **resuelta**, sin redefinir el significado de `wav` | **RESUELTA — APROBADO_HUMANO 2026-12-09** | Orden explícita del humano; `app/lib/screens/settings_screen.dart:379-397`, `app/lib/widgets/appearance.dart:56-60` |
+
+**KPI de la ejecución** (verificables sin red): 0 tablas `itag→calidad`, 0 literales
+`itag=`→calidad en contratos y selector, 0 sockets salientes en fixtures, 0 valores
+reales de token/clave, 0 flags activos por defecto, 0 filas `trafico_observado`,
+`denied` ⇒ 0 escrituras, `Unmapped(reason)` ante campo ausente y verde de
+`cargo test` / `flutter test` / `flutter analyze` sin reducir guardas. **Las cifras de
+tests las añade el coordinador al cierre**; aquí no se consignan.
+
+Permanecen `BLOQUEADO_HUMANO` la puerta A+V, la descarga/importación/cache de audio
+de YouTube, firma/POT/Innertube y H-5/H-6/H-7 (`DECISIONS.md:210-213`,
+`ADAPTACION_SNAPTUBE.md:70-77`). Ningún agente aprueba en nombre del humano ni
+emite dictamen legal.

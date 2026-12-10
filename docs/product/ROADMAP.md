@@ -90,3 +90,42 @@ humana cuando hay una puerta H-* implicada.
 - **Búsqueda por metadata**: título, artista, tags, notas y extensible a letra
   sobre FTS5, sin migrar el esquema.
 - **Migración (`D-LAKE-05`)**: pasó de pendiente en ADR-00W a **autorizada/ejecutable** (`APROBADO_HUMANO 2026-12-09`); journal de rollback en `.juicy-crush/lake-migration-rollback.json` y copia de seguridad en `.juicy-crush/migration-backup/`; los resultados de la ejecución los añade el coordinador.
+
+## Ejecución F1–F3 — capacidades adaptadas (2026-12-09)
+
+Orden explícita del humano de implementar las capacidades aprovechables, registrada
+como `APROBADO_HUMANO 2026-12-09` en `DECISIONS.md` (E-ADAPT-01) y con contrato
+técnico en `docs/architecture/ADR/ADR-00V-capacidades-adaptadas.md`. Diagnóstico
+previo: F0 en `docs/auditoria-v0.1/ADAPTACION_SNAPTUBE.md:57-66`, con 13/13
+capacidades clasificadas y 18 brechas (`ADAPTACION_RUST.md`, `ADAPTACION_FLUTTER.md`).
+
+| Fase | Módulos (`R` only) | Salida verificable sin red | Rollback |
+|------|--------------------|----------------------------|----------|
+| **F1 · Contratos** | `Format`/`QualityOption` con `catalog: unknown`, `DescriptorValidator`, `FormatClassifier`, `QualityCatalogPort` en `NoOp`, `DownloadJob`; fixtures sintéticos y guarda estática | 0 tablas `itag→calidad`; 0 literales `itag=`→calidad; campo ausente ⇒ `Invalid(reason)`/`unknown`; salidas deterministas; 0 sockets salientes | Módulo nuevo sin conectar; el contrato queda sin consumidor |
+| **F2 · Transporte** | `RangePlanner` (RFC 9110 / CE-07), `416` sintético, `ResumeManager`, `HeaderStore` con offset atómico y coherencia `Content-Range` sobre fuentes autorizadas | Rangos sin solapes ni huecos; `416` ⇒ `Abort` con 0 escrituras; SHA-256 del ensamblado == SHA-256 del fixture; `Content-Range` incoherente ⇒ rechazo | Desconectar del `ChunkedDownloader`; conservar rangos/`.part`/reintentos actuales y contadores de jobs |
+| **F3 · Cachés, flags y permisos** | `Clock` inyectable + `SessionCache`/`TokenCache` con TTL, `FeatureFlagRegistry` versionado con `off` por defecto, `MetadataMapper` con `Unmapped(reason)`, `StoragePermissionPort` `granted|scoped|denied`, `UrlNormalizer` e inventario con corte/hash | Expiración determinista; snapshot alterado ⇒ `Rejected`; `denied` ⇒ 0 escrituras y 0 `.part`; `unknown` declarado; 0 filas `trafico_observado`; 0 flags activos por defecto; 0 tokens reales | Volver a `Instant::now()`/`store::now()` y a los defaults estáticos; grant de un solo uso intacto; journal del lago como red de seguridad |
+
+**KPI de la ronda** (medibles sin red; umbrales de `ADAPTACION_FLUTTER.md:134-143`
+y `ADAPTACION_RUST.md:134`): 0 propuestas de descarga/importación/cache de audio de
+YouTube, 0 implementaciones de firma/cipher/`n`/POT, 0 endpoints no documentados,
+0 valores de token/clave, 0 sockets salientes en fixtures, 0 `[inferido]`
+promovidos a `[verificado]`; `cargo test`, `flutter test` y `flutter analyze` en
+verde sin reducir las guardas existentes. **Las cifras de tests las añade el
+coordinador al cierre**; esta hoja de ruta no las consigna.
+
+**Gobernanza:** aplica el DoD de `AGENTS.md` §15.1 (ID de FR/NFR, tests, migraciones
+versionadas si cambia el catálogo, prueba offline, prueba de integridad, revisión
+visual si cambia la UI y ADR cuando cambie un contrato). No se adopta la pipa de
+adquisición de YouTube (Innertube/`playerResponse`/URLs firmadas/POT/`itag` del
+servicio) por el motivo técnico y las decisiones de producto de ADR-00V. Permanecen
+`BLOQUEADO_HUMANO` A+V, descarga de YouTube, firma/POT/Innertube y H-5/H-6/H-7;
+ningún agente aprueba en nombre del humano ni emite dictamen legal.
+
+## Ejecución F1–F3 de capacidades adaptadas (2026-12-09)
+
+`ADR-00V`. Módulos: `media_format`, `range_transport`, `session_cache`,
+`feature_flags` (Rust); `UrlNormalizer`, `MetadataMapper`, `QualityOption`,
+`QualitySelector` (Dart). Frontera: sin descarga de YouTube, sin firma/POT,
+sin tabla itag; 0 sockets salientes en los tests. Verificación: `cargo test`
+y `flutter test` en verde. La pipa de adquisición de YouTube permanece
+`BLOQUEADO_HUMANO` (requiere A+V).

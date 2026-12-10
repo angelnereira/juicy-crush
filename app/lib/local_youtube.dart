@@ -247,6 +247,45 @@ class DownloadManifest {
 typedef ChunkFetcher = Future<ChunkResponse> Function(Uri uri, int start, int end);
 typedef ManifestFetcher = Future<DownloadManifest> Function();
 
+/// Secuencia determinista de rangos `[start,end]`, sin solapes ni huecos.
+/// Elección propia de chunk; no copia ningún valor del APK analizado.
+class RangePlanner {
+  const RangePlanner(this.totalBytes, this.chunkSize);
+
+  final int totalBytes;
+  final int chunkSize;
+
+  List<(int, int)> plan({int offset = 0}) {
+    if (chunkSize <= 0 || offset < 0 || offset > totalBytes) {
+      return const <(int, int)>[];
+    }
+    final ranges = <(int, int)>[];
+    var start = offset;
+    while (start < totalBytes) {
+      final end = math.min(start + chunkSize, totalBytes) - 1;
+      ranges.add((start, end));
+      start = end + 1;
+    }
+    return ranges;
+  }
+}
+
+/// Offset persistido: tras una interrupción se reanuda desde ahí y se valida
+/// que el destino tenga exactamente ese número de bytes.
+class ResumeManager {
+  const ResumeManager();
+
+  int? offsetFor(String key, Map<String, int> store) => store[key];
+
+  Future<void> remember(String key, int offset, AtomicByteSink sink,
+      Map<String, int> store) async {
+    if (offset < 0 || await sink.length != offset) {
+      throw AudioFailure.corrupt(source: 'resume');
+    }
+    store[key] = offset;
+  }
+}
+
 /// Descarga por rangos con escritura atómica, plazos explícitos y ≤6 intentos.
 ///
 /// Regla crítica (F1 §4): un fragmento sólo se acepta si `start` coincide con
@@ -290,7 +329,8 @@ class ChunkedDownloader {
         }
         var written = 0;
         var chunks = 0;
-        while (written < info.totalBytes) {
+        final ranges = RangePlanner(info.totalBytes, chunkSize).plan(offset: written);
+        for (final range in ranges) {
           if (!DateTime.now().isBefore(deadline)) {
             throw AudioFailure.timeout(source: 'youtube');
           }
@@ -298,8 +338,8 @@ class ChunkedDownloader {
           if (chunks++ > maxAttempts * 1000) {
             throw AudioFailure.corrupt(source: 'youtube');
           }
-          final start = written;
-          final end = math.min(start + chunkSize, info.totalBytes) - 1;
+          final start = range.$1;
+          final end = range.$2;
           final uri = info.url.replace(queryParameters: {
             ...info.url.queryParameters,
             'range': '$start-$end',
@@ -319,6 +359,10 @@ class ChunkedDownloader {
             break;
           }
           if (response.statusCode == 404) {
+            throw AudioFailure.notFound(source: 'youtube');
+          }
+          if (response.statusCode == 416) {
+            // RFC 9110: rango no satisfacible. No se escribe nada y se aborta.
             throw AudioFailure.notFound(source: 'youtube');
           }
           if (response.statusCode != 206) {

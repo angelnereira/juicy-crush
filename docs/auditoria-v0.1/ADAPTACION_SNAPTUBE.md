@@ -97,3 +97,14 @@ Ningún agente aprueba en nombre del humano. La adaptación de patrones `R` **no
 **Veredicto final:** 13/13 capacidades clasificadas con evidencia, 18 brechas documentadas, **0** propuestas de descarga/importación/cache de audio de YouTube, **0** implementaciones de firma/cipher/`n`/POT, **0** tablas `itag→calidad`, **0** endpoints no documentados, **0** valores de token/clave, **0** sockets salientes, **0** archivos de código o tests modificados en esta ronda de diagnóstico.
 
 **Siguiente paso (pendiente de autorización para ejecutar):** F1 contratos → F2 transporte por rangos y reanudación sobre fuentes autorizadas → F3 caché TTL/flags/mapper/permisos, con escuadras paralelas y archivos disjuntos. Las puertas A+V, descarga de YouTube, firma/POT/Innertube y H-5/H-6/H-7 permanecen `BLOQUEADO_HUMANO`.
+
+## Ejecución F1–F3 (2026-12-09)
+
+Implementado por el coordinador tras el límite de uso de las escuadras:
+`media_format.rs`, `range_transport.rs`, `session_cache.rs`, `feature_flags.rs`
+y `tests/adaptation_capabilities.rs` (13 tests); `url_normalizer.dart`,
+`metadata_mapper.dart`, `quality_option.dart`, `quality_selector.dart` y
+`test/data/adapted_capabilities_test.dart` (8 tests). `ChunkedDownloader`
+añade 416 y `RangePlanner`; `appearance.load()` acepta `wav` (A-ADAPT-01).
+Guardián: `scripts/check-adaptation-boundary.sh`. Sin endpoints de terceros,
+sin tabla itag, sin tokens y sin descarga de audio desde YouTube.
