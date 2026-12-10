@@ -201,3 +201,26 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `tests/adaptation_capabilities.rs`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.10.0 — 2026-12-10
+
+- **Tipo de cambio:** `minor` (anterior: `0.9.0`)
+- **Motivo del bump:** nueva funcionalidad (`feat`)
+- **Commits que generaron esta versión:**
+- `1d6068c` feat: buffer con spool de respaldo, canciones YTM y playlists editables
+- **Archivos tocados:**
+- `DECISIONS.md`
+- `app/lib/api.dart`
+- `app/lib/app_state.dart`
+- `app/lib/local_audio.dart`
+- `app/lib/local_library.dart`
+- `app/lib/local_youtube.dart`
+- `app/lib/screens/playlist_detail_screen.dart`
+- `app/test/audio/contract_guard_test.dart`
+- `app/test/audio/fakes.dart`
+- `app/test/audio/stream_playback_test.dart`
+- `app/test/data/playlist_ops_test.dart`
+- `src/http.rs`
+- `src/store.rs`
+- `tests/adaptation_capabilities.rs`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
