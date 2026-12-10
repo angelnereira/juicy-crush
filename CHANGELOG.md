@@ -275,3 +275,18 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `app/windows/flutter/generated_plugins.cmake`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.1 — 2026-12-10
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.0`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `2335336` fix(ux): permiso de notificacion contextual (D7), caratula en cola y swipe arriba abre
+- **Archivos tocados:**
+- `DECISIONS.md`
+- `app/android/app/src/main/AndroidManifest.xml`
+- `app/lib/download_notifications.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/widgets/dj_mini_player.dart`
+- `app/test/widgets/transitions_haptics_test.dart`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
