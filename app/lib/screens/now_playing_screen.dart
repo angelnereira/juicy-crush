@@ -1159,8 +1159,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       await _audio.playIndex(index);
       _publishSession();
     } catch (_) {
-      _startingTrackId = null;
       // Sin archivo local, la cola y la UI siguen siendo válidas (offline-first).
+    } finally {
+      // Siempre liberar: si falló, el siguiente tap debe poder reintentar.
+      if (_startingTrackId == id) _startingTrackId = null;
     }
   }
 

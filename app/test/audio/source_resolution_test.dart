@@ -29,6 +29,7 @@ AudioSourceResolver resolverFor(
   Future<Map<String, dynamic>> Function(String id)? info,
   Future<String> Function(String path, String name)? download,
   Future<Uri> Function(String urlOrId)? stream,
+  Future<String> Function(String urlOrId, String destination)? spool,
   Duration timeout = const Duration(milliseconds: 20),
 }) =>
     AudioSourceResolver(
@@ -37,6 +38,7 @@ AudioSourceResolver resolverFor(
       trackInfo: info ?? (id) async => _networkMustNotBeCalled(),
       downloadServer: download ?? (path, name) async => _networkMustNotBeCalled(),
       streamManifest: stream,
+      streamSpooler: spool,
       trackInfoTimeout: timeout,
       requestTimeout: timeout,
       totalTimeout: const Duration(seconds: 1),
@@ -217,6 +219,39 @@ void main() {
       ).resolve(track);
       expect(resolution.kind, AudioSourceKind.cache);
       expect(resolution.isStream, isFalse);
+    });
+
+    test('si el manifiesto falla, el spool temporal resuelve sin descargar', () async {
+      final spooled = '/offline/stream-buffer/abc-123.audio';
+      var spoolCalls = 0;
+      final resolution = await resolverFor(
+        FakeProbe({spooled: 1234}),
+        info: (id) async => {'files': <dynamic>[]},
+        stream: (_) async => throw StateError('manifiesto caído'),
+        spool: (urlOrId, destination) async {
+          spoolCalls++;
+          expect(destination, contains('stream-buffer'));
+          return spooled;
+        },
+      ).resolve(track);
+      expect(resolution.kind, AudioSourceKind.streaming);
+      expect(resolution.path, spooled);
+      expect(resolution.streamUri, isNull);
+      expect(spoolCalls, 1);
+    });
+
+    test('servidor caído y buffer caído: error honesto en línea', () async {
+      final error = await failureOf(
+        () => resolverFor(
+          FakeProbe({}),
+          info: (id) async => throw StateError('sin servidor'),
+          stream: (_) async => throw StateError('sin manifiesto'),
+          spool: (_, _) async => throw StateError('sin spool'),
+        ).resolve(track),
+      );
+      expect(error.code, AudioErrorCode.sourceTimeout);
+      expect(error.source, 'stream');
+      expect(error.message, contains('en línea'));
     });
 
     test('si el buffer falla se conserva el error honesto sin filtrar la URI', () async {

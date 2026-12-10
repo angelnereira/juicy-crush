@@ -2294,7 +2294,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           IconButton(
             tooltip: 'Ahora suena',
             icon: Icon(Icons.play_circle_outline, color: scheme.primary),
-            onPressed: () => selectTrack(track),
+            onPressed: () {
+              selectTrack(track);
+              requestPlayback(track);
+            },
           ),
           // Hueco fijo justo antes del menú: sustituye al chip «Descargada»
           // del rail de metadatos para no repetir el mismo estado dos veces.
@@ -2656,11 +2659,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
         setState(() => _collectionDetail = entry);
       case _LibraryEntryKind.song:
         final track = entry.track;
-        if (track != null) selectTrack(track);
+        if (track != null) {
+          selectTrack(track);
+          requestPlayback(track);
+        }
       case _LibraryEntryKind.download:
         final track = entry.track;
         if ((track?['id']?.toString() ?? '').isNotEmpty) {
           selectTrack(track!);
+          requestPlayback(track);
         } else {
           _message('${entry.title} está disponible en Descargas.');
         }

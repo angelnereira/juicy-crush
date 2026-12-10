@@ -62,7 +62,7 @@ void main() {
     final audio = makeAudio(
       player: player,
       resolver: streamingResolver(player),
-      streamSpooler: (urlOrId) async {
+      streamSpooler: (urlOrId, destination) async {
         spoolCalls++;
         expect(urlOrId, contains('youtube.com/watch?v='));
         return tempAudioFile('spool');
@@ -87,7 +87,7 @@ void main() {
     final audio = makeAudio(
       player: player,
       resolver: streamingResolver(player),
-      streamSpooler: (_) async => throw StateError('spool simulado'),
+      streamSpooler: (_, _) async => throw StateError('spool simulado'),
     );
     final states = <AudioPlaybackState>[];
     final failures = <AudioFailure>[];

@@ -164,6 +164,12 @@ Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 4; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
+  // Drena timeouts de manifiesto/spool (25 s + reintentos) para que no quede
+  // ningún Timer vivo al cerrar el test.
+  await tester.pump(const Duration(seconds: 75));
+  for (var i = 0; i < 4; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }
 
 Future<void> _shot(WidgetTester tester, String name) async {
@@ -301,5 +307,16 @@ void main() {
     );
     await _settle(tester);
     await _shot(tester, '06_now_playing');
+    // Drena la cadena de reintentos manifiesto/spool que la selección
+    // disparó al montar «Ahora suena» (timeouts de 8/25 s encadenados).
+    await tester.pump(const Duration(seconds: 180));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 180));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
   });
 }

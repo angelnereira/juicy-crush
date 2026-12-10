@@ -318,9 +318,13 @@ typedef YouTubeAudioDownloader = Future<String> Function(
 /// Manifiesto de audio para buffer en memoria: URI temporal, sin archivo.
 typedef StreamManifestFetcher = Future<Uri> Function(String urlOrId);
 
-/// Respaldo del buffer: vuelca el audio a un temporal y lo devuelve como
-/// MP3 reproducible. Es búfer volátil, nunca biblioteca.
-typedef StreamSpooler = Future<String> Function(String urlOrId);
+/// Respaldo del buffer: vuelca el audio a un temporal reproducible
+/// (destino `.audio`; devuelve la ruta final, MP3 si convirtió). Es búfer
+/// volátil, nunca biblioteca.
+typedef StreamSpooler = Future<String> Function(
+  String urlOrId,
+  String destination,
+);
 
 /// Fuente resuelta: ya está en disco, así que nunca debe volver a descargarse.
 class AudioSourceResolution {
@@ -347,6 +351,8 @@ class AudioSourceResolver {
     required this.trackInfo,
     required this.downloadServer,
     this.streamManifest,
+    this.streamSpooler,
+    this.manifestTimeout = const Duration(seconds: 25),
     AudioFileProbe? probe,
     this.trackInfoTimeout = const Duration(seconds: 12),
     this.requestTimeout = const Duration(seconds: 10),
@@ -362,6 +368,12 @@ class AudioSourceResolver {
   /// Buffer en memoria para pistas sin archivo local. Nulo en tests y en
   /// modo totalmente offline: sin él se conserva el error honesto.
   final StreamManifestFetcher? streamManifest;
+
+  /// Spool temporal cuando el manifiesto URI falla o no abre.
+  final StreamSpooler? streamSpooler;
+
+  /// Presupuesto para pedir el manifiesto de audio en buffer.
+  final Duration manifestTimeout;
   final AudioFileProbe probe;
   final Duration trackInfoTimeout;
   final Duration requestTimeout;
@@ -414,10 +426,17 @@ class AudioSourceResolver {
     // Orden honesto: archivo local -> copia del servidor -> buffer en
     // memoria. El buffer sólo reproduce: NO escribe ningún archivo en la
     // biblioteca ni en Music Lake, y la pista sigue figurando como no
-    // descargada (dot gris) mientras suena en línea.
+    // descargada (dot gris) mientras suena en línea. Con buffer disponible,
+    // la sonda al servidor se acorta a 3 s: un motor muerto no debe comerse
+    // el timeout del tap antes de intentar sonar.
     AudioFailure? serverFailure;
+    final probeTimeout = streamManifest != null
+        ? (trackInfoTimeout < const Duration(seconds: 3)
+            ? trackInfoTimeout
+            : const Duration(seconds: 3))
+        : trackInfoTimeout;
     try {
-      final info = await trackInfo(id).timeout(trackInfoTimeout);
+      final info = await trackInfo(id).timeout(probeTimeout);
       final files = (info['files'] as List? ?? const <dynamic>[])
           .whereType<Map<String, dynamic>>()
           .toList(growable: false);
@@ -449,11 +468,19 @@ class AudioSourceResolver {
     }
 
     final stream = streamManifest;
-    if (stream != null) {
-      final rawUrl = track['url']?.toString().trim() ?? '';
-      final target = rawUrl.isNotEmpty ? rawUrl : id;
+    final rawUrl = track['url']?.toString().trim() ?? '';
+    final target = rawUrl.isNotEmpty ? rawUrl : id;
+    // Sólo se pide manifiesto para URLs http o ids de vídeo plausibles:
+    // pedirlo para ids locales (`local:…`) o semillas sin URL sólo añade
+    // esperas y reintentos inútiles antes del error honesto.
+    final canStream =
+        rawUrl.startsWith('http://') ||
+        rawUrl.startsWith('https://') ||
+        RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id);
+    var streamFailed = false;
+    if (canStream && stream != null) {
       try {
-        final uri = await stream(target).timeout(trackInfoTimeout);
+        final uri = await stream(target).timeout(manifestTimeout);
         if (uri.scheme == 'https' || uri.scheme == 'http') {
           return AudioSourceResolution(
             '',
@@ -461,11 +488,37 @@ class AudioSourceResolver {
             streamUri: uri,
           );
         }
+        streamFailed = true;
       } catch (_) {
-        // Se cae al error honesto de abajo sin filtrar la URI ni el error.
+        streamFailed = true;
       }
     }
+    final spooler = streamSpooler;
+    if (canStream && spooler != null && (streamFailed || stream == null)) {
+      try {
+        final dest =
+            '$cacheDirectory/stream-buffer/${juicyAudioFileName(id).replaceAll('.mp3', '.audio')}';
+        final spooled = await spooler(target, dest).timeout(preparingTimeout);
+        if (_valid(spooled)) {
+          return AudioSourceResolution(spooled, AudioSourceKind.streaming);
+        }
+      } catch (_) {
+        // Sin spool: se cae al error honesto de abajo.
+      }
+      streamFailed = true;
+    }
 
+    if (streamFailed && serverFailure != null) {
+      // El servidor no respondió y el buffer tampoco: el mensaje honesto es
+      // el de la preparación en línea, no el del motor.
+      throw AudioFailure(
+        AudioErrorCode.sourceTimeout,
+        'No pudimos preparar esta canción en línea. '
+        'Revisa tu conexión e inténtalo de nuevo.',
+        source: 'stream',
+        trackId: id,
+      );
+    }
     if (serverFailure != null) throw serverFailure;
     final missing = AudioFailure.localMissing(trackId: id);
     throw AudioFailure(
@@ -1258,7 +1311,9 @@ class LocalAudio {
     final rawUrl = track['url']?.toString().trim() ?? '';
     final targetRef = rawUrl.isNotEmpty ? rawUrl : id;
     try {
-      final path = await spooler(targetRef).timeout(preparingTimeout);
+      final destination = await _bufferDestination(targetRef);
+      final path =
+          await spooler(targetRef, destination).timeout(preparingTimeout);
       if (_isStale(generation)) return;
       final file = File(path);
       if (!_fileValid(file)) {
@@ -1281,14 +1336,27 @@ class LocalAudio {
     }
   }
 
-  Future<String> _spoolToBufferFile(String urlOrId) async {
-    final docs = await getApplicationDocumentsDirectory();
-    final dir = Directory('${docs.path}/juicy-crush/stream-buffer');
+  Future<String> _bufferDestination(String key) async {
+    Directory dir;
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      dir = Directory('${docs.path}/juicy-crush/stream-buffer');
+    } catch (_) {
+      // Sin plugin de rutas (tests): el temporal del sistema basta para un búfer.
+      dir = Directory('${Directory.systemTemp.path}/juicy-crush/stream-buffer');
+    }
     if (!dir.existsSync()) dir.createSync(recursive: true);
-    final safe = juicyAudioFileName(urlOrId).replaceAll('.mp3', '.audio');
+    final safe = juicyAudioFileName(key).replaceAll('.mp3', '.audio');
+    return '${dir.path}/$safe';
+  }
+
+  Future<String> _spoolToBufferFile(
+    String urlOrId,
+    String destination,
+  ) async {
     final engine = LocalYouTube();
     try {
-      return await engine.spoolToBuffer(urlOrId, '${dir.path}/$safe');
+      return await engine.spoolToBuffer(urlOrId, destination);
     } finally {
       engine.close();
     }
@@ -1421,6 +1489,14 @@ class LocalAudio {
         final engine = LocalYouTube();
         try {
           return await engine.streamManifest(urlOrId);
+        } finally {
+          engine.close();
+        }
+      },
+      streamSpooler: (urlOrId, destination) async {
+        final engine = LocalYouTube();
+        try {
+          return await engine.spoolToBuffer(urlOrId, destination);
         } finally {
           engine.close();
         }

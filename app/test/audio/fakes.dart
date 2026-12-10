@@ -159,12 +159,14 @@ class CountingResolver extends AudioSourceResolver {
     Future<Map<String, dynamic>> Function(String id)? info,
     Future<String> Function(String path, String name)? download,
     Future<Uri> Function(String urlOrId)? stream,
+    Future<String> Function(String urlOrId, String destination)? spool,
   }) : super(
           cacheDirectory: '/offline',
           probe: probe,
           trackInfo: info ?? (id) async => networkMustNotBeCalled(),
           downloadServer: download ?? (path, name) async => networkMustNotBeCalled(),
           streamManifest: stream,
+          streamSpooler: spool,
           maxAttempts: 1,
         );
 

@@ -447,8 +447,20 @@ class LocalYouTube {
 
   Future<Uri> streamManifest(String urlOrId) async {
     final id = _extractId(urlOrId) ?? urlOrId;
-    final manifest = await _yt.videos.streamsClient.getManifest(id);
-    return _preferredAudio(manifest).url as Uri;
+    try {
+      final manifest = await _yt.videos.streamsClient.getManifest(id);
+      return _preferredAudio(manifest).url as Uri;
+    } catch (_) {
+      // Segundo intento con cliente nuevo: la sesión del cliente compartido
+      // acumula cookies/estado que a veces rompen el manifiesto.
+      final fresh = YoutubeExplode();
+      try {
+        final manifest = await fresh.videos.streamsClient.getManifest(id);
+        return _preferredAudio(manifest).url as Uri;
+      } finally {
+        fresh.close();
+      }
+    }
   }
 
   /// Buffer local temporal: descarga el audio a [destination], convierte a

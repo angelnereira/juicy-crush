@@ -391,6 +391,7 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     final track = Map<String, dynamic>.from(item)..remove('query');
     selectTrack(track);
+    requestPlayback(track);
     _focus.unfocus();
   }
 
@@ -401,6 +402,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   void _selectOnline(Map<String, dynamic> item) {
     selectTrack(item);
+    requestPlayback(item);
     unawaited(_rememberTrack(item));
     _focus.unfocus();
   }
@@ -435,6 +437,7 @@ class _SearchScreenState extends State<SearchScreen> {
         artworkBuilder: _artworkOf,
         onSelected: (track) {
           selectTrack(track);
+          requestPlayback(track);
           unawaited(_rememberTrack(track));
         },
       ),
@@ -453,6 +456,7 @@ class _SearchScreenState extends State<SearchScreen> {
         artworkBuilder: _artworkOf,
         onSelected: (track) {
           selectTrack(track);
+          requestPlayback(track);
           unawaited(_rememberTrack(track));
         },
       ),
@@ -782,6 +786,7 @@ class _SearchScreenState extends State<SearchScreen> {
       child: InkWell(
         onTap: () {
           selectTrack(item);
+          requestPlayback(item);
           unawaited(_rememberTrack(item));
           _focus.unfocus();
         },
@@ -1156,12 +1161,14 @@ class _SearchScreenState extends State<SearchScreen> {
       subtitle: details,
       onTap: () {
         selectTrack(track);
+        requestPlayback(track);
         unawaited(_rememberTrack(track));
       },
       actionLabel: 'Reproducir $title',
       actionIcon: Icons.play_circle_outline,
       onAction: () {
         selectTrack(track);
+        requestPlayback(track);
         unawaited(_rememberTrack(track));
       },
     );
@@ -1180,12 +1187,14 @@ class _SearchScreenState extends State<SearchScreen> {
       subtitle: 'Coincide en $where',
       onTap: () {
         selectTrack(track);
+        requestPlayback(track);
         unawaited(_rememberTrack(track));
       },
       actionLabel: 'Reproducir ${hit.title}',
       actionIcon: Icons.play_circle_outline,
       onAction: () {
         selectTrack(track);
+        requestPlayback(track);
         unawaited(_rememberTrack(track));
       },
     );
