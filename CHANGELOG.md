@@ -224,3 +224,21 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `tests/adaptation_capabilities.rs`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.10.1 — 2026-12-10
+
+- **Tipo de cambio:** `patch` (anterior: `0.10.0`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `0bee139` fix: tap-to-play real en buffer y spool desde el resolvedor
+- **Archivos tocados:**
+- `app/lib/local_audio.dart`
+- `app/lib/local_youtube.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/screens/search_screen.dart`
+- `app/test/audio/fakes.dart`
+- `app/test/audio/source_resolution_test.dart`
+- `app/test/audio/stream_playback_test.dart`
+- `app/test/captures/captures_test.dart`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+

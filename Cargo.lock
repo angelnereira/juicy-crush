@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "juicy-crush"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "anyhow",
  "axum",
