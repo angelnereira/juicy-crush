@@ -547,3 +547,15 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `docs/auditoria-v0.1/VIGILANCIA_UI_2026-12-11.md`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.11 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.10`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `2859e97` fix(ux): el fallo de descarga dice por que — causa legible en la notificacion
+- **Archivos tocados:**
+- `app/lib/local_audio.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/test/audio/stream_playback_test.dart`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
