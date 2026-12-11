@@ -55,6 +55,7 @@ dependencies:
   music_analysis: ^0.1.0
   fftea: ^1.5.0+1
   flutter_local_notifications: ^20.0.0
+  cached_network_image: ^4.1.1
 
 dev_dependencies:
   flutter_test:

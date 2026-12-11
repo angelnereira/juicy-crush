@@ -138,23 +138,27 @@ class SpectrogramPainter extends CustomPainter {
   const SpectrogramPainter({
     required this.data,
     required this.progress,
-    this.backgroundColor,
-    this.foregroundColor = Colors.white70,
-    this.cursorColor = Colors.white,
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.cursorColor,
+    required this.textSize,
     this.textScaler = TextScaler.noScaling,
   });
 
   final SpectrogramData? data;
   final double progress;
-  final Color? backgroundColor;
+  final Color backgroundColor;
   final Color foregroundColor;
   final Color cursorColor;
+
+  /// Tamaño del texto de vacío, desde el tema (nunca un literal aquí).
+  final double textSize;
   final TextScaler textScaler;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    canvas.drawRect(rect, Paint()..color = backgroundColor ?? Colors.black);
+    canvas.drawRect(rect, Paint()..color = backgroundColor);
     final value = data;
     if (value == null || !value.hasPixels) {
       final text = TextPainter(
@@ -162,7 +166,7 @@ class SpectrogramPainter extends CustomPainter {
           text: value == null
               ? 'Sin audio local: no hay espectro real'
               : 'Este formato no tiene espectro disponible',
-          style: TextStyle(color: foregroundColor, fontSize: 12),
+          style: TextStyle(color: foregroundColor, fontSize: textSize),
         ),
         textDirection: TextDirection.ltr,
         textScaler: textScaler,

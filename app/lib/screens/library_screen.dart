@@ -11,6 +11,7 @@ import '../app_state.dart';
 import '../data/data.dart' show writeLibraryExportFiles;
 import '../download_notifications.dart';
 import '../models.dart';
+import '../design/tokens.g.dart';
 import '../theme.dart';
 import '../widgets/juicy_artwork.dart';
 import '../widgets/juicy_chip_rail.dart';
@@ -431,10 +432,16 @@ class TagChip extends StatelessWidget {
     final background = tag.auto
         ? scheme.tertiaryContainer
         : scheme.surfaceContainerHighest;
-    final labelStyle = TextStyle(
-      fontSize: 11,
-      color: tag.auto ? scheme.onTertiaryContainer : scheme.onSurfaceVariant,
-    );
+    final labelStyle = context.type.labelSmall?.copyWith(
+          color: tag.auto
+              ? scheme.onTertiaryContainer
+              : scheme.onSurfaceVariant,
+        ) ??
+        TextStyle(
+          color: tag.auto
+              ? scheme.onTertiaryContainer
+              : scheme.onSurfaceVariant,
+        );
     final border = BorderSide(
       color: tag.auto ? scheme.tertiary : scheme.outlineVariant,
     );
@@ -449,7 +456,7 @@ class TagChip extends StatelessWidget {
           if (tag.auto)
             TextSpan(
               text: '  auto',
-              style: TextStyle(fontSize: 10, color: scheme.onTertiaryContainer),
+              style: TextStyle(color: scheme.onTertiaryContainer),
             ),
         ],
       ),
@@ -3326,7 +3333,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 JuicyArtwork(
                   url: entry.artworkUrl,
                   size: 64,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(GeneratedTokens.radius['m']!),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -3577,7 +3584,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             JuicyArtwork(
               url: entry.artworkUrl,
               size: 40,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(GeneratedTokens.radius['s']!),
             ),
             const SizedBox(width: 12),
             Expanded(

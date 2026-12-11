@@ -1,4 +1,7 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+
+import '../design/tokens.g.dart';
 
 /// Carátula real cuando hay URL; si no hay (o la carga falla), una carátula
 /// generada: degradado de dos tonos derivado de un seed estable y un icono
@@ -53,7 +56,8 @@ class JuicyArtwork extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = borderRadius ?? BorderRadius.circular(8);
+    final radius =
+        borderRadius ?? BorderRadius.circular(GeneratedTokens.radius['s']!);
     final source = url?.trim() ?? '';
     // La carátula generada se pinta siempre como capa base: así no depende de
     // que el asset/red haya terminado de decodificar. La imagen real, cuando
@@ -61,12 +65,20 @@ class JuicyArtwork extends StatelessWidget {
     final cover = _generatedCover(context);
     Widget? image;
     if (source.startsWith('http://') || source.startsWith('https://')) {
-      image = Image.network(
-        source,
+      // Caché persistente en disco: las carátulas sobreviven reinicios y a
+      // estar offline (antes Image.network las re-descargaba siempre).
+      // Fades a cero: respeta reduce-motion y los goldens; el degradado
+      // generado queda debajo mientras tanto / si falla.
+      image = CachedNetworkImage(
+        imageUrl: source,
         width: size,
         height: size,
         fit: fit,
-        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        fadeInDuration: Duration.zero,
+        fadeOutDuration: Duration.zero,
+        memCacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round(),
+        placeholder: (_, _) => const SizedBox.shrink(),
+        errorWidget: (_, _, _) => const SizedBox.shrink(),
       );
     } else if (source.isNotEmpty) {
       image = Image.asset(

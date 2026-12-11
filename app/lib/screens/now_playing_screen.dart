@@ -1752,6 +1752,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                               backgroundColor: colors.surfaceContainerHighest,
                               foregroundColor: colors.onSurface,
                               cursorColor: colors.primary,
+                              textSize: context.type.bodySmall!.fontSize!,
                               textScaler: MediaQuery.textScalerOf(context),
                             ),
                           ),
