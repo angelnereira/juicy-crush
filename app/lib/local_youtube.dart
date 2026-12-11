@@ -334,53 +334,65 @@ class ChunkedDownloader {
           throw AudioFailure.corrupt(source: 'youtube');
         }
         var written = 0;
-        var chunks = 0;
-        final ranges = RangePlanner(info.totalBytes, chunkSize).plan(offset: written);
-        for (final range in ranges) {
+        var chunkCount = 0;
+        var doneAll = false;
+        final ranges =
+            RangePlanner(info.totalBytes, chunkSize).plan(offset: 0);
+        var index = 0;
+        while (index < ranges.length && !doneAll) {
           if (!DateTime.now().isBefore(deadline)) {
             throw AudioFailure.timeout(source: 'youtube');
           }
-          // Guardia contra un servidor que nunca avanza.
-          if (chunks++ > maxAttempts * 1000) {
+          if (chunkCount > maxAttempts * 1000) {
             throw AudioFailure.corrupt(source: 'youtube');
           }
-          final start = range.$1;
-          final end = range.$2;
-          final uri = info.url.replace(queryParameters: {
-            ...info.url.queryParameters,
-            'range': '$start-$end',
-          });
-          final response = await fetch(uri, start, end).timeout(requestTimeout);
-
-          if (response.statusCode == 200) {
-            // El servidor ignoró el Range: el cuerpo empieza en 0.
-            await sink.reset();
-            written = 0;
-            if (response.bytes.length != info.totalBytes) {
+          final batch = ranges.skip(index).take(4).toList();
+          chunkCount += batch.length;
+          // Rangos en paralelo (ventana de 4): la escritura sigue siendo
+          // secuencial por offset, así el commit atómico no cambia.
+          final responses = await Future.wait(
+            batch.map((range) async {
+              final uri = info.url.replace(queryParameters: {
+                ...info.url.queryParameters,
+                'range': '${range.$1}-${range.$2}',
+              });
+              final response =
+                  await fetch(uri, range.$1, range.$2).timeout(requestTimeout);
+              return (range, response);
+            }),
+          );
+          for (final (range, response) in responses) {
+            if (response.statusCode == 200) {
+              // El servidor ignoró el Range: el cuerpo empieza en 0.
+              await sink.reset();
+              if (response.bytes.length != info.totalBytes) {
+                throw AudioFailure.corrupt(source: 'youtube');
+              }
+              await sink.writeAt(0, response.bytes);
+              written = response.bytes.length;
+              onProgress?.call(written, info.totalBytes);
+              doneAll = true;
+              break;
+            }
+            if (response.statusCode == 404) {
+              throw AudioFailure.notFound(source: 'youtube');
+            }
+            if (response.statusCode == 416) {
+              // RFC 9110: rango no satisfacible. No se escribe nada y se aborta.
+              throw AudioFailure.notFound(source: 'youtube');
+            }
+            if (response.statusCode != 206) {
               throw AudioFailure.corrupt(source: 'youtube');
             }
-            await sink.writeAt(0, response.bytes);
-            written = response.bytes.length;
+            final expected = range.$2 - range.$1 + 1;
+            if (response.bytes.length != expected) {
+              throw AudioFailure.corrupt(source: 'youtube');
+            }
+            await sink.writeAt(range.$1, response.bytes);
+            written += response.bytes.length;
             onProgress?.call(written, info.totalBytes);
-            break;
           }
-          if (response.statusCode == 404) {
-            throw AudioFailure.notFound(source: 'youtube');
-          }
-          if (response.statusCode == 416) {
-            // RFC 9110: rango no satisfacible. No se escribe nada y se aborta.
-            throw AudioFailure.notFound(source: 'youtube');
-          }
-          if (response.statusCode != 206) {
-            throw AudioFailure.corrupt(source: 'youtube');
-          }
-          final expected = end - start + 1;
-          if (written != start || response.bytes.length != expected) {
-            throw AudioFailure.corrupt(source: 'youtube');
-          }
-          await sink.writeAt(start, response.bytes);
-          written += response.bytes.length;
-          onProgress?.call(written, info.totalBytes);
+          index += batch.length;
         }
 
         final actual = await sink.length;
@@ -484,10 +496,12 @@ class LocalYouTube {
       target.parent.createSync(recursive: true);
     }
     const downloader = ChunkedDownloader();
+    dynamic preferredContainer;
     final path = await downloader.download(
       manifest: () async {
         final manifest = await _yt.videos.streamsClient.getManifest(id);
         final audio = _preferredAudio(manifest);
+        preferredContainer = audio.container;
         return DownloadManifest(audio.url, audio.size.totalBytes);
       },
       fetch: (uri, start, end) async {
@@ -503,6 +517,9 @@ class LocalYouTube {
     );
     final downloaded = File(path);
     if (downloaded.path.toLowerCase().endsWith('.mp3')) return path;
+    // MP4/AAC ya lo abre ExoPlayer tal cual: transcodificar el archivo
+    // entero antes de sonar sólo añade latencia y pérdida de calidad.
+    if (preferredContainer == StreamContainer.mp4) return path;
     // just_audio en Android no abre Opus/WebM por archivo: se convierte el
     // búfer a MP3 en el propio dispositivo antes de reproducir.
     final mp3 = File(destination.replaceFirst(RegExp(r'\.[^.]+$'), '.mp3'));
@@ -684,7 +701,11 @@ class LocalYouTube {
     final out = <Map<String, dynamic>>[];
     for (final source in chartSources) {
       try {
-        final playlist = await this.playlist(source['url']!);
+        // Timeout por fuente: un endpoint colgado no puede dejar el
+        // spinner de Charts/Tendencias girando para siempre.
+        final playlist = await this
+            .playlist(source['url']!)
+            .timeout(const Duration(seconds: 15));
         final raw = playlist['tracks'];
         final tracks = <Map<String, dynamic>>[];
         if (raw is List) {

@@ -150,12 +150,14 @@ void main() {
 
   test('un 404 termina en source.notFound sin agotar reintentos', () async {
     final sink = MemoryByteSink();
-    var calls = 0;
+    var attempts = 0;
     await expectLater(
       downloader.download(
-        manifest: () async => manifest,
+        manifest: () async {
+          attempts++;
+          return manifest;
+        },
         fetch: (uri, start, end) async {
-          calls++;
           return const ChunkResponse(404, <int>[]);
         },
         sink: sink,
@@ -167,7 +169,9 @@ void main() {
       ),
     );
     await Future<void>.delayed(Duration.zero);
-    expect(calls, 1);
+    // Contrato: un intento (el manifiesto se pide una vez por intento,
+    // aunque el lote paralelo dispare varios fetches dentro de él).
+    expect(attempts, 1);
     expect(sink.commits, 0);
   });
 
@@ -190,12 +194,14 @@ void main() {
 
   test('nunca más de 6 intentos', () async {
     final sink = MemoryByteSink();
-    var calls = 0;
+    var attempts = 0;
     try {
       await downloader.download(
-        manifest: () async => manifest,
+        manifest: () async {
+          attempts++;
+          return manifest;
+        },
         fetch: (uri, start, end) async {
-          calls++;
           throw StateError('fallo persistente');
         },
         sink: sink,
@@ -205,7 +211,7 @@ void main() {
     } on AudioFailure catch (error) {
       expect(error.code, AudioErrorCode.sourceCorrupt);
     }
-    expect(calls, 6);
+    expect(attempts, 6);
     expect(sink.commits, 0);
   });
 }

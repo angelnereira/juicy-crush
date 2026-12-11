@@ -442,12 +442,35 @@ class AudioSourceResolver {
     // mismo frame del tap. Si hay fuente local este callback nunca se llama.
     onPreparing?.call();
 
-    // Orden honesto: archivo local -> copia del servidor -> buffer en
-    // memoria. El buffer sólo reproduce: NO escribe ningún archivo en la
-    // biblioteca ni en Music Lake, y la pista sigue figurando como no
-    // descargada (dot gris) mientras suena en línea. Con buffer disponible,
-    // la sonda al servidor se acorta a 3 s: un motor muerto no debe comerse
-    // el timeout del tap antes de intentar sonar.
+    // Orden honesto: archivo local -> (sonda servidor ∥ manifiesto) ->
+    // buffer en memoria. El manifiesto corre en paralelo con la sonda: si
+    // ya respondió cuando el servidor contesta, suena al instante sin
+    // descargar el archivo entero. El buffer sólo reproduce: NO escribe
+    // ningún archivo en la biblioteca ni en Music Lake, y la pista sigue
+    // figurando como no descargada (dot gris) mientras suena en línea.
+    final stream = streamManifest;
+    final rawUrl = track['url']?.toString().trim() ?? '';
+    final target = rawUrl.isNotEmpty ? rawUrl : id;
+    // Sólo se pide manifiesto para URLs http o ids de vídeo plausibles:
+    // pedirlo para ids locales (`local:…`) o semillas sin URL sólo añade
+    // esperas y reintentos inútiles antes del error honesto.
+    final canStream =
+        rawUrl.startsWith('http://') ||
+        rawUrl.startsWith('https://') ||
+        RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id);
+    final manifestDone = Completer<Uri?>();
+    if (canStream && stream != null) {
+      unawaited(() async {
+        try {
+          final uri = await stream(target).timeout(manifestTimeout);
+          manifestDone.complete(
+            (uri.scheme == 'https' || uri.scheme == 'http') ? uri : null,
+          );
+        } catch (_) {
+          if (!manifestDone.isCompleted) manifestDone.complete(null);
+        }
+      }());
+    }
     AudioFailure? serverFailure;
     final probeTimeout = streamManifest != null
         ? (trackInfoTimeout < const Duration(seconds: 3)
@@ -460,6 +483,16 @@ class AudioSourceResolver {
           .whereType<Map<String, dynamic>>()
           .toList(growable: false);
       if (files.isNotEmpty) {
+        if (manifestDone.isCompleted) {
+          final readyUri = await manifestDone.future;
+          if (readyUri != null) {
+            return AudioSourceResolution(
+              '',
+              AudioSourceKind.streaming,
+              streamUri: readyUri,
+            );
+          }
+        }
         final chosen = preferredServerFile(files);
         if (chosen == null) throw AudioFailure.notFound(trackId: id);
         final serverPath = chosen;
@@ -484,31 +517,17 @@ class AudioSourceResolver {
       serverFailure = AudioFailure.timeout(trackId: id, source: 'server');
     }
 
-    final stream = streamManifest;
-    final rawUrl = track['url']?.toString().trim() ?? '';
-    final target = rawUrl.isNotEmpty ? rawUrl : id;
-    // Sólo se pide manifiesto para URLs http o ids de vídeo plausibles:
-    // pedirlo para ids locales (`local:…`) o semillas sin URL sólo añade
-    // esperas y reintentos inútiles antes del error honesto.
-    final canStream =
-        rawUrl.startsWith('http://') ||
-        rawUrl.startsWith('https://') ||
-        RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(id);
     var streamFailed = false;
     if (canStream && stream != null) {
-      try {
-        final uri = await stream(target).timeout(manifestTimeout);
-        if (uri.scheme == 'https' || uri.scheme == 'http') {
-          return AudioSourceResolution(
-            '',
-            AudioSourceKind.streaming,
-            streamUri: uri,
-          );
-        }
-        streamFailed = true;
-      } catch (_) {
-        streamFailed = true;
+      final uri = await manifestDone.future;
+      if (uri != null) {
+        return AudioSourceResolution(
+          '',
+          AudioSourceKind.streaming,
+          streamUri: uri,
+        );
       }
+      streamFailed = true;
     }
     final spooler = streamSpooler;
     if (canStream && spooler != null && (streamFailed || stream == null)) {
@@ -1391,7 +1410,7 @@ class LocalAudio {
     final percent = (done * 100 / total).clamp(0, 100).round();
     unawaited(
       DownloadNotifications.showProgress(
-        title: 'Descargando canción',
+        title: 'Descargando canción · $percent %',
         body: '$percent %',
         percent: percent,
       ),
