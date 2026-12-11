@@ -68,3 +68,8 @@ lote; lo pendiente queda para lotes siguientes con test por hallazgo.
 - M15: el tirador de cola pliega/despliega la tarjeta de cola.
 - B2: icono de filtros `tune` (no sparkle de IA) y color explícito en iconos de cabecera de Biblioteca.
 - Pendientes: M5 (Top global = Charts), M6 (like/dislike/save del reproductor), M7 (setState por tick), M11 (subtítulos truncados), M14 (primer pintado SWR), B3 (nav ES/EN), B5 (viewport compacto), renombrar playlist (endpoint).
+
+## Barrido de literales + librerias (2026-12-11, v0.11.8)
+
+- Barrido completo: 0 colores/`fontSize` literales fuera de `tokens.g.dart` (fuente generada); radios restantes tokenizados. Sin nombres/fechas/conteos de demo en `app/lib`.
+- Investigacion pub.dev: `animations`, `flutter_animate`, `rive`, `lottie`, `easy_refresh`, `shimmer`, `skeletonizer` no superan el sistema actual (tokens + transiciones propias) o son incompatibles. Unica adopcion: `cached_network_image ^4.1.1` solo en `JuicyArtwork` (fades a cero, memCache por DPR, degradado intacto debajo); goldens y tests en host Linux verdes.
