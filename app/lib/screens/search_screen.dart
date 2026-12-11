@@ -6,6 +6,7 @@ import 'playlist_detail_screen.dart';
 import 'new_releases_screen.dart';
 import '../app_state.dart';
 import '../download_notifications.dart';
+import '../local_audio.dart' show spoolProgress;
 import '../data/library_index.dart' show LocalLibraryIndex, LocalTrackStatusEvent;
 import '../data/search.dart' show MetadataField, MetadataHit, searchMetadata;
 import '../data/db/database.dart' show LocalDatabase;
@@ -83,6 +84,7 @@ class _SearchScreenState extends State<SearchScreen> {
   final _focus = FocusNode();
   Timer? _debounce;
   Future<Map<String, dynamic>>? _chartsFuture;
+  String? _importingId;
   int _searchGeneration = 0;
 
   bool _loading = false;
@@ -296,6 +298,8 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _importOnline(Map<String, dynamic> item) async {
+    final importId = item['id']?.toString() ?? item['url']?.toString() ?? '';
+    if (mounted) setState(() => _importingId = importId);
     await DownloadNotifications.showProgress(
       title: 'Guardando referencia',
       percent: 0,
@@ -322,6 +326,8 @@ class _SearchScreenState extends State<SearchScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('No pudimos guardar esa referencia')),
       );
+    } finally {
+      if (mounted) setState(() => _importingId = null);
     }
   }
 
@@ -1004,6 +1010,9 @@ class _SearchScreenState extends State<SearchScreen> {
       onTap: () => _selectOnline(item),
       actionLabel: 'Añadir $title a mi biblioteca',
       actionIcon: Icons.add_circle_outline,
+      busy: _importingId != null &&
+          _importingId ==
+              (item['id']?.toString() ?? item['url']?.toString() ?? ''),
       onAction: () => _importOnline(item),
     );
   }
@@ -1066,6 +1075,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final title = item['title']?.toString() ?? 'Playlist';
     final count = item['video_count'];
     return _resultTile(
+      showStateLabel: false,
       item: item,
       title: title,
       subtitle: count is num && count > 0 ? '$count canciones' : 'Playlist pública',
@@ -1107,6 +1117,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _playlistTile(Map<String, dynamic> playlist) {
     final title = playlist['title']?.toString() ?? 'Playlist';
     return _resultTile(
+      showStateLabel: false,
       item: playlist,
       title: title,
       subtitle: playlist['track_count'] == null
@@ -1127,6 +1138,8 @@ class _SearchScreenState extends State<SearchScreen> {
     required String actionLabel,
     required IconData actionIcon,
     required VoidCallback onAction,
+    bool busy = false,
+    bool showStateLabel = true,
   }) {
     final m = context.metrics;
     final scale = MediaQuery.textScalerOf(context).scale(1.0);
@@ -1157,21 +1170,31 @@ class _SearchScreenState extends State<SearchScreen> {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Espacio reservado y alineado en todas las filas de resultados.
-              _LocalStatusSlot(trackId: _trackIdOf(item)),
-              Semantics(
-                button: true,
-                label: actionLabel,
-                child: IconButton(
-                  tooltip: actionLabel,
-                  onPressed: onAction,
-                  icon: Icon(actionIcon),
-                  color: context.colors.primary,
-                  style: IconButton.styleFrom(
-                    minimumSize: Size(m.touchTarget, m.touchTarget),
+              // Estado legible de un vistazo: punto + etiqueta textual.
+              _LocalStatusSlot(
+                trackId: _trackIdOf(item),
+                showLabel: showStateLabel,
+              ),
+              if (busy)
+                const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                Semantics(
+                  button: true,
+                  label: actionLabel,
+                  child: IconButton(
+                    tooltip: actionLabel,
+                    onPressed: onAction,
+                    icon: Icon(actionIcon),
+                    color: context.colors.primary,
+                    style: IconButton.styleFrom(
+                      minimumSize: Size(m.touchTarget, m.touchTarget),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
           onTap: onTap,
@@ -1313,9 +1336,13 @@ class _TrackCollectionSheet extends StatelessWidget {
 /// Hueco fijo para el punto de estado: el espacio se reserva aunque el índice
 /// no esté disponible, para que todos los dots queden en la misma columna.
 class _LocalStatusSlot extends StatefulWidget {
-  const _LocalStatusSlot({required this.trackId});
+  const _LocalStatusSlot({required this.trackId, this.showLabel = false});
 
   final String trackId;
+
+  /// Con etiqueta textual («Local»/«Descargando…»/«Sin descargar») junto al
+  /// punto, para que el estado se lea sin adivinar el color.
+  final bool showLabel;
 
   @override
   State<_LocalStatusSlot> createState() => _LocalStatusSlotState();
@@ -1330,7 +1357,12 @@ class _LocalStatusSlotState extends State<_LocalStatusSlot> {
   void initState() {
     super.initState();
     _status = _readStatus();
+    spoolProgress.addListener(_onSpoolChanged);
     unawaited(_listen());
+  }
+
+  void _onSpoolChanged() {
+    if (mounted) setState(() {});
   }
 
   /// `LocalLibrary.statusOf` deriva de `LocalLibraryIndex.factsOf`
@@ -1359,6 +1391,7 @@ class _LocalStatusSlotState extends State<_LocalStatusSlot> {
 
   @override
   void dispose() {
+    spoolProgress.removeListener(_onSpoolChanged);
     unawaited(_subscription?.cancel());
     super.dispose();
   }
@@ -1366,20 +1399,50 @@ class _LocalStatusSlotState extends State<_LocalStatusSlot> {
   @override
   Widget build(BuildContext context) {
     final m = context.metrics;
-    return SizedBox(
-      width: m.sm,
-      height: m.sm,
-      child: Center(
-        child: FutureBuilder<LocalTrackStatus>(
-          future: _status,
-          initialData: LocalTrackStatus.missing,
-          builder: (context, snapshot) => LocalStatusDot(
-            status: snapshot.data ?? LocalTrackStatus.missing,
-            trackId: widget.trackId,
-            size: m.grid,
-          ),
-        ),
-      ),
+    final spool = spoolProgress.value;
+    final isSpoolingThis = spool != null &&
+        (selectedTrack.value?['id']?.toString() ?? '') == widget.trackId &&
+        widget.trackId.isNotEmpty;
+    return FutureBuilder<LocalTrackStatus>(
+      future: _status,
+      initialData: LocalTrackStatus.missing,
+      builder: (context, snapshot) {
+        final status = isSpoolingThis
+            ? LocalTrackStatus.importing
+            : (snapshot.data ?? LocalTrackStatus.missing);
+        final dot = LocalStatusDot(
+          status: status,
+          trackId: widget.trackId,
+          size: m.grid,
+        );
+        if (!widget.showLabel) {
+          return SizedBox(width: m.sm, height: m.sm, child: Center(child: dot));
+        }
+        final label = isSpoolingThis
+            ? 'Descargando ${(spool * 100).round()} %'
+            : switch (status) {
+                LocalTrackStatus.available => 'Local',
+                LocalTrackStatus.importing => 'Descargando…',
+                LocalTrackStatus.missing => 'Sin descargar',
+              };
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            dot,
+            SizedBox(width: m.xxs),
+            Text(
+              label,
+              style: context.type.labelSmall?.copyWith(
+                color: status == LocalTrackStatus.available
+                    ? context.colors.primary
+                    : status == LocalTrackStatus.importing
+                        ? context.colors.tertiary
+                        : context.colors.onSurfaceVariant,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
