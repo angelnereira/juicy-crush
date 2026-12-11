@@ -902,6 +902,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   /// Lee la instantánea de métricas del API local-first. Sin red, el API
   /// devuelve `current: null` y los chips muestran sólo las cifras que ya
   /// existen en la biblioteca local; nunca se inventan valores.
+  bool _metricsRefreshing = false;
+  String? _metricsRefreshForId;
+
   Future<void> _loadMetrics() async {
     final id = _id;
     if (id.isEmpty) {
@@ -917,6 +920,27 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             ? Map<String, dynamic>.from(current)
             : <String, dynamic>{};
       });
+      // Frescura honesta sin martillear: si no hay cifra o la última
+      // consulta supera la hora, se piden métricas nuevas y se recarga.
+      final fetchedAt = current is Map
+          ? (current['fetched_at'] as num?)?.toInt()
+          : null;
+      final nowSecs = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final stale = fetchedAt == null || nowSecs - fetchedAt > 3600;
+      if (stale && !_metricsRefreshing && _metricsRefreshForId != id) {
+        _metricsRefreshing = true;
+        _metricsRefreshForId = id;
+        unawaited(() async {
+          try {
+            await widget.settings.api.refreshMetrics(ids: <String>[id]);
+          } catch (_) {
+            // Sin motor/caída de fuente: se quedan las cifras locales.
+          } finally {
+            _metricsRefreshing = false;
+          }
+          if (mounted && id == _id) unawaited(_loadMetrics());
+        }());
+      }
     } catch (_) {
       // Sin métricas remotas se conservan las cifras locales, si las hay.
     }

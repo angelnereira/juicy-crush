@@ -6,17 +6,15 @@ import 'playlist_detail_screen.dart';
 import 'new_releases_screen.dart';
 import '../app_state.dart';
 import '../download_notifications.dart';
-import '../local_audio.dart' show spoolProgress;
-import '../data/library_index.dart' show LocalLibraryIndex, LocalTrackStatusEvent;
+import '../data/library_index.dart' show LocalLibraryIndex;
 import '../data/search.dart' show MetadataField, MetadataHit, searchMetadata;
 import '../data/db/database.dart' show LocalDatabase;
-import '../local_library.dart' show LocalLibrary, LocalTrackStatus;
 import '../theme.dart';
 import '../widgets/appearance.dart';
 import '../widgets/juicy_artwork.dart';
 import '../widgets/filter_sheet.dart';
+import '../widgets/home_cards.dart';
 import '../widgets/juicy_chip_rail.dart';
-import '../widgets/local_status_dot.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
 
@@ -868,7 +866,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       ),
                     ),
                   ),
-                  _LocalStatusSlot(trackId: _trackIdOf(item)),
+                  LocalStatusDotSlot(trackId: _trackIdOf(item)),
                 ],
               ),
               Text(
@@ -1166,7 +1164,7 @@ class _SearchScreenState extends State<SearchScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               // Estado legible de un vistazo: punto + etiqueta textual.
-              _LocalStatusSlot(
+              LocalStatusDotSlot(
                 trackId: _trackIdOf(item),
                 showLabel: showStateLabel,
               ),
@@ -1305,7 +1303,7 @@ class _TrackCollectionSheet extends StatelessWidget {
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                _LocalStatusSlot(trackId: _trackIdOf(track)),
+                                LocalStatusDotSlot(trackId: _trackIdOf(track)),
                                 const Icon(Icons.play_arrow),
                               ],
                             ),
@@ -1330,114 +1328,3 @@ class _TrackCollectionSheet extends StatelessWidget {
 
 /// Hueco fijo para el punto de estado: el espacio se reserva aunque el índice
 /// no esté disponible, para que todos los dots queden en la misma columna.
-class _LocalStatusSlot extends StatefulWidget {
-  const _LocalStatusSlot({required this.trackId, this.showLabel = false});
-
-  final String trackId;
-
-  /// Con etiqueta textual («Local»/«Descargando…»/«Sin descargar») junto al
-  /// punto, para que el estado se lea sin adivinar el color.
-  final bool showLabel;
-
-  @override
-  State<_LocalStatusSlot> createState() => _LocalStatusSlotState();
-}
-
-class _LocalStatusSlotState extends State<_LocalStatusSlot> {
-  final LocalLibrary _library = LocalLibrary();
-  StreamSubscription<LocalTrackStatusEvent>? _subscription;
-  Future<LocalTrackStatus>? _status;
-
-  @override
-  void initState() {
-    super.initState();
-    _status = _readStatus();
-    spoolProgress.addListener(_onSpoolChanged);
-    unawaited(_listen());
-  }
-
-  void _onSpoolChanged() {
-    if (mounted) setState(() {});
-  }
-
-  /// `LocalLibrary.statusOf` deriva de `LocalLibraryIndex.factsOf`
-  /// (`downloaded_file`, `source_ref`, `jobs`). Ante cualquier fallo: `missing`.
-  Future<LocalTrackStatus> _readStatus() async {
-    if (widget.trackId.isEmpty) return LocalTrackStatus.missing;
-    try {
-      return await _library.statusOf(widget.trackId);
-    } catch (_) {
-      return LocalTrackStatus.missing;
-    }
-  }
-
-  /// El punto se actualiza cuando cambia el estado de ESA pista, sin sondeo.
-  Future<void> _listen() async {
-    try {
-      final index = await LocalLibraryIndex.instance();
-      _subscription = index.statusChanges.listen((event) {
-        if (!mounted || event.trackId != widget.trackId) return;
-        setState(() => _status = _readStatus());
-      });
-    } catch (_) {
-      // Sin índice el punto permanece en `missing`.
-    }
-  }
-
-  @override
-  void dispose() {
-    spoolProgress.removeListener(_onSpoolChanged);
-    unawaited(_subscription?.cancel());
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final m = context.metrics;
-    final spool = spoolProgress.value;
-    final isSpoolingThis = spool != null &&
-        (selectedTrack.value?['id']?.toString() ?? '') == widget.trackId &&
-        widget.trackId.isNotEmpty;
-    return FutureBuilder<LocalTrackStatus>(
-      future: _status,
-      initialData: LocalTrackStatus.missing,
-      builder: (context, snapshot) {
-        final status = isSpoolingThis
-            ? LocalTrackStatus.importing
-            : (snapshot.data ?? LocalTrackStatus.missing);
-        final dot = LocalStatusDot(
-          status: status,
-          trackId: widget.trackId,
-          size: m.grid,
-        );
-        if (!widget.showLabel) {
-          return SizedBox(width: m.sm, height: m.sm, child: Center(child: dot));
-        }
-        final label = isSpoolingThis
-            ? 'Descargando ${(spool * 100).round()} %'
-            : switch (status) {
-                LocalTrackStatus.available => 'Local',
-                LocalTrackStatus.importing => 'Descargando…',
-                LocalTrackStatus.missing => 'Sin descargar',
-              };
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            dot,
-            SizedBox(width: m.xxs),
-            Text(
-              label,
-              style: context.type.labelSmall?.copyWith(
-                color: status == LocalTrackStatus.available
-                    ? context.colors.primary
-                    : status == LocalTrackStatus.importing
-                        ? context.colors.tertiary
-                        : context.colors.onSurfaceVariant,
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}

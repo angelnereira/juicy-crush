@@ -55,9 +55,12 @@ class FakeMainPlayer implements MainPlayerPort {
     emit(PlayerState(false, ProcessingState.ready));
   }
 
+  Map<String, String>? lastStreamHeaders;
+
   @override
-  Future<void> setUri(Uri uri) async {
+  Future<void> setUri(Uri uri, {Map<String, String>? headers}) async {
     streamCalls++;
+    lastStreamHeaders = headers;
     lastStreamUri = uri;
     if (failSetUri) throw StateError('buffer simulado');
     emit(PlayerState(false, ProcessingState.ready));

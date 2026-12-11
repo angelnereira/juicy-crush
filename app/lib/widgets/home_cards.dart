@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../data/library_index.dart' show LocalLibraryIndex;
+import '../local_audio.dart' show spoolProgress;
 import '../local_library.dart';
 import '../theme.dart';
 import 'juicy_artwork.dart';
 import 'juicy_chip_rail.dart';
 import 'local_status_dot.dart';
+import 'selected_track.dart';
 
 String homeTitle(Map<String, dynamic> item, {String fallback = 'Sin título'}) {
   final title = item['title']?.toString().trim() ?? '';
@@ -67,7 +69,10 @@ String? homeArtworkUrl(Map<String, dynamic> item) {
 /// (`41M plays` para la lista de pistas, `1.4K views` para las tarjetas).
 /// Un conteo ausente o cero no inventa cifras: devuelve `null`.
 String? _compactCount(Map<String, dynamic> item, String unit) {
-  final raw = item['view_count'];
+  // El motor anida el conteo en `metrics.view_count`; el fallback local lo
+  // trae plano. Se lee primero el plano y luego el anidado.
+  final metrics = item['metrics'] as Map?;
+  final raw = item['view_count'] ?? metrics?['view_count'];
   final count = raw is num
       ? raw
       : num.tryParse(raw?.toString().replaceAll(',', '').trim() ?? '');
@@ -93,7 +98,8 @@ String? homeCompactViewsLabel(Map<String, dynamic> item) =>
     _compactCount(item, 'views');
 
 String? homeViewsLabel(Map<String, dynamic> item) {
-  final raw = item['view_count'];
+  final metrics = item['metrics'] as Map?;
+  final raw = item['view_count'] ?? metrics?['view_count'];
   final count = raw is num
       ? raw
       : num.tryParse(raw?.toString().replaceAll(',', '').trim() ?? '');
@@ -162,11 +168,17 @@ class LocalStatusDotSlot extends StatefulWidget {
     required this.trackId,
     this.size,
     this.alignment = Alignment.center,
+    this.showLabel = false,
   });
 
   final String trackId;
   final double? size;
   final AlignmentGeometry alignment;
+
+  /// Punto + etiqueta textual legible («Local»/«Descargando…»/«Sin
+  /// descargar»); si esta pista es la que se esta bufando, muestra el
+  /// «Descargando N %» real del spool.
+  final bool showLabel;
 
   @override
   State<LocalStatusDotSlot> createState() => _LocalStatusDotSlotState();
@@ -180,8 +192,14 @@ class _LocalStatusDotSlotState extends State<LocalStatusDotSlot> {
   void initState() {
     super.initState();
     _facts = LocalTrackStatusFacts(trackId: widget.trackId);
+    spoolProgress.addListener(_onExternalChange);
+    selectedTrack.addListener(_onExternalChange);
     unawaited(_refresh());
     unawaited(_subscribe());
+  }
+
+  void _onExternalChange() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -195,6 +213,8 @@ class _LocalStatusDotSlotState extends State<LocalStatusDotSlot> {
 
   @override
   void dispose() {
+    spoolProgress.removeListener(_onExternalChange);
+    selectedTrack.removeListener(_onExternalChange);
     _subscription?.cancel();
     super.dispose();
   }
@@ -232,18 +252,48 @@ class _LocalStatusDotSlotState extends State<LocalStatusDotSlot> {
   @override
   Widget build(BuildContext context) {
     final m = context.metrics;
-    return SizedBox(
-      width: m.sm,
-      height: m.sm,
-      child: Align(
-        alignment: widget.alignment,
-        child: LocalStatusDot(
-          status: localTrackStatus(_facts),
-          trackId: widget.trackId,
-          size: widget.size,
-          tooltip: false,
+    final spool = spoolProgress.value;
+    final spoolingThis = spool != null &&
+        widget.trackId.isNotEmpty &&
+        (selectedTrack.value?['id']?.toString() ?? '') == widget.trackId;
+    final status =
+        spoolingThis ? LocalTrackStatus.importing : localTrackStatus(_facts);
+    final dot = LocalStatusDot(
+      status: status,
+      trackId: widget.trackId,
+      size: widget.size,
+      tooltip: false,
+    );
+    if (!widget.showLabel) {
+      return SizedBox(
+        width: m.sm,
+        height: m.sm,
+        child: Align(alignment: widget.alignment, child: dot),
+      );
+    }
+    final label = spoolingThis
+        ? 'Descargando ${(spool * 100).round()} %'
+        : switch (status) {
+            LocalTrackStatus.available => 'Local',
+            LocalTrackStatus.importing => 'Descargando…',
+            LocalTrackStatus.missing => 'Sin descargar',
+          };
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        dot,
+        SizedBox(width: m.xxs),
+        Text(
+          label,
+          style: context.type.labelSmall?.copyWith(
+            color: status == LocalTrackStatus.available
+                ? context.colors.primary
+                : status == LocalTrackStatus.importing
+                    ? context.colors.tertiary
+                    : context.colors.onSurfaceVariant,
+          ),
         ),
-      ),
+      ],
     );
   }
 }

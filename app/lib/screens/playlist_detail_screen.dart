@@ -202,6 +202,14 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   void initState() {
     super.initState();
     _tracks = _maps(widget.playlist['tracks']);
+    // Autosync de metadatos (sin audio): al abrir una playlist con fuente
+    // YouTube se aplica el orden remoto conservando ediciones locales.
+    final sourceUrl = widget.playlist['source_url']?.toString() ??
+        widget.playlist['url']?.toString() ??
+        '';
+    if (sourceUrl.contains('youtube')) {
+      unawaited(_syncPlaylist());
+    }
   }
 
   /// Sin callback, «play» sólo publica la selección: jamás descarga audio.

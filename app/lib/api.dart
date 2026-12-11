@@ -328,10 +328,6 @@ class JuicyApi {
   Future<Map<String, dynamic>> cancelJob(String id) =>
       _postJson('/jobs/$id/cancel', null, accepted: true);
 
-  /// Reanuda sólo los ítems faltantes.
-  Future<Map<String, dynamic>> resumeJob(String id) =>
-      _postJson('/jobs/$id/resume', null, accepted: true);
-
   Future<Map<String, dynamic>> files({String? dir}) async {
     try {
       return await _getJson('/files', dir == null || dir.isEmpty ? null : {'dir': dir});
@@ -480,7 +476,7 @@ class JuicyApi {
   Future<Map<String, dynamic>> refreshMetrics({List<String>? ids}) {
     final body = <String, dynamic>{};
     if (ids != null && ids.isNotEmpty) body['ids'] = ids;
-    return _postJson('/metrics/refresh', body);
+    return _postJson('/metrics/refresh', body, timeout: const Duration(seconds: 120));
   }
 
   Future<Map<String, dynamic>> trackMetrics(String id) async {
@@ -603,7 +599,7 @@ class JuicyApi {
     final body = <String, dynamic>{'url': url};
     if (title != null && title.trim().isNotEmpty) body['title'] = title.trim();
     try {
-      return await _postJson('/playlists/import', body);
+      return await _postJson('/playlists/import', body, timeout: const Duration(seconds: 90));
     } catch (e) {
       _remember(e, 'al importar la playlist');
       final result = url.contains('list=')
@@ -621,7 +617,11 @@ class JuicyApi {
   }
 
   Future<Map<String, dynamic>> syncPlaylist(String id) =>
-      _postJson('/playlists/${Uri.encodeComponent(id)}/sync', null);
+      _postJson(
+        '/playlists/${Uri.encodeComponent(id)}/sync',
+        null,
+        timeout: const Duration(seconds: 90),
+      );
 
   Future<Map<String, dynamic>> search(String query) async {
     try {
@@ -728,6 +728,12 @@ class JuicyApi {
     }
   }
 
+  /// URI + cabeceras para reproducir en streaming un archivo del motor
+  /// (`GET /file` con Range): ExoPlayer bufa progresivamente y suena sin
+  /// esperar la descarga completa. El Bearer va en cabecera, nunca en la URL.
+  Future<(Uri, Map<String, String>)> serverFileStream(String serverPath) async =>
+      (_uri('/file', {'path': serverPath}), await _headers(json: false));
+
   Future<File> downloadAudioFile(String serverPath, String localName) async {
     final docs = await getApplicationDocumentsDirectory();
     final dir = Directory('${docs.path}/juicy-crush/offline');
@@ -781,7 +787,7 @@ class JuicyApi {
     final body = <String, dynamic>{'url': url};
     if (title != null && title.isNotEmpty) body['title'] = title;
     try {
-      return await _postJson('/tracks/import-url', body);
+      return await _postJson('/tracks/import-url', body, timeout: const Duration(seconds: 90));
     } catch (e) {
       _remember(e, 'al importar el enlace');
       final video = await _youtube.video(url);

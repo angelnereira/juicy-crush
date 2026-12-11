@@ -199,10 +199,11 @@ String _subscriberLabel(List<Map<String, dynamic>> tracks) {
       }
     }
   }
-  final views = tracks.fold<num>(
-    0,
-    (sum, track) => sum + (_asNum(track['view_count']) ?? 0),
-  );
+  final views = tracks.fold<num>(0, (sum, track) {
+    final metrics = track['metrics'] as Map?;
+    return sum +
+        (_asNum(track['view_count']) ?? _asNum(metrics?['view_count']) ?? 0);
+  });
   if (views <= 0) return '';
   final estimate = views / 1000;
   return '${_formatCount(estimate < 1000 ? 1000 : estimate)} subscribers (est.)';

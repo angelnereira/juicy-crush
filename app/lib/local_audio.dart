@@ -333,9 +333,20 @@ typedef StreamSpooler = Future<String> Function(
   String destination,
 );
 
+/// URI progresiva de un archivo del motor (el servidor ya no «descarga
+/// primero»: ExoPlayer bufa por rangos y suena al instante).
+typedef ServerStreamFetcher = Future<(Uri, Map<String, String>)> Function(
+  String serverPath,
+);
+
 /// Fuente resuelta: ya está en disco, así que nunca debe volver a descargarse.
 class AudioSourceResolution {
-  const AudioSourceResolution(this.path, this.kind, {this.streamUri});
+  const AudioSourceResolution(
+    this.path,
+    this.kind, {
+    this.streamUri,
+    this.streamHeaders,
+  });
 
   /// Ruta local cuando [kind] no es streaming; vacía en modo buffer.
   final String path;
@@ -343,6 +354,9 @@ class AudioSourceResolution {
 
   /// URI temporal para reproducción en buffer (nunca se persiste).
   final Uri? streamUri;
+
+  /// Cabeceras del stream (Bearer del motor cuando la URI es `/file`).
+  final Map<String, String>? streamHeaders;
 
   bool get isStream => streamUri != null;
   bool get isDegraded => kind == AudioSourceKind.title;
@@ -372,6 +386,7 @@ class AudioSourceResolver {
     required this.downloadServer,
     this.streamManifest,
     this.streamSpooler,
+    this.serverStream,
     this.manifestTimeout = const Duration(seconds: 25),
     AudioFileProbe? probe,
     this.trackInfoTimeout = const Duration(seconds: 12),
@@ -392,6 +407,10 @@ class AudioSourceResolver {
 
   /// Spool temporal cuando el manifiesto URI falla o no abre.
   final StreamSpooler? streamSpooler;
+
+  /// Stream progresivo del motor para copias ya en la biblioteca. Nulo en
+  /// pruebas/offline: se conserva la descarga completa como respaldo.
+  final ServerStreamFetcher? serverStream;
 
   /// Progreso real del spool (bytes/total). Lo fija `LocalAudio`, único dueño
   /// de la notificación: nunca lo inventa el resolvedor.
@@ -503,6 +522,21 @@ class AudioSourceResolver {
         if (chosen == null) throw AudioFailure.notFound(trackId: id);
         final serverPath = chosen;
         if (serverPath.isEmpty) throw AudioFailure.notFound(trackId: id);
+        final serverStreamer = serverStream;
+        if (serverStreamer != null) {
+          try {
+            final (streamUri, streamHeaders) =
+                await serverStreamer(serverPath).timeout(probeTimeout);
+            return AudioSourceResolution(
+              serverPath,
+              AudioSourceKind.streaming,
+              streamUri: streamUri,
+              streamHeaders: streamHeaders,
+            );
+          } catch (_) {
+            // Sin URI progresiva utilizable: descarga completa abajo.
+          }
+        }
         final name = juicyAudioFileName(id);
         final downloaded = await _downloadFromServer(serverPath, name, id);
         if (!_valid(downloaded)) {
@@ -580,6 +614,15 @@ class AudioSourceResolver {
       trackId: id,
     );
   }
+
+  /// Descarga con reintentos/timeouts del resolver (misma política que la
+  /// ruta servidor normal), para no descargar a pelo desde `_startAt`.
+  Future<String> downloadServerFile(
+    String serverPath,
+    String name,
+    String trackId,
+  ) =>
+      _downloadFromServer(serverPath, name, trackId);
 
   Future<String> _downloadFromServer(
     String serverPath,
@@ -693,7 +736,7 @@ abstract class MainPlayerPort {
   Future<void> setFilePath(String path);
 
   /// Buffer en memoria: la fuente es una URI temporal, sin archivo.
-  Future<void> setUri(Uri uri);
+  Future<void> setUri(Uri uri, {Map<String, String>? headers});
   Future<void> play();
   Future<void> pause();
   Future<void> seek(Duration position);
@@ -727,8 +770,8 @@ class JustAudioMainPlayer implements MainPlayerPort {
   }
 
   @override
-  Future<void> setUri(Uri uri) async {
-    await _player.setAudioSource(AudioSource.uri(uri));
+  Future<void> setUri(Uri uri, {Map<String, String>? headers}) async {
+    await _player.setAudioSource(AudioSource.uri(uri, headers: headers));
   }
 
   @override
@@ -1289,8 +1332,31 @@ class LocalAudio {
         target,
         id,
         generation,
+        headers: resolution.streamHeaders,
       );
       if (opened || _isStale(generation)) return;
+      if (resolution.path.isNotEmpty) {
+        // El stream del motor no abrió: copia completa a caché y a sonar.
+        try {
+          final downloaded = await resolver.downloadServerFile(
+            resolution.path,
+            juicyAudioFileName(id),
+            id,
+          );
+          if (!_isStale(generation) && _fileValid(File(downloaded))) {
+            await _openAndPlay(
+              File(downloaded),
+              target,
+              AudioSourceKind.server,
+              id,
+              generation,
+            );
+            return;
+          }
+        } catch (_) {
+          // Se cae al spool honesto de abajo.
+        }
+      }
       await _spoolAndPlay(track, target, id, generation);
       return;
     }
@@ -1309,10 +1375,11 @@ class LocalAudio {
     Uri uri,
     int target,
     String id,
-    int generation,
-  ) async {
+    int generation, {
+    Map<String, String>? headers,
+  }) async {
     try {
-      await _player.setUri(uri).timeout(openTimeout);
+      await _player.setUri(uri, headers: headers).timeout(openTimeout);
     } catch (_) {
       return false;
     }
@@ -1573,6 +1640,7 @@ class LocalAudio {
           engine.close();
         }
       },
+      serverStream: (serverPath) => settings.api.serverFileStream(serverPath),
       streamSpooler: (urlOrId, destination) async {
         final engine = LocalYouTube();
         try {

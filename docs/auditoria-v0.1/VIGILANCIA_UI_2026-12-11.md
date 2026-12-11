@@ -73,3 +73,10 @@ lote; lo pendiente queda para lotes siguientes con test por hallazgo.
 
 - Barrido completo: 0 colores/`fontSize` literales fuera de `tokens.g.dart` (fuente generada); radios restantes tokenizados. Sin nombres/fechas/conteos de demo en `app/lib`.
 - Investigacion pub.dev: `animations`, `flutter_animate`, `rive`, `lottie`, `easy_refresh`, `shimmer`, `skeletonizer` no superan el sistema actual (tokens + transiciones propias) o son incompatibles. Unica adopcion: `cached_network_image ^4.1.1` solo en `JuicyArtwork` (fades a cero, memCache por DPR, degradado intacto debajo); goldens y tests en host Linux verdes.
+
+## Parches de la auditoria de sync/charts (2026-12-11, v0.11.9)
+
+- Charts: fuentes en paralelo y metadatos por pista en paralelo acotado (6) con timeout por video; nunca se cachea un resultado vacio. Pendiente: leer Drift (latestEntries) en ChartsScreen y dar charts al motor embebido (hoy config sin charts -> /charts vacio).
+- Sync/import: timeouts Dart dedicados (90 s import/sync, 120 s metricas) alineados con extract/pacing del servidor; import-url en Rust ahora append+dedupe en 'Hallados online' (antes sustituia). Re-import sigue append-only (sync es el que aplica orden/remociones).
+- Metadatos: lectores de view_count leen tambien metrics.view_count anidado; refresco de metricas en NowPlaying acotado una vez por pista y sesión (sin bucle si falla).
+- Servidor: el fallback de stream usa la descarga con reintentos del resolver (downloadServerFile), no una llamada directa.

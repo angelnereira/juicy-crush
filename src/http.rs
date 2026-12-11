@@ -3094,6 +3094,33 @@ async fn import_url_track(
     }
     found.id = Some("online:finds".into());
     found.title = Some("Hallados online".into());
+    // Append + dedupe como el fallback Dart: importar no debe sustituir los
+    // hallados previos (upsert reemplaza la playlist entera).
+    {
+        let data = st.store.snapshot().await;
+        if let Some(existing) = data.playlists.get("online:finds") {
+            let known: std::collections::HashSet<&str> =
+                existing.tracks.iter().map(|t| t.id.as_str()).collect();
+            found.tracks.retain(|t| !known.contains(t.id.as_str()));
+            let mut merged: Vec<crate::model::Track> = existing
+                .tracks
+                .iter()
+                .enumerate()
+                .map(|(i, t)| crate::model::Track {
+                    index: i + 1,
+                    id: t.id.clone(),
+                    title: t.title.clone(),
+                    url: t.url.clone(),
+                    channel: t.channel.clone(),
+                    duration_secs: t.duration_secs,
+                    thumbnail: None,
+                    published_at: t.published_at.clone(),
+                })
+                .collect();
+            merged.extend(found.tracks);
+            found.tracks = merged;
+        }
+    }
     st.store
         .upsert_playlist(&found)
         .await

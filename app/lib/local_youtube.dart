@@ -698,34 +698,38 @@ class LocalYouTube {
         now.difference(fetchedAt) < const Duration(minutes: 15)) {
       return cached;
     }
-    final out = <Map<String, dynamic>>[];
-    for (final source in chartSources) {
-      try {
-        // Timeout por fuente: un endpoint colgado no puede dejar el
-        // spinner de Charts/Tendencias girando para siempre.
-        final playlist = await this
-            .playlist(source['url']!)
-            .timeout(const Duration(seconds: 15));
-        final raw = playlist['tracks'];
-        final tracks = <Map<String, dynamic>>[];
-        if (raw is List) {
-          for (var i = 0; i < raw.length && i < 50; i++) {
-            final track = Map<String, dynamic>.from(raw[i] as Map);
-            tracks.add(<String, dynamic>{...track, 'rank': i + 1});
+    // Fuentes en paralelo con timeout por fuente: antes, secuencial, una
+    // lista lenta bloqueaba a la otra y el spinner no resolvía nunca.
+    final results = await Future.wait(
+      chartSources.map((source) async {
+        try {
+          final playlist = await this
+              .playlist(source['url']!)
+              .timeout(const Duration(seconds: 15));
+          final raw = playlist['tracks'];
+          final tracks = <Map<String, dynamic>>[];
+          if (raw is List) {
+            for (var i = 0; i < raw.length && i < 50; i++) {
+              final track = Map<String, dynamic>.from(raw[i] as Map);
+              tracks.add(<String, dynamic>{...track, 'rank': i + 1});
+            }
           }
+          return <String, dynamic>{
+            ...source,
+            'fetched_at': now.millisecondsSinceEpoch ~/ 1000,
+            'tracks': tracks,
+          };
+        } catch (_) {
+          // Una lista caída no vacía las demás; la pantalla lo dice si van todas.
+          return null;
         }
-        out.add(<String, dynamic>{
-          ...source,
-          'fetched_at': now.millisecondsSinceEpoch ~/ 1000,
-          'tracks': tracks,
-        });
-      } catch (_) {
-        // Una lista caída no vacía las demás; la pantalla lo dice si van todas.
-        continue;
-      }
+      }),
+    );
+    final out = results.whereType<Map<String, dynamic>>().toList();
+    if (out.isNotEmpty) {
+      _chartsCache = out;
+      _chartsFetchedAt = now;
     }
-    _chartsCache = out;
-    _chartsFetchedAt = now;
     return out;
   }
 
@@ -785,37 +789,55 @@ class LocalYouTube {
 
     final tracks = <Map<String, dynamic>>[];
     final warnings = <String>[];
-    for (var i = 0; i < ids.length; i++) {
-      final videoId = ids[i];
-      String title = 'Pista ${i + 1}';
-      String? channel;
-      int? duration;
-      String? publishedAt;
-      int? viewCount;
-      try {
-        final video = await _yt.videos.get(VideoId(videoId));
-        title = video.title;
-        channel = video.author;
-        duration = video.duration?.inSeconds;
-        publishedAt = video.uploadDate?.toIso8601String().substring(0, 10);
-        viewCount = video.engagement.viewCount;
-      } catch (error) {
-        // Recuperación documentada: un vídeo sin metadata no invalida la
-        // playlist; se conserva el título sintético y se reporta el aviso.
-        warnings.add('metadata de $videoId no disponible: ${error.runtimeType}');
+    // Metadatos por vídeo en paralelo acotado (6): antes, secuencial, una
+    // playlist de 50 tardaba minutos en el peor caso. Orden conservado.
+    for (var base = 0; base < ids.length; base += 6) {
+      final batch = ids.skip(base).take(6).toList();
+      final fetched = await Future.wait(
+        batch.map((videoId) async {
+          try {
+            final video = await _yt.videos
+                .get(VideoId(videoId))
+                .timeout(const Duration(seconds: 10));
+            return (videoId, video, null);
+          } catch (error) {
+            return (videoId, null, error);
+          }
+        }),
+      );
+      for (final (videoId, video, error) in fetched) {
+        final i = ids.indexOf(videoId);
+        var title = 'Pista ${i + 1}';
+        String? channel;
+        int? duration;
+        String? publishedAt;
+        int? viewCount;
+        if (video != null) {
+          title = video.title;
+          channel = video.author;
+          duration = video.duration?.inSeconds;
+          publishedAt = video.uploadDate?.toIso8601String().substring(0, 10);
+          viewCount = video.engagement.viewCount;
+        } else {
+          // Recuperación documentada: un vídeo sin metadata no invalida la
+          // playlist; se conserva el título sintético y se reporta el aviso.
+          warnings.add(
+            'metadata de $videoId no disponible: ${error.runtimeType}',
+          );
+        }
+        tracks.add({
+          'id': videoId,
+          'title': title,
+          'channel': channel,
+          'media_type': isSongAuthor(channel) ? 'song' : 'video',
+          'is_song': isSongAuthor(channel),
+          'url': 'https://www.youtube.com/watch?v=$videoId',
+          'duration_secs': duration,
+          'published_at': publishedAt,
+          'view_count': viewCount,
+          'thumbnail': 'https://img.youtube.com/vi/$videoId/hqdefault.jpg',
+        });
       }
-      tracks.add({
-        'id': videoId,
-        'title': title,
-        'channel': channel,
-        'media_type': isSongAuthor(channel) ? 'song' : 'video',
-        'is_song': isSongAuthor(channel),
-        'url': 'https://www.youtube.com/watch?v=$videoId',
-        'duration_secs': duration,
-        'published_at': publishedAt,
-        'view_count': viewCount,
-        'thumbnail': 'https://img.youtube.com/vi/$videoId/hqdefault.jpg',
-      });
     }
     return {
       'id': id,
