@@ -49,3 +49,12 @@ lote; lo pendiente queda para lotes siguientes con test por hallazgo.
 3. Importación por enlace con progreso en notificaciones (hoy referencia, sin descarga de audio).
 4. Segundo back desde el mini-player (salida controlada) y primer back con hoja abierta.
 5. Que «Preparando audio…» ya no aparece mientras suena (regresión del lote actual).
+
+## Aplicado en lote paralelo (2026-12-11, v0.11.6)
+
+- B4: versión real generada (`appVersion (appBuild)`) en Ajustes.
+- M1: campana de Inicio abre Novedades (antes icono inerte).
+- M3: «Música nueva en tu biblioteca» honesto, sin chevron decorativo ni semántica de vídeo para audio.
+- M13/H7: merge `{..._track, ...info}` corregido; BPM vacío se omite (nunca 120); picker de audio real por defecto en «Importar audio».
+- M12: la pestaña Descargas reproduce el archivo (`id = path` + `localPath`).
+- Pendientes reordenados: H4 (detalle inertes), H6 (nav en rutas pushed), M2 (filtros/mic), M5-M9, M11, M14, M15, B1-B3, B5.

@@ -10,6 +10,7 @@ library;
 
 import 'dart:async' show StreamSubscription, unawaited;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -207,11 +208,10 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
     _notes.text = _text(_track, const ['notes']);
   }
 
-  int _draftBpm() {
+  int? _draftBpm() {
     final raw = _bpm.text.trim();
-    final parsed = int.tryParse(raw) ?? double.tryParse(raw)?.round();
-    final previous = _track['bpm'];
-    return parsed ?? (previous is num ? previous.round() : 120);
+    if (raw.isEmpty) return null;
+    return int.tryParse(raw) ?? double.tryParse(raw)?.round();
   }
 
   /// Estado honesto del chip: señales del índice Drift, o las que trae
@@ -259,7 +259,7 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
     if (_id.isEmpty) return _track;
     try {
       final info = await widget.api.trackInfo(_id);
-      return <String, dynamic>{...info, ..._track};
+      return <String, dynamic>{..._track, ...info};
     } catch (_) {
       // Sin motor local: se conserva el estado que ya tenemos en la hoja.
       return _track;
@@ -272,7 +272,7 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
       final info = await widget.api.trackInfo(_id);
       if (!mounted) return;
       setState(() {
-        _track = <String, dynamic>{...info, ..._track};
+        _track = <String, dynamic>{..._track, ...info};
         _statusFuture = _readLocalStatus();
       });
       _resetForm();
@@ -362,8 +362,12 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
     if (_id.isEmpty) {
       throw StateError('Esta pista aún no tiene identificador.');
     }
+    final draftBpm = _draftBpm();
     final patch = <String, dynamic>{
-      ...buildDetailsPatch(bpm: _draftBpm(), key: _key.text),
+      if (draftBpm != null)
+        ...buildDetailsPatch(bpm: draftBpm, key: _key.text)
+      else
+        'musical_key': _key.text.trim().isEmpty ? null : _key.text.trim(),
       'title': _title.text.trim(),
       'artist': _artist.text.trim(),
       'genre': _genre.text.trim(),
@@ -418,12 +422,12 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
   /// Importación explícita y autorizada: el usuario elige un archivo suyo y
   /// `importLocalFile` pide el grant antes de copiarlo. Nunca YouTube (ADR-00Y).
   Future<_ActionOutcome> _importAudio() async {
-    final picker = widget.pickAudioFile;
-    if (picker == null) {
-      return const _ActionOutcome(
-        'Elige un archivo tuyo desde la biblioteca para añadirlo a esta pista.',
-      );
-    }
+    // Picker real por defecto: pedir un archivo de audio del usuario.
+    final picker = widget.pickAudioFile ??
+        () async {
+          final result = await FilePicker.pickFiles(type: FileType.audio);
+          return result.isEmpty ? null : result.first.path;
+        };
     final path = await picker();
     if (path == null || path.trim().isEmpty) {
       return const _ActionOutcome('Importación cancelada.');

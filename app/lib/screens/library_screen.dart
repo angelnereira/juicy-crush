@@ -2482,9 +2482,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Map<String, dynamic> _trackForFile(RemoteFile file) =>
       _trackFromFile(file) ??
       <String, dynamic>{
-        'id': '',
+        'id': file.path,
         'title': _fileTitle(file),
         'path': file.path,
+        'localPath': file.path,
         'url': file.path,
         'downloaded': true,
       };

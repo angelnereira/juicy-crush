@@ -10,6 +10,7 @@ import '../local_share_server.dart';
 import '../theme.dart';
 import '../data/quality_option.dart';
 import '../widgets/appearance.dart';
+import '../version.dart';
 import '../widgets/quality_selector.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -22,7 +23,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  static const _version = '1.0.0 (1)';
+  static const _version = '$appVersion ($appBuild)';
 
   String _theme = 'dark';
   String _quality = 'max';

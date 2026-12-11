@@ -1,3 +1,4 @@
+import 'new_releases_screen.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -625,14 +626,23 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: m.grid),
-            child: Semantics(
-              label: 'Notificaciones',
-              child: Icon(
+          Semantics(
+            button: true,
+            label: 'Novedades de tu biblioteca',
+            child: IconButton(
+              tooltip: 'Novedades',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => NewReleasesScreen(settings: widget.settings),
+                ),
+              ),
+              icon: Icon(
                 Icons.notifications_none_rounded,
                 size: m.lg,
                 color: scheme.onSurface,
+              ),
+              style: IconButton.styleFrom(
+                minimumSize: Size(m.touchTarget, m.touchTarget),
               ),
             ),
           ),

@@ -260,7 +260,7 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
-  /// Pistas de la biblioteca local para «New music videos»
+  /// Pistas de la biblioteca local para «Música nueva en tu biblioteca»
   /// cuando no hay historial ni resultados online. No toca la búsqueda online.
   Future<void> _loadLocalTracks() async {
     try {
@@ -618,19 +618,13 @@ class _SearchScreenState extends State<SearchScreen> {
         SizedBox(height: m.lg),
         Row(
           children: [
-            Expanded(child: _heading('New music videos')),
+            Expanded(child: _heading('Música nueva en tu biblioteca')),
             if (_videosLoading && _videoItems.isEmpty)
               const SizedBox(
                 width: 20,
                 height: 20,
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
-            ExcludeSemantics(
-              child: Icon(
-                Icons.chevron_right,
-                color: context.colors.onSurfaceVariant,
-              ),
-            ),
           ],
         ),
         SizedBox(height: m.xs),
@@ -829,7 +823,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final title = item['title']?.toString() ?? 'Sin título';
     return Semantics(
       button: true,
-      label: 'Reproducir vídeo $title de ${_artistOf(item)}',
+      label: 'Reproducir $title de ${_artistOf(item)}',
       child: SizedBox(
         width: 156,
         child: InkWell(

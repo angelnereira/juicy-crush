@@ -24,7 +24,8 @@ void main() {
     expect(search, contains('Type to search'));
     expect(search, contains('Icons.tune'));
     expect(search, contains('NewReleasesScreen'));
-    expect(search, contains('New music videos'));
+    expect(search, contains('Música nueva en tu biblioteca'));
+    expect(search, isNot(contains('Reproducir vídeo')));
     expect(search, contains('Tendencias y tops'));
     expect(search, isNot(contains('juicy_search_recent_v2')));
   });
