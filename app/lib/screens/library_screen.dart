@@ -1697,7 +1697,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       await _load();
       _message('Referencia guardada en Hallados online (sin descarga de audio)');
     } catch (e) {
-      await DownloadNotifications.showDone(ok: false);
+      await DownloadNotifications.showDone(
+        ok: false,
+        body: 'Revisa tu conexión e inténtalo otra vez.',
+      );
       _fail(e);
     } finally {
       if (mounted) setState(() => _progress = null);

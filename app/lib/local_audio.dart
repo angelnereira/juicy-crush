@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'analysis/audio_analyzer.dart';
@@ -28,6 +29,21 @@ export 'local_youtube.dart'
         DownloadManifest,
         FileByteSink,
         ManifestFetcher;
+
+/// Causa legible de un fallo del búfer temporal, sin URLs ni detalles
+/// internos: es lo que ve el usuario en la notificación de error.
+String spoolFailureReason(Object error) {
+  if (error is TimeoutException) {
+    return 'La descarga tardó demasiado. Revisa tu conexión e inténtalo otra vez.';
+  }
+  if (error is SocketException || error is http.ClientException) {
+    return 'Sin conexión con YouTube ahora. Revisa tu red e inténtalo otra vez.';
+  }
+  if (error is ArgumentError) {
+    return 'YouTube no entregó el audio de esta pista ahora. Inténtalo otra vez.';
+  }
+  return 'No pudimos preparar esta canción. Inténtalo otra vez.';
+}
 
 /// Progreso real del búfer temporal (0..1) mientras se descarga para sonar.
 /// Lo alimenta el único dueño del spool y lo pinta el mini-player global:
@@ -577,6 +593,7 @@ class AudioSourceResolver {
         percent: 0,
       );
       var ok = false;
+      var failureBody = 'El audio temporal no quedó válido. Inténtalo otra vez.';
       try {
         final dest =
             '$cacheDirectory/stream-buffer/${juicyAudioFileName(id).replaceAll('.mp3', '.audio')}';
@@ -585,11 +602,15 @@ class AudioSourceResolver {
           ok = true;
           return AudioSourceResolution(spooled, AudioSourceKind.streaming);
         }
-      } catch (_) {
+      } catch (error) {
+        failureBody = spoolFailureReason(error);
         // Sin spool: se cae al error honesto de abajo.
       } finally {
         spoolProgress.value = null;
-        await DownloadNotifications.showDone(ok: ok);
+        await DownloadNotifications.showDone(
+          ok: ok,
+          body: ok ? (track['title']?.toString() ?? id) : failureBody,
+        );
       }
       streamFailed = true;
     }
@@ -1436,6 +1457,7 @@ class LocalAudio {
       percent: 0,
     );
     var ok = false;
+    var failureBody = 'No pudimos abrir el audio descargado. Inténtalo otra vez.';
     try {
       final destination = await _bufferDestination(targetRef);
       final path =
@@ -1456,13 +1478,17 @@ class LocalAudio {
         id,
         generation,
       );
-    } catch (_) {
+    } catch (error) {
+      failureBody = spoolFailureReason(error);
       if (!_isStale(generation)) {
         _emitFailure(AudioFailure.openFailed(trackId: id));
       }
     } finally {
       spoolProgress.value = null;
-      await DownloadNotifications.showDone(ok: ok);
+      await DownloadNotifications.showDone(
+        ok: ok,
+        body: ok ? (track['title']?.toString() ?? id) : failureBody,
+      );
     }
   }
 

@@ -1,5 +1,7 @@
 library;
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:juicy_crush_app/local_audio.dart';
 
@@ -70,6 +72,25 @@ void main() {
     expect(player.positionValue, const Duration(seconds: 10));
 
     await audio.dispose();
+  });
+
+  test('la causa del fallo del spool se lee sin detalles internos', () {
+    expect(
+      spoolFailureReason(TimeoutException('x')),
+      contains('tardó demasiado'),
+    );
+    expect(
+      spoolFailureReason(ArgumentError('No host specified in URI https://x')),
+      contains('no entregó el audio'),
+    );
+    expect(
+      spoolFailureReason(StateError('boom')),
+      contains('No pudimos preparar'),
+    );
+    expect(
+      spoolFailureReason(ArgumentError('No host specified in URI https://x')),
+      isNot(contains('example')),
+    );
   });
 
   test('si la URI directa no abre, el spool temporal reproduce', () async {
