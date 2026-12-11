@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'analysis/audio_analyzer.dart';
@@ -27,6 +28,11 @@ export 'local_youtube.dart'
         DownloadManifest,
         FileByteSink,
         ManifestFetcher;
+
+/// Progreso real del búfer temporal (0..1) mientras se descarga para sonar.
+/// Lo alimenta el único dueño del spool y lo pinta el mini-player global:
+/// el usuario ve cuánto falta sin abrir la canción. Nulo = sin descarga.
+final ValueNotifier<double?> spoolProgress = ValueNotifier<double?>(null);
 
 /// Modo de repetición de la cola de reproducción.
 enum AudioRepeatMode {
@@ -548,6 +554,7 @@ class AudioSourceResolver {
       } catch (_) {
         // Sin spool: se cae al error honesto de abajo.
       } finally {
+        spoolProgress.value = null;
         await DownloadNotifications.showDone(ok: ok);
       }
       streamFailed = true;
@@ -1386,6 +1393,7 @@ class LocalAudio {
         _emitFailure(AudioFailure.openFailed(trackId: id));
       }
     } finally {
+      spoolProgress.value = null;
       await DownloadNotifications.showDone(ok: ok);
     }
   }
@@ -1407,6 +1415,7 @@ class LocalAudio {
   /// Único dueño del progreso de descarga: convierte bytes reales en %.
   void _reportSpoolProgress(int done, int total) {
     if (total <= 0) return;
+    spoolProgress.value = (done / total).clamp(0.0, 1.0);
     final percent = (done * 100 / total).clamp(0, 100).round();
     unawaited(
       DownloadNotifications.showProgress(

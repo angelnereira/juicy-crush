@@ -9,7 +9,6 @@ import '../theme.dart';
 import '../widgets/home_cards.dart';
 import '../widgets/juicy_artwork.dart';
 import '../widgets/juicy_chip_rail.dart';
-import '../widgets/mini_player.dart';
 import '../widgets/open_settings.dart';
 import '../widgets/selected_track.dart';
 import '../widgets/track_options_sheet.dart';
@@ -435,12 +434,11 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    final currentId = selectedTrack.value?['id']?.toString() ?? '';
-    final alreadyPlaying =
-        currentId == prepared['id']?.toString() && miniPlayerPlaying.value;
+    // Una sola vía para sonar (la misma que Búsqueda y Biblioteca):
+    // selección + petición inmediata; el reproductor deduplica si ya suena.
     selectTrack(prepared);
+    requestPlayback(prepared);
     widget.onOpenNowPlaying?.call();
-    if (!alreadyPlaying) miniPlayerToggle.value?.call();
   }
 
   void _message(String text) {

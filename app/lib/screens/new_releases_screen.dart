@@ -20,6 +20,7 @@ import '../widgets/juicy_artwork.dart';
 import '../widgets/local_status_dot.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
+import 'playlist_detail_screen.dart';
 
 class NewReleasesScreen extends StatefulWidget {
   const NewReleasesScreen({super.key, required this.settings});
@@ -190,13 +191,22 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
     final title = featured == null ? 'Sin playlist destacada' : _titleOf(featured);
     return Semantics(
       button: true,
-      label: 'Reproducir $title',
+      label: featured == null ? title : 'Abrir $title',
       child: Material(
         color: context.colors.surfaceContainerLow,
         borderRadius: BorderRadius.circular(context.metrics.cardRadius),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () {},
+          onTap: featured == null
+              ? null
+              : () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => PlaylistDetailScreen(
+                        settings: widget.settings,
+                        playlist: featured,
+                      ),
+                    ),
+                  ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -254,7 +264,13 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
         final track = _tracks[index];
         return SizedBox(
           width: 148,
-          child: Column(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(m.cardRadius),
+            onTap: () {
+              selectTrack(track);
+              requestPlayback(track);
+            },
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Stack(
@@ -325,6 +341,7 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
                 ),
               ),
             ],
+            ),
           ),
         );
       },

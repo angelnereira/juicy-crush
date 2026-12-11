@@ -7,6 +7,7 @@ import 'app_state.dart';
 import 'audio_handler.dart';
 import 'design/design.dart';
 import 'download_notifications.dart';
+import 'local_audio.dart' show spoolProgress;
 import 'local_engine.dart';
 import 'theme.dart';
 import 'screens/home_screen.dart';
@@ -228,10 +229,15 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
             return ValueListenableBuilder<double>(
               valueListenable: miniPlayerProgress,
               builder: (context, progress, _) {
-                return JuicyMiniPlayer(
-                  track: view,
-                  playing: playing,
-                  progress: progress,
+                return ValueListenableBuilder<double?>(
+                  valueListenable: spoolProgress,
+                  builder: (context, spool, _) => JuicyMiniPlayer(
+                    track: view,
+                    playing: playing,
+                    progress: progress,
+                    downloadLabel: spool == null
+                        ? null
+                        : 'Descargando ${(spool * 100).round()} %',
                   onToggle: () {
                     final toggle = miniPlayerToggle.value;
                     if (toggle != null) {
@@ -253,7 +259,8 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                     if (previous != null) previous();
                   },
                   onExpand: _openNowPlaying,
-                  statusDot: LocalStatusDotSlot(trackId: id),
+                    statusDot: LocalStatusDotSlot(trackId: id),
+                  ),
                 );
               },
             );

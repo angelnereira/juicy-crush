@@ -18,6 +18,7 @@ class JuicyMiniPlayer extends StatelessWidget {
     this.onNext,
     this.onPrevious,
     this.statusDot,
+    this.downloadLabel,
     this.loading = false,
     this.offline = false,
   });
@@ -39,6 +40,9 @@ class JuicyMiniPlayer extends StatelessWidget {
   /// superficie con la señal real del índice local. Visible sin abrir la
   /// canción; si es null, el mini-player no muestra marca alguna.
   final Widget? statusDot;
+
+  /// «Descargando N %» mientras el búfer temporal se llena; null en reposo.
+  final String? downloadLabel;
   final bool loading;
   final bool offline;
 
@@ -178,6 +182,18 @@ class JuicyMiniPlayer extends StatelessWidget {
                                                 color: scheme.onSurfaceVariant,
                                               ),
                                         ),
+                                        if (downloadLabel != null)
+                                          Text(
+                                            downloadLabel!,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  color: scheme.primary,
+                                                ),
+                                          ),
                                       ],
                                     ),
                                   ),
