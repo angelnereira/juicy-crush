@@ -95,9 +95,17 @@ class _ScreenTransport extends JuicyTransport {
 /// Pantalla «Ahora suena». Los cues viven aquí; el dial de BPM/key está en
 /// la hoja modal «Editar detalles».
 class NowPlayingScreen extends StatefulWidget {
-  const NowPlayingScreen({super.key, required this.settings});
+  const NowPlayingScreen({
+    super.key,
+    required this.settings,
+    this.onCollapse,
+  });
 
   final AppSettings settings;
+
+  /// Cierre solicitado por el chevron o el swipe-down. Si no se inyecta
+  /// (pantalla aislada en tests), se mantiene el fallback histórico.
+  final VoidCallback? onCollapse;
 
   @override
   State<NowPlayingScreen> createState() => _NowPlayingScreenState();
@@ -1024,8 +1032,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   String get _queueTitle => _id.isEmpty ? 'Tu Mix' : '$_title Mix';
 
   void _collapse() {
-    // En la app, `PopScope` de main.dart cierra la capa «Ahora suena»; como
-    // pantalla independiente no hay ruta que cerrar y `maybePop` es inocuo.
+    final callback = widget.onCollapse;
+    if (callback != null) {
+      callback();
+      return;
+    }
+    // Pantalla aislada (tests/capturas): no hay ruta de app que cerrar.
     unawaited(Navigator.of(context).maybePop());
   }
 

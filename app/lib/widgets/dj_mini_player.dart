@@ -106,6 +106,7 @@ class JuicyMiniPlayer extends StatelessWidget {
                           label: 'Abrir ahora suena: $title',
                           hint: 'Toca para abrir la pantalla de reproducción',
                           child: InkWell(
+                            key: const Key('mini-player-open'),
                             onTap: onExpand,
                             child: Padding(
                               padding: EdgeInsets.symmetric(

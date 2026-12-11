@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app_state.dart';
 import 'audio_handler.dart';
 import 'design/design.dart';
 import 'download_notifications.dart';
 import 'local_engine.dart';
+import 'theme.dart';
 import 'screens/home_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/now_playing_screen.dart';
@@ -116,18 +120,62 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin {
   int _index = 0;
   bool _showNowPlaying = false;
+
+  /// Un único controlador gira la capa «Ahora suena» y la barra inferior:
+  /// nunca se desmonta el reproductor, porque es dueño del audio en background.
+  late final AnimationController _playerController;
+  late final Animation<Offset> _playerOffset;
+  late final Animation<double> _playerFade;
+  late final Animation<double> _navSize;
+
+  @override
+  void initState() {
+    super.initState();
+    _playerController = AnimationController(
+      vsync: this,
+      duration: AppMotion.medium,
+    );
+    _playerOffset = Tween<Offset>(
+      begin: const Offset(0, 1),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(parent: _playerController, curve: AppMotion.easeOutCubic),
+    );
+    _playerFade = CurvedAnimation(
+      parent: _playerController,
+      curve: AppMotion.easeInOutCubic,
+    );
+    // La barra inferior crece cuando el reproductor se contrae y viceversa.
+    _navSize = ReverseAnimation(_playerController);
+  }
+
+  @override
+  void dispose() {
+    _playerController.dispose();
+    super.dispose();
+  }
 
   void _openNowPlaying() {
     if (!mounted || _showNowPlaying) return;
     setState(() => _showNowPlaying = true);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _playerController.value = 1;
+    } else {
+      unawaited(_playerController.forward());
+    }
   }
 
   void _closeNowPlaying() {
     if (!mounted || !_showNowPlaying) return;
     setState(() => _showNowPlaying = false);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _playerController.value = 0;
+    } else {
+      unawaited(_playerController.reverse());
+    }
   }
 
   Duration _durationOf(Map<String, dynamic>? track) {
@@ -213,15 +261,25 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: !_showNowPlaying,
+      // El back nunca decide por el estado en el instante del gesto: siempre
+      // se resuelve aquí. Así el predictive-back no puede cerrar la Activity
+      // mientras «Ahora suena» se está contrayendo.
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _showNowPlaying) _closeNowPlaying();
+        if (didPop) return;
+        if (_showNowPlaying) {
+          _closeNowPlaying();
+          return;
+        }
+        // Salida controlada desde la ruta raíz (no un pop implícito).
+        unawaited(SystemNavigator.pop());
       },
       child: Scaffold(
         body: Stack(
+          clipBehavior: Clip.hardEdge,
           children: <Widget>[
             IndexedStack(
-              index: _showNowPlaying ? 3 : _index,
+              index: _index,
               children: <Widget>[
                 HomeScreen(
                   settings: widget.settings,
@@ -229,49 +287,72 @@ class _HomePageState extends State<HomePage> {
                 ),
                 SearchScreen(settings: widget.settings),
                 LibraryScreen(settings: widget.settings),
-                NowPlayingScreen(settings: widget.settings),
               ],
             ),
-            if (_showNowPlaying)
-              Positioned(
-                top: 0,
-                right: 4,
-                child: SafeArea(
-                  bottom: false,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Semantics(
-                      button: true,
-                      label: 'Cerrar ahora suena',
-                      child: IconButton.filledTonal(
-                        tooltip: 'Cerrar ahora suena',
-                        onPressed: _closeNowPlaying,
-                        icon: const Icon(Icons.expand_more_rounded),
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size.square(48),
+            SlideTransition(
+              key: Key('now-playing-layer'),
+              position: _playerOffset,
+              child: FadeTransition(
+                opacity: _playerFade,
+                child: IgnorePointer(
+                  ignoring: !_showNowPlaying,
+                  child: NowPlayingScreen(
+                    settings: widget.settings,
+                    onCollapse: _closeNowPlaying,
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 0,
+              right: 4,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: FadeTransition(
+                    opacity: _playerFade,
+                    child: IgnorePointer(
+                      ignoring: !_showNowPlaying,
+                      child: Semantics(
+                        button: true,
+                        label: 'Cerrar ahora suena',
+                        child: IconButton.filledTonal(
+                          tooltip: 'Cerrar ahora suena',
+                          onPressed: _closeNowPlaying,
+                          icon: const Icon(Icons.expand_more_rounded),
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(48),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
+            ),
           ],
         ),
-        bottomNavigationBar: _showNowPlaying
-            ? null
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  _globalMiniPlayer(),
-                  JuicyNav(
-                    selectedIndex: _index,
-                    onDestinationSelected: (index) {
-                      JuicyHaptics.selection();
-                      setState(() => _index = index);
-                    },
-                  ),
-                ],
-              ),
+        bottomNavigationBar: SizeTransition(
+          sizeFactor: _navSize,
+          alignment: Alignment.bottomLeft,
+          child: IgnorePointer(
+            ignoring: _showNowPlaying,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                _globalMiniPlayer(),
+                JuicyNav(
+                  selectedIndex: _index,
+                  onDestinationSelected: (index) {
+                    JuicyHaptics.selection();
+                    setState(() => _index = index);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

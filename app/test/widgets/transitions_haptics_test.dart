@@ -14,7 +14,7 @@ import 'package:juicy_crush_app/widgets/juicy_haptics.dart';
 
 void main() {
   group('transiciones del tema', () {
-    testWidgets('Android usa predictive-back y el resto fade-forwards', (tester) async {
+    testWidgets('todas las plataformas usan transiciones sin predictive-back', (tester) async {
       late PageTransitionsTheme transitions;
       await tester.pumpWidget(
         MaterialApp(
@@ -29,7 +29,7 @@ void main() {
       );
       expect(
         transitions.builders[TargetPlatform.android],
-        isA<PredictiveBackPageTransitionsBuilder>(),
+        isA<FadeForwardsPageTransitionsBuilder>(),
       );
       expect(
         transitions.builders[TargetPlatform.linux],
