@@ -1,9 +1,5 @@
 import 'dart:async';
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../api.dart';
 import 'charts_screen.dart';
 import 'playlist_detail_screen.dart';
@@ -82,11 +78,10 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> {
-  static const _recentStorageKey = 'juicy_search_recent_v2';
-
   final _controller = TextEditingController();
   final _focus = FocusNode();
   Timer? _debounce;
+  Future<Map<String, dynamic>>? _chartsFuture;
   int _searchGeneration = 0;
 
   bool _loading = false;
@@ -101,21 +96,10 @@ class _SearchScreenState extends State<SearchScreen> {
   List<Map<String, dynamic>> _tracks = const [];
   List<Map<String, dynamic>> _tags = const [];
   List<Map<String, dynamic>> _videos = const [];
-  List<Map<String, dynamic>> _recent = const [];
   List<Map<String, dynamic>> _localTracks = const [];
   List<MetadataHit> _metadataHits = const [];
 
   String get _query => _controller.text.trim();
-
-  bool get _hasRecentHistory => _recent.isNotEmpty;
-
-  /// Sólo el historial real guardado por el usuario. Sin historial no se
-  /// inventan consultas: las pistas locales alimentan los tres tiles de
-  /// imagen y la fila «New music videos».
-  List<Map<String, dynamic>> get _recentItems => _recent;
-
-  List<Map<String, dynamic>> get _recentArtwork =>
-      _localTracks.take(3).toList();
 
   /// La biblioteca local manda; los resultados online son el fallback cuando
   /// todavía no hay pistas locales cargadas.
@@ -134,7 +118,6 @@ class _SearchScreenState extends State<SearchScreen> {
   void initState() {
     super.initState();
     widget.settings.addListener(_onSettingsChanged);
-    _loadRecent();
     _loadVideos();
     _loadLocalTracks();
   }
@@ -169,7 +152,7 @@ class _SearchScreenState extends State<SearchScreen> {
           .whereType<Map<String, dynamic>>()
           .toList();
 
-  Future<void> _search({bool remember = false}) async {
+  Future<void> _search() async {
     final generation = ++_searchGeneration;
     _debounce?.cancel();
     final query = _query;
@@ -250,7 +233,6 @@ class _SearchScreenState extends State<SearchScreen> {
           : 'YouTube no está disponible ahora. Inténtalo de nuevo.';
       _loading = false;
     });
-    if (remember) unawaited(_rememberSearch(query));
   }
 
   Future<void> _loadVideos() async {
@@ -260,7 +242,7 @@ class _SearchScreenState extends State<SearchScreen> {
     });
     try {
       final data = await widget.settings.api.onlineSearch(
-        'new music videos 2026',
+        'new music videos',
       );
       if (!mounted) return;
       setState(() => _videos = _maps(data['results']).take(12).toList());
@@ -275,7 +257,7 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
-  /// Pistas de la biblioteca local para «Recent searches» y «New music videos»
+  /// Pistas de la biblioteca local para «New music videos»
   /// cuando no hay historial ni resultados online. No toca la búsqueda online.
   Future<void> _loadLocalTracks() async {
     try {
@@ -306,104 +288,9 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
-  Future<void> _loadRecent() async {
-    try {
-      final preferences = await SharedPreferences.getInstance();
-      final raw = preferences.getString(_recentStorageKey);
-      if (raw == null || raw.isEmpty) return;
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return;
-      final items = decoded
-          .whereType<Map>()
-          .map(
-            (item) => item.map((key, value) => MapEntry(key.toString(), value)),
-          )
-          .take(8)
-          .toList();
-      if (mounted) setState(() => _recent = items);
-    } catch (_) {
-      // Las búsquedas recientes son opcionales; la búsqueda sigue disponible.
-    }
-  }
-
-  Future<void> _saveRecent() async {
-    try {
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setString(_recentStorageKey, jsonEncode(_recent));
-    } catch (_) {
-      // No se muestra un falso estado de persistencia si el almacenamiento falla.
-    }
-  }
-
-  Future<void> _rememberSearch(String query) async {
-    final first = _tracks.isNotEmpty
-        ? _tracks.first
-        : _onlineResults.isNotEmpty
-        ? _onlineResults.first
-        : null;
-    final item = <String, dynamic>{
-      'query': query,
-      'title': query,
-      'artist': first == null
-          ? 'Búsqueda reciente'
-          : '${first['title'] ?? 'Resultado'} · ${_artistOf(first)}',
-      'thumbnail': first == null ? '' : _artworkOf(first),
-    };
-    await _addRecent(item, key: query.toLowerCase());
-  }
-
-  Future<void> _rememberTrack(Map<String, dynamic> track) async {
-    final id =
-        (track['id'] ?? track['url'] ?? track['title'])?.toString() ?? '';
-    await _addRecent(<String, dynamic>{
-      ...track,
-      'query': '',
-      'artist': _artistOf(track),
-    }, key: id.toLowerCase());
-  }
-
-  Future<void> _addRecent(
-    Map<String, dynamic> item, {
-    required String key,
-  }) async {
-    if (!mounted) return;
-    final next = _recent.where((recent) {
-      final recentKey =
-          (recent['query']?.toString().isNotEmpty == true
-                  ? recent['query']
-                  : recent['id'] ?? recent['url'] ?? recent['title'])
-              ?.toString()
-              .toLowerCase();
-      return recentKey != key;
-    }).toList();
-    next.insert(0, item);
-    setState(() => _recent = next.take(8).toList());
-    await _saveRecent();
-  }
-
-  void _openRecent(Map<String, dynamic> item) {
-    final query = item['query']?.toString().trim() ?? '';
-    if (query.isNotEmpty) {
-      _controller.text = query;
-      _controller.selection = TextSelection.collapsed(offset: query.length);
-      _search();
-      return;
-    }
-    final track = Map<String, dynamic>.from(item)..remove('query');
-    selectTrack(track);
-    requestPlayback(track);
-    _focus.unfocus();
-  }
-
-  void _removeRecent(Map<String, dynamic> item) {
-    setState(() => _recent = _recent.where((entry) => entry != item).toList());
-    unawaited(_saveRecent());
-  }
-
   void _selectOnline(Map<String, dynamic> item) {
     selectTrack(item);
     requestPlayback(item);
-    unawaited(_rememberTrack(item));
     _focus.unfocus();
   }
 
@@ -438,7 +325,6 @@ class _SearchScreenState extends State<SearchScreen> {
         onSelected: (track) {
           selectTrack(track);
           requestPlayback(track);
-          unawaited(_rememberTrack(track));
         },
       ),
     );
@@ -457,7 +343,6 @@ class _SearchScreenState extends State<SearchScreen> {
         onSelected: (track) {
           selectTrack(track);
           requestPlayback(track);
-          unawaited(_rememberTrack(track));
         },
       ),
     );
@@ -477,28 +362,8 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
-  /// La flecha `↗` rellena el campo con la consulta sin lanzar la búsqueda.
-  void _fillQuery(Map<String, dynamic> item) {
-    final query = (item['query'] ?? item['title'])?.toString().trim() ?? '';
-    if (query.isEmpty) {
-      _openRecent(item);
-      return;
-    }
-    _controller.text = query;
-    _controller.selection = TextSelection.collapsed(offset: query.length);
-    setState(() {});
-    _focus.requestFocus();
-  }
-
-  void _searchShortcut(String query) {
-    _controller.text = query;
-    _controller.selection = TextSelection.collapsed(offset: query.length);
-    _focus.unfocus();
-    _search(remember: true);
-  }
-
   Future<void> _refresh() =>
-      _query.isEmpty ? _loadVideos() : _search(remember: false);
+      _query.isEmpty ? _loadVideos() : _search();
 
   @override
   Widget build(BuildContext context) =>
@@ -564,7 +429,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       controller: _controller,
                       focusNode: _focus,
                       onChanged: _onChanged,
-                      onSubmitted: (_) => _search(remember: true),
+                      onSubmitted: (_) => _search(),
                       textInputAction: TextInputAction.search,
                       textCapitalization: TextCapitalization.none,
                       style: context.type.bodyLarge?.copyWith(
@@ -667,12 +532,7 @@ class _SearchScreenState extends State<SearchScreen> {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(m.md, m.xs, m.md, m.xl),
       children: [
-        _sectionLabel('Recent searches'),
-        SizedBox(height: m.xs),
-        _recentArtworkRow(),
-        SizedBox(height: m.sm),
-        for (final item in _recentItems)
-          _recentTile(item, removable: _hasRecentHistory),
+        _trendsSection(),
         SizedBox(height: m.md),
         SizedBox(
           height: m.touchTarget * 2 * scale.clamp(1.0, 1.6),
@@ -714,9 +574,15 @@ class _SearchScreenState extends State<SearchScreen> {
                   ),
                   SizedBox(width: m.xs),
                   _shortcut(
-                    'Moods & genres',
-                    Icons.mood_outlined,
-                    () => _searchShortcut('moods and genres'),
+                    'Top global',
+                    Icons.public,
+                    () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ChartsScreen(
+                          settings: widget.settings,
+                        ),
+                      ),
+                    ),
                     cardWidth,
                   ),
                 ],
@@ -748,7 +614,7 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  /// Etiqueta pequeña y gris de sección, como «Recent searches» en la captura.
+  /// Etiqueta pequeña y gris de sección, de descubrimiento.
   Widget _sectionLabel(String text) => Text(
     text,
     style: context.type.labelLarge?.copyWith(
@@ -756,70 +622,83 @@ class _SearchScreenState extends State<SearchScreen> {
     ),
   );
 
-  /// Tres tiles de imagen horizontales con su etiqueta, desde la biblioteca local.
-  Widget _recentArtworkRow() {
+  /// Descubrimiento real: listas públicas sin cuenta, con frecuencia, fecha y
+  /// `source_id` visibles. Nunca historial inventado ni tendencia calculada.
+  Widget _trendsSection() {
     final m = context.metrics;
-    final items = _recentArtwork;
-    if (items.isEmpty) return const SizedBox.shrink();
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = (constraints.maxWidth - 2 * m.xs) / 3;
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var i = 0; i < items.length; i++) ...[
-              if (i > 0) SizedBox(width: m.xs),
-              Expanded(child: _recentArtworkTile(items[i], width)),
-            ],
-          ],
-        );
-      },
+    _chartsFuture ??= widget.settings.api.publicCharts();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _sectionLabel('Tendencias y tops'),
+        SizedBox(height: m.xs),
+        FutureBuilder<Map<String, dynamic>>(
+          future: _chartsFuture,
+          builder: (context, snapshot) {
+            final charts =
+                (snapshot.data?['charts'] as List? ?? const <dynamic>[])
+                    .whereType<Map<String, dynamic>>()
+                    .toList();
+            if (charts.isEmpty) {
+              return Text(
+                snapshot.hasError
+                    ? 'Sin tendencias disponibles ahora'
+                    : 'Cargando tendencias…',
+                style: context.type.bodySmall?.copyWith(
+                  color: context.colors.onSurfaceVariant,
+                ),
+              );
+            }
+            return Column(
+              children: <Widget>[
+                for (final chart in charts.take(2))
+                  _chartCard(chart, snapshot.data?['fetched_at']),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 
-  Widget _recentArtworkTile(Map<String, dynamic> item, double width) {
+  Widget _chartCard(Map<String, dynamic> chart, dynamic fallbackFetchedAt) {
     final m = context.metrics;
-    final title = item['title']?.toString() ?? 'Sin título';
-    return Semantics(
-      button: true,
-      label: 'Reproducir $title de ${_artistOf(item)}',
-      child: InkWell(
-        onTap: () {
-          selectTrack(item);
-          requestPlayback(item);
-          unawaited(_rememberTrack(item));
-          _focus.unfocus();
-        },
-        borderRadius: BorderRadius.circular(m.cardRadius),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            JuicyArtwork(
-              url: _artworkOf(item),
-              size: width,
-              borderRadius: BorderRadius.circular(m.cardRadius),
-            ),
-            SizedBox(height: m.xxs),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.type.labelMedium?.copyWith(
-                      color: context.colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                _LocalStatusSlot(trackId: _trackIdOf(item)),
-              ],
-            ),
-          ],
+    final label = chart['label']?.toString() ?? 'Chart';
+    final frequency = chart['frequency']?.toString() ?? '';
+    final region = chart['region']?.toString() ?? '';
+    final url = chart['url']?.toString() ?? '';
+    final listId = Uri.tryParse(url)?.queryParameters['list'] ?? '';
+    final when = _consultedAt(chart['fetched_at'] ?? fallbackFetchedAt);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        minTileHeight: m.touchTarget,
+        leading: const Icon(Icons.bar_chart_rounded),
+        title: Text(label),
+        subtitle: Text(
+          <String>[
+            if (frequency.isNotEmpty) frequency,
+            if (region.isNotEmpty) region,
+            when,
+            if (listId.isNotEmpty) 'fuente: $listId',
+          ].join(' · '),
+          maxLines: 2,
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => ChartsScreen(settings: widget.settings),
+          ),
         ),
       ),
     );
+  }
+
+  String _consultedAt(dynamic value) {
+    final seconds = _asNum(value)?.toInt();
+    if (seconds == null || seconds <= 0) return 'sin fecha de consulta';
+    final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+    return 'consultado el ${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
   }
 
   Widget _videosBody() {
@@ -841,57 +720,6 @@ class _SearchScreenState extends State<SearchScreen> {
         itemCount: items.length,
         separatorBuilder: (_, _) => SizedBox(width: m.sm),
         itemBuilder: (context, index) => _videoCard(items[index]),
-      ),
-    );
-  }
-
-  Widget _recentTile(Map<String, dynamic> item, {bool removable = true}) {
-    final m = context.metrics;
-    final scale = MediaQuery.textScalerOf(context).scale(1.0);
-    final title = item['query']?.toString().isNotEmpty == true
-        ? item['query'].toString()
-        : (item['title']?.toString() ?? 'Búsqueda reciente');
-    return Semantics(
-      button: true,
-      label: 'Abrir búsqueda reciente $title',
-      child: ListTile(
-        contentPadding: EdgeInsets.zero,
-        dense: true,
-        minVerticalPadding: 0,
-        leading: ExcludeSemantics(
-          child: Icon(
-            Icons.history_rounded,
-            color: context.colors.onSurfaceVariant,
-          ),
-        ),
-        title: Text(
-          title,
-          maxLines: scale > 1.3 ? 2 : 1,
-          overflow: TextOverflow.ellipsis,
-          style: context.type.bodyLarge,
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Hueco fijo alineado: el punto no parte el título ni añade fila.
-            _LocalStatusSlot(trackId: _trackIdOf(item)),
-            Semantics(
-              button: true,
-              label: 'Completar la búsqueda $title',
-              child: IconButton(
-                tooltip: 'Completar la búsqueda',
-                onPressed: () => _fillQuery(item),
-                icon: const Icon(Icons.north_east_rounded),
-                color: context.colors.onSurfaceVariant,
-                style: IconButton.styleFrom(
-                  minimumSize: Size(m.touchTarget, m.touchTarget),
-                ),
-              ),
-            ),
-          ],
-        ),
-        onLongPress: removable ? () => _removeRecent(item) : null,
-        onTap: () => _openRecent(item),
       ),
     );
   }
@@ -1162,14 +990,12 @@ class _SearchScreenState extends State<SearchScreen> {
       onTap: () {
         selectTrack(track);
         requestPlayback(track);
-        unawaited(_rememberTrack(track));
       },
       actionLabel: 'Reproducir $title',
       actionIcon: Icons.play_circle_outline,
       onAction: () {
         selectTrack(track);
         requestPlayback(track);
-        unawaited(_rememberTrack(track));
       },
     );
   }
@@ -1188,14 +1014,12 @@ class _SearchScreenState extends State<SearchScreen> {
       onTap: () {
         selectTrack(track);
         requestPlayback(track);
-        unawaited(_rememberTrack(track));
       },
       actionLabel: 'Reproducir ${hit.title}',
       actionIcon: Icons.play_circle_outline,
       onAction: () {
         selectTrack(track);
         requestPlayback(track);
-        unawaited(_rememberTrack(track));
       },
     );
   }

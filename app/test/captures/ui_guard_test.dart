@@ -25,7 +25,8 @@ void main() {
     expect(search, contains('Icons.tune'));
     expect(search, contains('NewReleasesScreen'));
     expect(search, contains('New music videos'));
-    expect(search, contains('Recent searches'));
+    expect(search, contains('Tendencias y tops'));
+    expect(search, isNot(contains('juicy_search_recent_v2')));
   });
 
   test('Biblioteca usa chips oscuros y abre el detalle', () {

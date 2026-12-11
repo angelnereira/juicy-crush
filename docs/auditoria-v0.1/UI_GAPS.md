@@ -32,7 +32,7 @@ PNG resultantes en `app/test/captures/capturas/`: `01_home`, `02_search`,
 | 4 | Inicio | Portadas coloridas dominando cada tarjeta y Speed dial | Tarjetas totalmente oscuras, sin carátula | `JuicyArtwork` sin URL no pinta nada en las tarjetas grandes; hace falta placeholder con color |
 | 5 | Inicio | Mini-player persistente sobre la nav | Sólo aparece si hay pista seleccionada (`05_home_miniplayer` sí lo muestra) | Decisión previa: oculto sin pista. Mantener, pero asegurar que con pista sea idéntico |
 | 6 | Búsqueda | «Type to search» + micrófono + botón de filtros | Campo sin placeholder visible, con flecha atrás + micro | Falta placeholder legible y botón de filtros |
-| 7 | Búsqueda | «Recent searches» con miniaturas e historial | Encabezado y texto de vacío | Poblar con búsquedas/pistas recientes con carátula |
+| 7 | Búsqueda | «Recent searches» con miniaturas e historial | «Tendencias y tops» con listas públicas reales (frecuencia, fecha, `source_id`); se retiró el historial que se escribía al reproducir | Cambio intencional 2026-12-11: la etiqueta anterior era engañosa; no se inventan búsquedas |
 | 8 | Búsqueda | Fila «New music videos» con tarjetas | Encabezado y sección vacía | Poblar desde biblioteca local cuando no hay red |
 | 9 | Búsqueda | Categorías New releases / Charts / Moods & genres | 3 tarjetas, la tercera cortada | Ajustar ancho/scroll para que no se corte |
 | 10 | Biblioteca | Chips legibles sobre fondo oscuro | Chips blancos con texto gris clarísimo: contraste malo | Corregir colores de `ChoiceChip` |
