@@ -493,3 +493,43 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `src/http.rs`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.9 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.8`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `17223f6` refactor: consolidar estado unico y borrar logica/componentes fantasma
+- `38e171a` fix(sync): parches de la auditoria de charts/sync/metadatos y playback desde el motor
+- **Archivos tocados:**
+- `CHANGELOG.md`
+- `Cargo.toml`
+- `app/lib/api.dart`
+- `app/lib/app_state.dart`
+- `app/lib/data/library_index.dart`
+- `app/lib/local_audio.dart`
+- `app/lib/local_youtube.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/new_releases_screen.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/screens/playlist_detail_screen.dart`
+- `app/lib/screens/search_screen.dart`
+- `app/lib/screens/sets_screen.dart`
+- `app/lib/version.dart`
+- `app/lib/widgets/batch_action_bar.dart`
+- `app/lib/widgets/dj_collapsible_track_editor.dart`
+- `app/lib/widgets/dj_inline_banner.dart`
+- `app/lib/widgets/dj_job_queue_banner.dart`
+- `app/lib/widgets/dj_metric_chip.dart`
+- `app/lib/widgets/dj_track_row.dart`
+- `app/lib/widgets/dj_widgets.dart`
+- `app/lib/widgets/filter_sheet.dart`
+- `app/lib/widgets/home_cards.dart`
+- `app/lib/widgets/local_status_chip.dart`
+- `app/lib/widgets/mini_player.dart`
+- `app/lib/widgets/now_playing_overlay.dart`
+- `app/lib/widgets/set_timeline.dart`
+- `app/lib/widgets/track_options_sheet.dart`
+- `app/lib/widgets/waveform_strip.dart`
+- `app/lib/widgets/waveform_with_markers.dart`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+

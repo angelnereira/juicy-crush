@@ -81,7 +81,7 @@ lote; lo pendiente queda para lotes siguientes con test por hallazgo.
 - Metadatos: lectores de view_count leen tambien metrics.view_count anidado; refresco de metricas en NowPlaying acotado una vez por pista y sesión (sin bucle si falla).
 - Servidor: el fallback de stream usa la descarga con reintentos del resolver (downloadServerFile), no una llamada directa.
 
-## Consolidacion anti-fantasma (2026-12-11, v0.11.10)
+## Consolidacion anti-fantasma (2026-12-11, v0.11.9)
 
 - Estado de pista: un solo slot (`LocalStatusDotSlot` con etiqueta y fallback) y una sola derivacion (`derivedLocalTrackStatus`); borrados los lectores privados de Novedades y Detalle; `labelOf` y color de `importing` unificados (tertiary) entre punto y chip.
 - API: borrado el cluster sin callers (`health`, `list`, `job`, `cancelJob`, `jobEvents`+`_pollJob` y constantes SSE). `resumeJob` ya estaba retirado (410 en Rust).
