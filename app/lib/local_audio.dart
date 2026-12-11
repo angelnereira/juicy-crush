@@ -1255,6 +1255,7 @@ class LocalAudio {
       return;
     }
     final generation = ++_generation;
+    _pendingSeek = null;
     final target = index < 0
         ? 0
         : (index >= _queue.length ? _queue.length - 1 : index);
@@ -1693,6 +1694,11 @@ class LocalAudio {
       _emitState(AudioPlaybackState.paused);
       unawaited(_persistResume());
     }
+    final pending = _pendingSeek;
+    if (pending != null) {
+      _pendingSeek = null;
+      unawaited(seek(pending));
+    }
   }
 
   Future<void> _handleCompletion(int generation) async {
@@ -1816,9 +1822,17 @@ class LocalAudio {
 
   /// Mueve el cabezal sin propagar errores de plataforma si el archivo
   /// todavía no está listo; el aviso se publica con código `audio.openFailed`.
+  Duration? _pendingSeek;
+
   Future<void> seek(Duration position) async {
     if (_disposed) return;
-    if (_current == null) {
+    // En buffering el seek se guarda y se aplica al pasar a ready: pedirlo
+    // en loading lo traga just_audio en silencio (devuelve ok sin mover).
+    if (_playerState?.processingState == ProcessingState.loading) {
+      _pendingSeek = position;
+      return;
+    }
+    if (_current == null && _currentStream == null) {
       _emitNotice(AudioFailure(
         AudioErrorCode.audioOpenFailed,
         'Carga el audio antes de mover el cabezal.',

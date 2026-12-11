@@ -89,3 +89,8 @@ lote; lo pendiente queda para lotes siguientes con test por hallazgo.
 - Widgets/pantalla fantasma borrados con sus tests: `MiniPlayer` (clase), `JuicyNowPlayingOverlay`, `WaveformStrip`, `TrackRow`/`MetricChip`, `CollapsibleTrackEditor`/`InlineBanner`/`WaveformWithMarkers`, `BatchActionBar`, `SearchScopeRow`, `HomeSpeedDialGrid/Card`, barrel `dj_widgets`, `SetsScreen`+`SetTimeline` (dominio de sets puro se conserva).
 - `PlaylistDetailScreen`: eliminados los 10 callbacks que nadie pasaba; la pantalla es autonoma con defaults reales.
 - Sigue pendiente (documentado, no fantasma): `LocalDataApi` como contenedor de acceso a Drift (sus metodos batch/undo sin caller se revisan en lote propio), endpoints Rust sin uso Dart (analyze/recommendations/metadata) como superficie futura del motor, y renombrar playlist (endpoint).
+
+## Seek y Charts (2026-12-11, v0.11.10)
+
+- Seek roto en streaming: `LocalAudio.seek` exigía `_current` (archivo) y descartaba todo en streaming (`_currentStream`), aunque la UI habilitaba la barra. Ahora la guarda espeja `hasSource`; si el player aún carga (`loading`), el seek queda pendiente y se aplica al pasar a `ready`. La barra usa valor local durante el arrastre y un solo seek al soltar; el espectrograma también acepta arrastre horizontal. Test de regresión en streaming.
+- Charts vacío: el scrape HTML ya no encuentra videoIds (página cascarón con ytInitialData sin items) y `getVideos` devolvió lista vacía en host; `playlist()` ahora intenta primero la API de la librería (con fallback al scrape), las fuentes corren en paralelo con timeout de 30 s, y solo se cachea si llegan todas las fuentes. Reproducción del fallo en host: scrape sin IDs en ~1 s; verificación definitiva en dispositivo al reconectar.

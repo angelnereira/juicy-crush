@@ -636,6 +636,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     return (_position.inMilliseconds / total).clamp(0.0, 1.0);
   }
 
+  /// Valor pintado mientras se arrastra: el stream de posición no pelea
+  /// con el pulgar; el seek real va una sola vez al soltar.
+  double? _dragProgress;
+
   Future<void> _seekTo(double progress) async {
     final total = _effectiveDuration;
     if (!_audio.hasSource || total <= Duration.zero) return;
@@ -1600,8 +1604,19 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 '${_clock(total.inMilliseconds / 1000)}',
             enabled: canSeek,
             child: Slider(
-              value: _progress,
-              onChanged: canSeek ? (value) => unawaited(_seekTo(value)) : null,
+              value: _dragProgress ?? _progress,
+              onChangeStart: canSeek
+                  ? (value) => setState(() => _dragProgress = value)
+                  : null,
+              onChanged: canSeek
+                  ? (value) => setState(() => _dragProgress = value)
+                  : null,
+              onChangeEnd: canSeek
+                  ? (value) async {
+                      await _seekTo(value);
+                      if (mounted) setState(() => _dragProgress = null);
+                    }
+                  : null,
               activeColor: colors.onSurface,
               inactiveColor: colors.onSurface.withValues(alpha: 0.24),
             ),
@@ -1613,7 +1628,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
               Text(
-                _clock(_position.inMilliseconds / 1000),
+                _clock(
+                  (_dragProgress != null
+                          ? _dragProgress! * total.inMilliseconds
+                          : _position.inMilliseconds) /
+                      1000,
+                ),
                 style: context.type.labelLarge,
               ),
               Text(
@@ -1746,6 +1766,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTapDown: canSeek
+                        ? (details) {
+                            final box =
+                                waveContext.findRenderObject() as RenderBox?;
+                            if (box == null || box.size.width <= 0) return;
+                            unawaited(
+                              _seekTo(
+                                details.localPosition.dx / box.size.width,
+                              ),
+                            );
+                          }
+                        : null,
+                    onHorizontalDragUpdate: canSeek
                         ? (details) {
                             final box =
                                 waveContext.findRenderObject() as RenderBox?;

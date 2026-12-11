@@ -705,7 +705,7 @@ class LocalYouTube {
         try {
           final playlist = await this
               .playlist(source['url']!)
-              .timeout(const Duration(seconds: 15));
+              .timeout(const Duration(seconds: 30));
           final raw = playlist['tracks'];
           final tracks = <Map<String, dynamic>>[];
           if (raw is List) {
@@ -726,7 +726,7 @@ class LocalYouTube {
       }),
     );
     final out = results.whereType<Map<String, dynamic>>().toList();
-    if (out.isNotEmpty) {
+    if (out.length == chartSources.length) {
       _chartsCache = out;
       _chartsFetchedAt = now;
     }
@@ -756,12 +756,64 @@ class LocalYouTube {
     return out;
   }
 
+  /// Vía principal de playlist: API de la librería (`getVideos`), que trae
+  /// título/autor/duración/vistas sin una petición por pista y contempla
+  /// las listas de YouTube Music cuyo HTML inicial no embebe la lista.
+  /// Si devuelve vacío o falla, se conserva el scrape documental de abajo.
+  Future<List<Map<String, dynamic>>> _playlistViaApi(String playlistId) async {
+    final videos = await _yt.playlists
+        .getVideos(PlaylistId(playlistId))
+        .take(50)
+        .toList()
+        .timeout(const Duration(seconds: 25));
+    return videos.map((v) {
+      final isSong = isSongAuthor(v.author);
+      return <String, dynamic>{
+        'id': v.id.value,
+        'title': v.title,
+        'channel': v.author,
+        'media_type': isSong ? 'song' : 'video',
+        'is_song': isSong,
+        'url': 'https://www.youtube.com/watch?v=${v.id.value}',
+        'duration_secs': v.duration?.inSeconds,
+        'published_at': v.uploadDate?.toIso8601String().substring(0, 10),
+        'view_count': v.engagement.viewCount,
+        'thumbnail': 'https://img.youtube.com/vi/${v.id.value}/hqdefault.jpg',
+      };
+    }).toList();
+  }
+
   Future<Map<String, dynamic>> playlist(String url) async {
     final id = _extractId(url);
     if (id == null) throw ArgumentError('Enlace de playlist no válido');
 
-    // youtube_explode no devuelve los videos de playlists de YouTube Music,
-    // así que se lee el orden desde la página y se completa metadata por vídeo.
+    // Via principal: API de la libreria (trae la lista de YT Music que el
+    // HTML inicial no embebe). Si devuelve vacio o falla, respaldo abajo.
+    try {
+      final viaApi = await _playlistViaApi(id);
+      if (viaApi.isNotEmpty) {
+        var playlistTitle = 'Playlist importada';
+        try {
+          final pl = await _yt.playlists
+              .get(PlaylistId(id))
+              .timeout(const Duration(seconds: 10));
+          if (pl.title.trim().isNotEmpty) playlistTitle = pl.title;
+        } catch (_) {
+          // Sin titulo de lista se conserva el generico honesto.
+        }
+        return <String, dynamic>{
+          'id': id,
+          'title': playlistTitle,
+          'thumbnail': viaApi.first['thumbnail'],
+          'tracks': viaApi,
+          'warnings': <String>[],
+        };
+      }
+    } catch (_) {
+      // Respaldo historico: scrape de la pagina (abajo).
+    }
+
+    // (Respaldo) Se lee el orden desde la pagina y se completa metadata por video.
     final response = await http.get(
       Uri.parse('https://www.youtube.com/playlist?list=$id'),
       headers: const {

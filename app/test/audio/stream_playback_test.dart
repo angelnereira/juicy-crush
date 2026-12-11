@@ -56,6 +56,22 @@ void main() {
     await audio.dispose();
   });
 
+  test('seek en streaming llega al reproductor (regresion _current null)', () async {
+    final player = FakeMainPlayer();
+    final audio = makeAudio(player: player, resolver: streamingResolver(player));
+    audio.setQueue([onlineTrack()]);
+    await audio.playIndex(0).timeout(const Duration(seconds: 2));
+    await Future<void>.delayed(Duration.zero);
+    expect(audio.hasSource, isTrue);
+    expect(audio.currentFilePath, isNull);
+
+    await audio.seek(const Duration(seconds: 10));
+    expect(player.seekCalls, 1);
+    expect(player.positionValue, const Duration(seconds: 10));
+
+    await audio.dispose();
+  });
+
   test('si la URI directa no abre, el spool temporal reproduce', () async {
     final player = FakeMainPlayer()..failSetUri = true;
     var spoolCalls = 0;
