@@ -101,6 +101,36 @@ abstract final class DownloadNotifications {
     }
   }
 
+
+  /// Notificación final, no persistente: el usuario sabe si terminó o falló.
+  static Future<void> showDone({
+    required bool ok,
+    String? body,
+  }) async {
+    if (!_ready) await init();
+    if (!_ready) return;
+    if (!await _ensurePermission()) return;
+    try {
+      await _plugin.show(
+        id: _id,
+        title: ok ? 'Canción lista' : 'No se pudo preparar',
+        body: body,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            'juicy_downloads',
+            'Descargas',
+            channelDescription: 'Progreso de descargas e importaciones',
+            importance: Importance.low,
+            priority: Priority.low,
+            ongoing: false,
+            autoCancel: true,
+            visibility: NotificationVisibility.private,
+          ),
+        ),
+      );
+    } catch (_) {}
+  }
+
   static Future<void> close() async {
     if (!_ready) return;
     try {

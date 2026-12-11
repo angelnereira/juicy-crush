@@ -95,6 +95,8 @@ void main() {
     test('sin inicializar es no-op y no lanza', () async {
       expect(DownloadNotifications.isReady, isFalse);
       await DownloadNotifications.showProgress(title: 'Descargando');
+      await DownloadNotifications.showDone(ok: true);
+      await DownloadNotifications.showDone(ok: false);
       await DownloadNotifications.close();
     });
   });

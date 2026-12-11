@@ -420,9 +420,15 @@ class ChunkedDownloader {
 }
 
 /// Motor YouTube embebido: búsqueda y descarga de audio sin servidor central.
+/// Progreso determinado del búfer volátil (bytes descargados / total).
+typedef SpoolProgress = void Function(int done, int total);
+
 class LocalYouTube {
-  LocalYouTube();
+  LocalYouTube({this.onProgress});
   final YoutubeExplode _yt = YoutubeExplode();
+
+  /// Nulo en tests y en reproducción desde URI: sólo el spool lo alimenta.
+  final SpoolProgress? onProgress;
 
   void close() => _yt.close();
 
@@ -467,7 +473,11 @@ class LocalYouTube {
   /// MP3 si el contenedor no lo es y devuelve la ruta. Es un búfer volátil
   /// para reproducir ya (se borra al cambiar de pista), no una descarga a
   /// la biblioteca: nunca toca Music Lake ni el índice de pistas.
-  Future<String> spoolToBuffer(String urlOrId, String destination) async {
+  Future<String> spoolToBuffer(
+    String urlOrId,
+    String destination, {
+    SpoolProgress? onProgress,
+  }) async {
     final id = _extractId(urlOrId) ?? urlOrId;
     final target = File(destination);
     if (!target.parent.existsSync()) {
@@ -489,6 +499,7 @@ class LocalYouTube {
       },
       sink: FileByteSink('$destination.part'),
       destination: destination,
+      onProgress: onProgress ?? this.onProgress,
     );
     final downloaded = File(path);
     if (downloaded.path.toLowerCase().endsWith('.mp3')) return path;

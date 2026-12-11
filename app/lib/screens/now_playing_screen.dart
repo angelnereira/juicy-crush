@@ -1047,7 +1047,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   LocalTrackStatus _statusOf(String trackId) {
     if (trackId.isEmpty) return LocalTrackStatus.missing;
     // Un archivo local cargado por el reproductor es evidencia directa.
+    final source = _audio.currentSource;
+    final onDevice = source == AudioSourceKind.localPath ||
+        source == AudioSourceKind.cache ||
+        source == AudioSourceKind.title;
     if (_audio.hasSource &&
+        onDevice &&
         (_audio.currentTrack?['id']?.toString() ?? '') == trackId) {
       return LocalTrackStatus.available;
     }
@@ -1386,6 +1391,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         _progressBar(m),
                         SizedBox(height: m.xs),
                         _transportControls(m),
+                        if (_status == AudioPlaybackState.resolving ||
+                            _status == AudioPlaybackState.preparing)
+                          Padding(
+                            padding: EdgeInsets.only(top: m.xxs),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                'Preparando audio…',
+                                textAlign: TextAlign.center,
+                                style: context.type.bodySmall?.copyWith(
+                                  color: colors.primary,
+                                ),
+                              ),
+                            ),
+                          ),
                         SizedBox(height: m.sm),
                         _queueHandle(m),
                         SizedBox(height: m.sm),

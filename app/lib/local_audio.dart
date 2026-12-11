@@ -342,6 +342,19 @@ class AudioSourceResolution {
   bool get isDegraded => kind == AudioSourceKind.title;
 }
 
+/// Elige la copia de mayor calidad ofrecida por el motor. `optimized` sólo
+/// se usa si no hay una copia `max`: la preferencia del usuario es máxima por
+/// defecto y ninguna ruta silenciosamente degrada el audio.
+String? preferredServerFile(List<Map<String, dynamic>> files) {
+  if (files.isEmpty) return null;
+  final best = files.firstWhere(
+    (file) => file['kind'] == 'max',
+    orElse: () => files.first,
+  );
+  final path = best['path']?.toString() ?? '';
+  return path.isEmpty ? null : path;
+}
+
 /// Resolución local-first estricta (F1 §3): ruta persistida → caché por id →
 /// coincidencia por título → servidor. Los tres primeros pasos no tocan la red;
 /// el cuarto sólo se alcanza si no hay archivo. La descarga de YouTube queda
@@ -360,6 +373,7 @@ class AudioSourceResolver {
     this.totalTimeout = const Duration(seconds: 20),
     this.preparingTimeout = const Duration(seconds: 60),
     this.maxAttempts = 6,
+    this.onSpoolProgress,
   }) : probe = probe ?? IoAudioFileProbe();
 
   final String cacheDirectory;
@@ -372,6 +386,10 @@ class AudioSourceResolver {
 
   /// Spool temporal cuando el manifiesto URI falla o no abre.
   final StreamSpooler? streamSpooler;
+
+  /// Progreso real del spool (bytes/total). Lo fija `LocalAudio`, único dueño
+  /// de la notificación: nunca lo inventa el resolvedor.
+  final SpoolProgress? onSpoolProgress;
 
   /// Presupuesto para pedir el manifiesto de audio en buffer.
   final Duration manifestTimeout;
@@ -442,11 +460,9 @@ class AudioSourceResolver {
           .whereType<Map<String, dynamic>>()
           .toList(growable: false);
       if (files.isNotEmpty) {
-        final chosen = files.firstWhere(
-          (file) => file['kind'] == 'optimized',
-          orElse: () => files.first,
-        );
-        final serverPath = chosen['path']?.toString() ?? '';
+        final chosen = preferredServerFile(files);
+        if (chosen == null) throw AudioFailure.notFound(trackId: id);
+        final serverPath = chosen;
         if (serverPath.isEmpty) throw AudioFailure.notFound(trackId: id);
         final name = juicyAudioFileName(id);
         final downloaded = await _downloadFromServer(serverPath, name, id);
@@ -499,18 +515,21 @@ class AudioSourceResolver {
       await DownloadNotifications.showProgress(
         title: 'Descargando canción',
         body: track['title']?.toString() ?? id,
+        percent: 0,
       );
+      var ok = false;
       try {
         final dest =
             '$cacheDirectory/stream-buffer/${juicyAudioFileName(id).replaceAll('.mp3', '.audio')}';
         final spooled = await spooler(target, dest).timeout(preparingTimeout);
         if (_valid(spooled)) {
+          ok = true;
           return AudioSourceResolution(spooled, AudioSourceKind.streaming);
         }
       } catch (_) {
         // Sin spool: se cae al error honesto de abajo.
       } finally {
-        await DownloadNotifications.close();
+        await DownloadNotifications.showDone(ok: ok);
       }
       streamFailed = true;
     }
@@ -1320,7 +1339,9 @@ class LocalAudio {
     await DownloadNotifications.showProgress(
       title: 'Descargando canción',
       body: track['title']?.toString() ?? id,
+      percent: 0,
     );
+    var ok = false;
     try {
       final destination = await _bufferDestination(targetRef);
       final path =
@@ -1333,6 +1354,7 @@ class LocalAudio {
         );
         return;
       }
+      ok = true;
       await _openAndPlay(
         file,
         target,
@@ -1345,7 +1367,7 @@ class LocalAudio {
         _emitFailure(AudioFailure.openFailed(trackId: id));
       }
     } finally {
-      await DownloadNotifications.close();
+      await DownloadNotifications.showDone(ok: ok);
     }
   }
 
@@ -1363,13 +1385,30 @@ class LocalAudio {
     return '${dir.path}/$safe';
   }
 
+  /// Único dueño del progreso de descarga: convierte bytes reales en %.
+  void _reportSpoolProgress(int done, int total) {
+    if (total <= 0) return;
+    final percent = (done * 100 / total).clamp(0, 100).round();
+    unawaited(
+      DownloadNotifications.showProgress(
+        title: 'Descargando canción',
+        body: '$percent %',
+        percent: percent,
+      ),
+    );
+  }
+
   Future<String> _spoolToBufferFile(
     String urlOrId,
     String destination,
   ) async {
     final engine = LocalYouTube();
     try {
-      return await engine.spoolToBuffer(urlOrId, destination);
+      return await engine.spoolToBuffer(
+        urlOrId,
+        destination,
+        onProgress: _reportSpoolProgress,
+      );
     } finally {
       engine.close();
     }
@@ -1509,7 +1548,11 @@ class LocalAudio {
       streamSpooler: (urlOrId, destination) async {
         final engine = LocalYouTube();
         try {
-          return await engine.spoolToBuffer(urlOrId, destination);
+          return await engine.spoolToBuffer(
+            urlOrId,
+            destination,
+            onProgress: _reportSpoolProgress,
+          );
         } finally {
           engine.close();
         }
@@ -1519,6 +1562,7 @@ class LocalAudio {
       totalTimeout: downloadTotalTimeout,
       preparingTimeout: preparingTimeout,
       maxAttempts: maxAttempts,
+      onSpoolProgress: _reportSpoolProgress,
     );
     _resolver = created;
     return created;
