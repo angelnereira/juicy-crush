@@ -11,13 +11,11 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../design/design.dart' hide JuicyMetrics;
-import '../local_library.dart';
 import '../theme.dart';
 import '../widgets/dj_mini_player.dart';
 import '../widgets/dj_nav.dart';
 import '../widgets/home_cards.dart';
 import '../widgets/juicy_artwork.dart';
-import '../widgets/local_status_dot.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
 
@@ -231,15 +229,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
             borderRadius: BorderRadius.circular(m.cardRadius),
           ),
           SizedBox(width: m.xs),
-          FutureBuilder<LocalTrackStatus>(
-            future: LocalLibrary().statusOf(id),
-            initialData: LocalTrackStatus.missing,
-            builder: (context, snapshot) => LocalStatusDot(
-              status: snapshot.data ?? LocalTrackStatus.missing,
-              trackId: id,
-              tooltip: false,
-            ),
-          ),
+          LocalStatusDotSlot(trackId: id),
         ],
       ),
       title: Text(
@@ -298,6 +288,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                   onNext: miniPlayerNext.value,
                   onPrevious: miniPlayerPrevious.value,
                   onExpand: () => Navigator.of(context).maybePop(),
+                  statusDot: LocalStatusDotSlot(trackId: id),
                 );
               },
             );

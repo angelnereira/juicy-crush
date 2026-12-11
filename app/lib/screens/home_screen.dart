@@ -631,15 +631,10 @@ class _HomeScreenState extends State<HomeScreen> {
             padding: EdgeInsets.symmetric(horizontal: m.grid),
             child: Semantics(
               label: 'Notificaciones',
-              child: Badge(
-                label: const Text('5'),
-                backgroundColor: scheme.error,
-                textColor: scheme.onError,
-                child: Icon(
-                  Icons.notifications_none_rounded,
-                  size: m.lg,
-                  color: scheme.onSurface,
-                ),
+              child: Icon(
+                Icons.notifications_none_rounded,
+                size: m.lg,
+                color: scheme.onSurface,
               ),
             ),
           ),

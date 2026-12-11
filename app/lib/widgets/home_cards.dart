@@ -599,7 +599,7 @@ class _MixPeekCard extends StatelessWidget {
                       ),
                       SizedBox(height: m.grid / 2),
                       Text(
-                        homeArtist(mix, fallback: 'Mix para ti'),
+                        homeArtist(mix, fallback: 'Sin artista'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: context.type.bodySmall?.copyWith(
@@ -672,7 +672,7 @@ class HomeMixCard extends StatelessWidget {
     final m = context.metrics;
     final scheme = context.colors;
     final title = homeTitle(item, fallback: 'Mix sin título');
-    final artist = homeArtist(item, fallback: 'Mix para ti');
+    final artist = homeArtist(item, fallback: 'Sin artista');
     final views = homeCompactViewsLabel(item) ??
         (item['tracks'] is List ? homeMixViewsLabel(item) : null);
     final subtitle = <String>[artist, ?views].join(' · ');

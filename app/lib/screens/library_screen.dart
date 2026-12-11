@@ -204,7 +204,7 @@ String _subscriberLabel(List<Map<String, dynamic>> tracks) {
   );
   if (views <= 0) return '';
   final estimate = views / 1000;
-  return '${_formatCount(estimate < 1000 ? 1000 : estimate)} subscribers';
+  return '${_formatCount(estimate < 1000 ? 1000 : estimate)} subscribers (est.)';
 }
 
 /// Fecha legible de la última actualización de métricas.

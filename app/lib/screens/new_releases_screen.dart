@@ -14,6 +14,7 @@ import '../design/design.dart' hide JuicyMetrics;
 import '../local_library.dart' show LocalLibrary, LocalTrackStatus;
 import '../theme.dart';
 import '../widgets/dj_mini_player.dart';
+import '../widgets/home_cards.dart';
 import '../widgets/dj_nav.dart';
 import '../widgets/juicy_artwork.dart';
 import '../widgets/local_status_dot.dart';
@@ -186,7 +187,7 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
 
   Widget _featuredCard(JuicyMetrics m) {
     final featured = _playlists.isNotEmpty ? _playlists.first : null;
-    final title = featured == null ? 'New Release Mix' : _titleOf(featured);
+    final title = featured == null ? 'Sin playlist destacada' : _titleOf(featured);
     return Semantics(
       button: true,
       label: 'Reproducir $title',
@@ -219,7 +220,7 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
                     Text(
                       featured == null
                           ? 'Lo nuevo de tu biblioteca'
-                          : '${(featured['tracks'] as List? ?? const []).length} canciones · Mix para ti',
+                          : '${(featured['tracks'] as List? ?? const []).length} canciones',
                       style: context.type.bodyMedium?.copyWith(
                         color: context.colors.onSurfaceVariant,
                       ),
@@ -355,6 +356,7 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
                   onNext: miniPlayerNext.value,
                   onPrevious: miniPlayerPrevious.value,
                   onExpand: () => Navigator.of(context).maybePop(),
+                  statusDot: LocalStatusDotSlot(trackId: id),
                 );
               },
             );

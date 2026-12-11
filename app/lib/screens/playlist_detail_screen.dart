@@ -913,6 +913,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                   onNext: miniPlayerNext.value,
                   onPrevious: miniPlayerPrevious.value,
                   onExpand: () => Navigator.of(context).maybePop(),
+                  statusDot: LocalStatusDotSlot(trackId: id),
                 );
               },
             );

@@ -981,7 +981,6 @@ class _SearchScreenState extends State<SearchScreen> {
       if (bpm != null && bpm > 0) '${bpm.round()} BPM',
       if (key.isNotEmpty) key,
       if (duration.isNotEmpty) duration,
-      if (track['downloaded'] == true) 'Descargada',
     ].join(' · ');
     return _resultTile(
       item: track,
@@ -1071,7 +1070,9 @@ class _SearchScreenState extends State<SearchScreen> {
     return _resultTile(
       item: playlist,
       title: title,
-      subtitle: '${playlist['track_count'] ?? 0} pistas',
+      subtitle: playlist['track_count'] == null
+          ? 'Playlist'
+          : '${_asNum(playlist['track_count'])?.round() ?? '—'} pistas',
       onTap: () => _showPlaylist(playlist['id']?.toString() ?? '', title),
       actionLabel: 'Abrir $title',
       actionIcon: Icons.chevron_right,

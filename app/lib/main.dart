@@ -249,6 +249,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                     if (previous != null) previous();
                   },
                   onExpand: _openNowPlaying,
+                  statusDot: LocalStatusDotSlot(trackId: id),
                 );
               },
             );

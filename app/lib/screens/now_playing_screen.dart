@@ -35,17 +35,6 @@ const double _warmHue = 348.0;
 const double _warmSaturation = 0.62;
 const double _darkValue = 0.20;
 
-/// Chips de modo de la cola, como en la captura 6. Son una preferencia visual
-/// local: no alteran la cola real ni inventan datos.
-const List<String> _mixModes = <String>[
-  'Familiar',
-  'Discover',
-  'Popular',
-  'Deep cuts',
-  'Party',
-  '2010…',
-];
-
 /// Puente entre la sesión multimedia (`audio_service`) y el único
 /// `LocalAudio` real, que sigue siendo propiedad de esta pantalla.
 class _ScreenTransport extends JuicyTransport {
@@ -161,7 +150,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
 
   /// Instantánea de métricas (con `fetched_at`) leída del API local-first.
   Map<String, dynamic> _metrics = <String, dynamic>{};
-  String _mixMode = _mixModes.first;
 
   /// Evita que un `setQueue` (que emite un índice) sobrescriba la selección
   /// que el usuario acaba de hacer en Biblioteca/Búsqueda.
@@ -2212,43 +2200,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               padding: EdgeInsets.fromLTRB(m.sm, m.xxs, m.sm, m.xs),
               child: Text(
                 'Tu cola real · toca para reproducir o arrastra para ordenar',
-                style: context.type.bodySmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ),
-            JuicyChipRail(
-              spacing: m.xs,
-              padding: EdgeInsets.symmetric(horizontal: m.sm),
-              semanticsLabel: 'Modos de mezcla de la cola',
-              children: <Widget>[
-                for (final mode in _mixModes)
-                  JuicyRailItem(
-                    child: Semantics(
-                      button: true,
-                      selected: _mixMode == mode,
-                      label: 'Modo de mezcla $mode',
-                      child: ChoiceChip(
-                        label: Text(mode),
-                        selected: _mixMode == mode,
-                        onSelected: (_) => setState(() => _mixMode = mode),
-                        backgroundColor: colors.surface.withValues(alpha: 0),
-                        selectedColor: colors.onSurface.withValues(alpha: 0.14),
-                        side: BorderSide(color: colors.outlineVariant),
-                        labelStyle: context.type.labelLarge?.copyWith(
-                          color: colors.onSurface,
-                        ),
-                        visualDensity: VisualDensity.compact,
-                        materialTapTargetSize: MaterialTapTargetSize.padded,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(m.sm, m.xxs, m.sm, m.xs),
-              child: Text(
-                'Modos de mezcla · preferencia visual, no alteran tu cola local',
                 style: context.type.bodySmall?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),

@@ -17,6 +17,7 @@ class JuicyMiniPlayer extends StatelessWidget {
     this.onCast,
     this.onNext,
     this.onPrevious,
+    this.statusDot,
     this.loading = false,
     this.offline = false,
   });
@@ -33,6 +34,11 @@ class JuicyMiniPlayer extends StatelessWidget {
   /// gesto lo conserva vivo.
   final VoidCallback? onNext;
   final VoidCallback? onPrevious;
+
+  /// Punto de estado del archivo (gris/ámbar/violeta), inyectado por la
+  /// superficie con la señal real del índice local. Visible sin abrir la
+  /// canción; si es null, el mini-player no muestra marca alguna.
+  final Widget? statusDot;
   final bool loading;
   final bool offline;
 
@@ -114,6 +120,8 @@ class JuicyMiniPlayer extends StatelessWidget {
                               ),
                               child: Row(
                                 children: <Widget>[
+                                  Stack(
+                                    children: <Widget>[
                                   Semantics(
                                     image: true,
                                     label: 'Carátula de $title',
@@ -130,6 +138,14 @@ class JuicyMiniPlayer extends StatelessWidget {
                                         ),
                                       ),
                                     ),
+                                  ),
+                                      if (statusDot != null)
+                                        Positioned(
+                                          right: context.juicy.metrics.s0,
+                                          bottom: context.juicy.metrics.s0,
+                                          child: statusDot!,
+                                        ),
+                                    ],
                                   ),
                                   SizedBox(width: context.juicy.metrics.s3),
                                   Expanded(
