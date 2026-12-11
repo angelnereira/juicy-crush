@@ -406,3 +406,26 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `docs/auditoria-v0.1/VIGILANCIA_UI_2026-12-11.md`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.7 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.6`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `c5e1b16` fix(ux): botones inertes fuera — detalle cableado, nav real, filtros y cola funcional
+- **Archivos tocados:**
+- `app/lib/main.dart`
+- `app/lib/screens/charts_screen.dart`
+- `app/lib/screens/home_screen.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/new_releases_screen.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/screens/playlist_detail_screen.dart`
+- `app/lib/screens/search_screen.dart`
+- `app/lib/widgets/mini_player.dart`
+- `app/test/captures/capturas/02_search.png`
+- `app/test/captures/capturas/03_library.png`
+- `app/test/captures/capturas/08_playlist_detail.png`
+- `app/test/captures/ui_guard_test.dart`
+- `docs/auditoria-v0.1/VIGILANCIA_UI_2026-12-11.md`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
