@@ -290,3 +290,44 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `app/test/widgets/transitions_haptics_test.dart`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.2 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.1`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `6f4859f` fix(ui): marcador de estado visible sin abrir la cancion y cero datos ficticios
+- `0c2bb91` fix(search): sustituir recientes falsas por tendencias reales
+- `10196a2` fix(playback): progreso real de descarga, estado visible y maxima calidad
+- `099dedc` fix(nav): back no cierra app y reproductor se expande/contrae animado
+- `723495d` docs(adr): proponer ADR-00AA corrigiendo ADR-00X sobre stems
+- `c7eff0e` docs: paquete de decision del trabajo diferido (stems D-09 y presync charts)
+- **Archivos tocados:**
+- `app/android/app/src/main/AndroidManifest.xml`
+- `app/lib/design/tokens.dart`
+- `app/lib/download_notifications.dart`
+- `app/lib/local_audio.dart`
+- `app/lib/local_youtube.dart`
+- `app/lib/main.dart`
+- `app/lib/screens/charts_screen.dart`
+- `app/lib/screens/home_screen.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/new_releases_screen.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/screens/playlist_detail_screen.dart`
+- `app/lib/screens/search_screen.dart`
+- `app/lib/theme.dart`
+- `app/lib/widgets/dj_mini_player.dart`
+- `app/lib/widgets/home_cards.dart`
+- `app/test/audio/quality_preference_test.dart`
+- `app/test/captures/capturas/01_home.png`
+- `app/test/captures/capturas/02_search.png`
+- `app/test/captures/capturas/05_home_miniplayer.png`
+- `app/test/captures/capturas/07_new_releases.png`
+- `app/test/captures/ui_guard_test.dart`
+- `app/test/widgets/back_navigation_test.dart`
+- `app/test/widgets/transitions_haptics_test.dart`
+- `docs/adr/ADR-00AA-correccion-stems.md`
+- `docs/auditoria-v0.1/TRABAJO_DIFERIDO_2026-12-11.md`
+- `docs/auditoria-v0.1/UI_GAPS.md`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
