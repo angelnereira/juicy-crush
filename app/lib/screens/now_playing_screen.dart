@@ -1400,8 +1400,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                           ),
                         SizedBox(height: m.sm),
                         _queueHandle(m),
-                        SizedBox(height: m.sm),
-                        _queueCard(m),
+                        if (_queueExpanded) ...<Widget>[
+                          SizedBox(height: m.sm),
+                          _queueCard(m),
+                        ],
                         SizedBox(height: m.sm),
                         _djSection(m),
                       ],
@@ -1416,12 +1418,21 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     );
   }
 
+  bool _queueExpanded = true;
+
   /// Tirador horizontal pequeño y nombre del mix, como pie de la captura 5.
+  /// Tocar pliega/despliega la tarjeta de cola (antes era solo decorativo).
   Widget _queueHandle(JuicyMetrics m) {
     final colors = context.colors;
     return Semantics(
-      label: 'Despliega la cola $_queueTitle',
-      child: Column(
+      button: true,
+      label: _queueExpanded
+          ? 'Contraer la cola $_queueTitle'
+          : 'Despliega la cola $_queueTitle',
+      child: InkWell(
+        onTap: () => setState(() => _queueExpanded = !_queueExpanded),
+        customBorder: const StadiumBorder(),
+        child: Column(
         children: <Widget>[
           Center(
             child: DecoratedBox(
@@ -1441,6 +1452,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             ),
           ),
         ],
+        ),
       ),
     );
   }

@@ -126,7 +126,10 @@ class _ChartsScreenState extends State<ChartsScreen> {
             _miniPlayer(),
             JuicyNav(
               selectedIndex: 1,
-              onDestinationSelected: (_) => Navigator.of(context).maybePop(),
+              onDestinationSelected: (index) {
+                Navigator.of(context).popUntil((r) => r.isFirst);
+                homeNavTo.value?.call(index);
+              },
             ),
           ],
         ),

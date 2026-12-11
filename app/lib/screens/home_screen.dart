@@ -238,6 +238,7 @@ class _HomeScreenState extends State<HomeScreen> {
       title: mood,
       tracksFuture: _searchMood(mood),
     );
+    if (mounted) setState(() => _activeMood = null);
   }
 
   Future<void> _openMix(Map<String, dynamic> mix) async {
@@ -649,7 +650,7 @@ class _HomeScreenState extends State<HomeScreen> {
           IconButton(
             tooltip: 'Sugerencias',
             onPressed: () => _showTrackSheet(
-              title: 'Sugerencias',
+              title: 'Tu biblioteca',
               tracksFuture: Future<List<Map<String, dynamic>>>.value(_tracks),
             ),
             icon: Icon(

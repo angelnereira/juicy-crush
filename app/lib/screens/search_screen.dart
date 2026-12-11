@@ -14,8 +14,10 @@ import '../local_library.dart' show LocalLibrary, LocalTrackStatus;
 import '../theme.dart';
 import '../widgets/appearance.dart';
 import '../widgets/juicy_artwork.dart';
+import '../widgets/filter_sheet.dart';
 import '../widgets/juicy_chip_rail.dart';
 import '../widgets/local_status_dot.dart';
+import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
 
 num? _asNum(dynamic value) =>
@@ -85,6 +87,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Timer? _debounce;
   Future<Map<String, dynamic>>? _chartsFuture;
   String? _importingId;
+  TrackFilters _searchFilters = const TrackFilters();
   int _searchGeneration = 0;
 
   bool _loading = false;
@@ -376,9 +379,30 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
+      return;
+    }
+    // En reposo (raíz del stack) la flecha lleva a Inicio en vez de no hacer nada.
+    final goHome = homeNavTo.value;
+    if (goHome != null) {
+      goHome(0);
     } else {
       _focus.unfocus();
     }
+  }
+
+  Future<void> _openSearchFilters() async {
+    final tagNames = _tags
+        .map((t) => (t['tag'] ?? t['name'] ?? t['title'])?.toString() ?? '')
+        .where((t) => t.isNotEmpty)
+        .toList();
+    final next = await FilterSheet.show(
+      context: context,
+      initial: _searchFilters,
+      availableTags: tagNames,
+      online: true,
+    );
+    if (next == null || !mounted) return;
+    setState(() => _searchFilters = next);
   }
 
   Future<void> _refresh() async {
@@ -461,7 +485,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         color: colors.onSurface,
                       ),
                       decoration: InputDecoration(
-                        hintText: 'Type to search',
+                        hintText: 'Escribe para buscar',
                         hintStyle: context.type.bodyLarge?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
@@ -494,28 +518,6 @@ class _SearchScreenState extends State<SearchScreen> {
                       ),
                     ),
                   ),
-                  Semantics(
-                    button: true,
-                    label: 'Buscar por voz',
-                    hint: 'Comprueba si la entrada por voz está disponible',
-                    child: IconButton(
-                      tooltip: 'Buscar por voz',
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'La búsqueda por voz no está disponible en este dispositivo.',
-                            ),
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.mic_none),
-                      color: colors.primary,
-                      style: IconButton.styleFrom(
-                        minimumSize: Size(m.touchTarget, m.touchTarget),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -527,15 +529,7 @@ class _SearchScreenState extends State<SearchScreen> {
           label: 'Filtros de búsqueda',
           child: IconButton(
             tooltip: 'Filtros de búsqueda',
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text(
-                    'Los filtros de búsqueda aún no están disponibles.',
-                  ),
-                ),
-              );
-            },
+            onPressed: _openSearchFilters,
             icon: const Icon(Icons.tune),
             color: colors.primary,
             style: IconButton.styleFrom(
@@ -939,9 +933,16 @@ class _SearchScreenState extends State<SearchScreen> {
           for (final item in _onlinePlaylists) _onlinePlaylistTile(item),
           SizedBox(height: m.md),
         ],
-        if (_tracks.isNotEmpty) ...[
-          _groupHeading('Mi biblioteca', _tracks.length),
-          for (final track in _tracks) _trackTile(track),
+        if (_tracks
+            .where((t) => trackMatchesFilters(t, _searchFilters))
+            .isNotEmpty) ...[
+          _groupHeading(
+            'Mi biblioteca',
+            _tracks.where((t) => trackMatchesFilters(t, _searchFilters)).length,
+          ),
+          for (final track
+              in _tracks.where((t) => trackMatchesFilters(t, _searchFilters)))
+            _trackTile(track),
           SizedBox(height: m.md),
         ],
         if (_metadataItems.isNotEmpty) ...[

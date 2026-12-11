@@ -7,8 +7,12 @@
 library;
 
 import 'dart:async' show StreamSubscription, unawaited;
+import 'dart:io';
+import 'dart:math' show Random;
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../app_state.dart';
 import '../data/library_index.dart';
@@ -19,7 +23,6 @@ import '../widgets/dj_mini_player.dart';
 import '../widgets/dj_nav.dart';
 import '../widgets/home_cards.dart';
 import '../widgets/juicy_artwork.dart';
-import '../widgets/juicy_chip_rail.dart';
 import '../widgets/local_status_dot.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
@@ -160,12 +163,9 @@ class PlaylistDetailScreen extends StatefulWidget {
     this.onSparkle,
     this.onMore,
     this.onDownload,
-    this.onEdit,
-    this.onComment,
     this.onShuffle,
     this.onPlay,
     this.onAddSong,
-    this.onRefine,
     this.onTrackTap,
     this.onTrackMore,
   });
@@ -182,12 +182,9 @@ class PlaylistDetailScreen extends StatefulWidget {
   /// Botones circulares y acciones de edición: sin efecto por defecto, para
   /// que la ruta que monte la pantalla decida qué es seguro ejecutar.
   final VoidCallback? onDownload;
-  final VoidCallback? onEdit;
-  final VoidCallback? onComment;
   final VoidCallback? onShuffle;
   final VoidCallback? onPlay;
   final VoidCallback? onAddSong;
-  final VoidCallback? onRefine;
 
   final ValueChanged<Map<String, dynamic>>? onTrackTap;
   final ValueChanged<Map<String, dynamic>>? onTrackMore;
@@ -217,6 +214,78 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     if (_tracks.isNotEmpty) {
       selectTrack(_tracks.first);
       requestPlayback(_tracks.first);
+    }
+  }
+
+  void _playRandom() {
+    if (_tracks.isEmpty) return;
+    final track = _tracks[Random().nextInt(_tracks.length)];
+    selectTrack(track);
+    requestPlayback(track);
+  }
+
+  /// Exportar = descargar la playlist como JSON/M3U/archivos (no audio):
+  /// mismo patrón que Biblioteca, con hoja de compartir del sistema.
+  Future<void> _exportDefault() async {
+    final id = widget.playlist['id']?.toString() ?? '';
+    if (id.isEmpty) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ListTile(
+              leading: const Icon(Icons.code),
+              title: const Text('Exportar JSON'),
+              onTap: () => Navigator.pop(sheetContext, 'json'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.playlist_play),
+              title: const Text('Exportar M3U'),
+              onTap: () => Navigator.pop(sheetContext, 'm3u'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.inventory_2_outlined),
+              title: const Text('Exportar archivos'),
+              onTap: () => Navigator.pop(sheetContext, 'files'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    try {
+      if (choice == 'files') {
+        await widget.settings.api.exportPlaylistFiles(id);
+      } else {
+        final text =
+            await widget.settings.api.exportPlaylistText(id, choice);
+        final directory = await getApplicationDocumentsDirectory();
+        final name = homeTitle(widget.playlist, fallback: 'playlist')
+            .replaceAll(RegExp(r'[^\w-]+'), '_');
+        final file = File(
+          '${directory.path}/juicy_${name}_$id.$choice',
+        );
+        await file.writeAsString(text);
+        try {
+          await SharePlus.instance.share(
+            ShareParams(files: [XFile(file.path)], subject: 'Playlist $name'),
+          );
+        } catch (_) {
+          // Sin hoja de compartir el archivo queda guardado igualmente.
+        }
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Playlist exportada y guardada')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No pudimos exportar esta playlist')),
+      );
     }
   }
 
@@ -396,7 +465,10 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
             _miniPlayer(),
             JuicyNav(
               selectedIndex: 2,
-              onDestinationSelected: (_) => Navigator.pop(context),
+              onDestinationSelected: (index) {
+                Navigator.of(context).popUntil((r) => r.isFirst);
+                homeNavTo.value?.call(index);
+              },
             ),
           ],
         ),
@@ -467,13 +539,16 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                 widget.onBack ?? () => Navigator.of(context).maybePop(),
               ),
               const Spacer(),
-              _overlayIcon(context, Icons.cast_rounded, 'Emitir', widget.onCast),
+              if (widget.onCast != null)
+                _overlayIcon(context, Icons.cast_rounded, 'Emitir', widget.onCast),
               _overlayIcon(context, Icons.play_arrow_rounded, 'Reproducir',
                   _safePlay),
-              _overlayIcon(
-                  context, Icons.auto_awesome_rounded, 'Sugerencias', widget.onSparkle),
-              _overlayIcon(
-                  context, Icons.more_vert_rounded, 'Más opciones', widget.onMore),
+              if (widget.onSparkle != null)
+                _overlayIcon(
+                    context, Icons.auto_awesome_rounded, 'Sugerencias', widget.onSparkle),
+              if (widget.onMore != null)
+                _overlayIcon(
+                    context, Icons.more_vert_rounded, 'Más opciones', widget.onMore),
             ],
           ),
         ),
@@ -494,7 +569,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
       child: Tooltip(
         message: label,
         child: InkWell(
-          onTap: onPressed ?? () {},
+          onTap: onPressed,
           customBorder: const CircleBorder(),
           child: DecoratedBox(
             decoration: BoxDecoration(
@@ -590,7 +665,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
       label: label,
       child: IconButton(
         tooltip: label,
-        onPressed: onPressed ?? () {},
+        onPressed: onPressed,
         icon: Icon(icon, size: large ? m.xl : m.lg),
         color: foreground ?? context.colors.onSurface,
         style: IconButton.styleFrom(
@@ -615,22 +690,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           _circleButton(
             context,
             icon: Icons.download_rounded,
-            label: 'Descargar',
-            onPressed: widget.onDownload,
-          ),
-          SizedBox(width: m.xs),
-          _circleButton(
-            context,
-            icon: Icons.edit_rounded,
-            label: 'Editar',
-            onPressed: widget.onEdit,
-          ),
-          SizedBox(width: m.xs),
-          _circleButton(
-            context,
-            icon: Icons.comment_outlined,
-            label: 'Comentarios',
-            onPressed: widget.onComment,
+            label: 'Exportar playlist',
+            onPressed: widget.onDownload ?? _exportDefault,
           ),
           const Spacer(),
           _circleButton(
@@ -645,8 +706,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           _circleButton(
             context,
             icon: Icons.shuffle_rounded,
-            label: 'Aleatorio',
-            onPressed: widget.onShuffle,
+            label: 'Reproducir una al azar',
+            onPressed: widget.onShuffle ?? _playRandom,
             filled: false,
             foreground: context.colors.onSurfaceVariant,
           ),
@@ -695,23 +756,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
           ),
           SizedBox(width: m.sm),
           Expanded(
-            child: Text('Add a song', style: context.type.titleMedium),
-          ),
-          // «Refine» es un pill único, no un grupo que pueda envolverse:
-          // altura fija y centrada en la misma fila que «Add a song».
-          JuicyRailItem(
-            child: OutlinedButton(
-              onPressed: widget.onRefine ?? () {},
-              style: OutlinedButton.styleFrom(
-                side: BorderSide(color: context.colors.outline),
-                foregroundColor: context.colors.onSurface,
-                minimumSize: Size(m.touchTarget * 2, m.touchTarget),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(m.buttonRadius),
-                ),
-              ),
-              child: const Text('Refine'),
-            ),
+            child: Text('Añadir canción', style: context.type.titleMedium),
           ),
         ],
       ),

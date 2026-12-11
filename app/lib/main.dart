@@ -136,6 +136,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   void initState() {
     super.initState();
     openNowPlaying.value = _openNowPlaying;
+    homeNavTo.value = _goToIndex;
     _playerController = AnimationController(
       vsync: this,
       duration: AppMotion.medium,
@@ -154,11 +155,18 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     _navSize = ReverseAnimation(_playerController);
   }
 
+  void _goToIndex(int index) {
+    if (!mounted || index < 0 || index > 2) return;
+    if (_showNowPlaying) _closeNowPlaying();
+    setState(() => _index = index);
+  }
+
   @override
   void dispose() {
     if (openNowPlaying.value == _openNowPlaying) {
       openNowPlaying.value = null;
     }
+    if (homeNavTo.value == _goToIndex) homeNavTo.value = null;
     _playerController.dispose();
     super.dispose();
   }

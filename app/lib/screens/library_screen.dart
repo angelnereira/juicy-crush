@@ -2950,7 +2950,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }) => IconButton(
     tooltip: tooltip,
     onPressed: onPressed,
-    icon: Icon(icon),
+    icon: Icon(icon, color: context.colors.onSurface),
     style: IconButton.styleFrom(
       minimumSize: Size.square(context.metrics.touchTarget),
       maximumSize: Size.square(context.metrics.touchTarget),
@@ -2990,7 +2990,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
           _headerIcon(
             tooltip: 'Filtrar biblioteca',
-            icon: Icons.auto_awesome,
+            icon: Icons.tune_rounded,
             onPressed: _openFilters,
           ),
           Semantics(

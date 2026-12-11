@@ -58,3 +58,13 @@ lote; lo pendiente queda para lotes siguientes con test por hallazgo.
 - M13/H7: merge `{..._track, ...info}` corregido; BPM vacío se omite (nunca 120); picker de audio real por defecto en «Importar audio».
 - M12: la pestaña Descargas reproduce el archivo (`id = path` + `localPath`).
 - Pendientes reordenados: H4 (detalle inertes), H6 (nav en rutas pushed), M2 (filtros/mic), M5-M9, M11, M14, M15, B1-B3, B5.
+
+## Aplicado en lote H4/H6 (2026-12-11, v0.11.7)
+
+- H4: Descargar→exportar real (JSON/M3U/archivos con compartir), Aleatorio→pista al azar real; Comentarios/Editar/Refine retirados (sin función ni endpoint); overlay cast/sparkle/más solo si hay callback; «Añadir canción» en español. Renombrar playlist queda pendiente de endpoint PATCH.
+- H6+B1: `homeNavTo` global — nav en rutas empujadas vuelve a raíz y cambia el destino real; flecha de Búsqueda en reposo va a Inicio.
+- M2: micrófono retirado (sin reconocimiento real); filtros de Búsqueda abren el `FilterSheet` compartido y filtran «Mi biblioteca».
+- M9: el chip de ánimo se limpia al cerrar la hoja; sparkle de Inicio titulado honestamente «Tu biblioteca».
+- M15: el tirador de cola pliega/despliega la tarjeta de cola.
+- B2: icono de filtros `tune` (no sparkle de IA) y color explícito en iconos de cabecera de Biblioteca.
+- Pendientes: M5 (Top global = Charts), M6 (like/dislike/save del reproductor), M7 (setState por tick), M11 (subtítulos truncados), M14 (primer pintado SWR), B3 (nav ES/EN), B5 (viewport compacto), renombrar playlist (endpoint).

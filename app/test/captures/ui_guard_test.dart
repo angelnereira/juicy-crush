@@ -21,7 +21,7 @@ void main() {
 
   test('Búsqueda conserva placeholder, filtros y Novedades', () {
     final search = _read('lib/screens/search_screen.dart');
-    expect(search, contains('Type to search'));
+    expect(search, contains('Escribe para buscar'));
     expect(search, contains('Icons.tune'));
     expect(search, contains('NewReleasesScreen'));
     expect(search, contains('Música nueva en tu biblioteca'));
@@ -45,8 +45,9 @@ void main() {
 
   test('Detalle de playlist reproduce la captura 4', () {
     final detail = _read('lib/screens/playlist_detail_screen.dart');
-    expect(detail, contains('Add a song'));
-    expect(detail, contains('Refine'));
+    expect(detail, contains('Añadir canción'));
+    expect(detail, isNot(contains('Refine')));
+    expect(detail, isNot(contains('onPressed ?? () {}')));
   });
 
   test('Navegación de 3 destinos y ajustes por avatar', () {

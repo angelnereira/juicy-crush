@@ -178,7 +178,10 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
             _miniPlayer(),
             JuicyNav(
               selectedIndex: 0,
-              onDestinationSelected: (_) => Navigator.of(context).maybePop(),
+              onDestinationSelected: (index) {
+                Navigator.of(context).popUntil((r) => r.isFirst);
+                homeNavTo.value?.call(index);
+              },
             ),
           ],
         ),
