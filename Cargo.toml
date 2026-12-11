@@ -1,6 +1,6 @@
 [package]
 name = "juicy-crush"
-version = "0.11.8"
+version = "0.11.9"
 edition = "2021"
 description = "Biblioteca musical local, portable y offline-first con preparacion DJ e integracion con Mixxx"
 license = "MIT"

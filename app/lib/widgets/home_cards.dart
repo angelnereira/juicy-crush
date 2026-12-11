@@ -7,7 +7,6 @@ import '../local_audio.dart' show spoolProgress;
 import '../local_library.dart';
 import '../theme.dart';
 import 'juicy_artwork.dart';
-import 'juicy_chip_rail.dart';
 import 'local_status_dot.dart';
 import 'selected_track.dart';
 
@@ -169,11 +168,16 @@ class LocalStatusDotSlot extends StatefulWidget {
     this.size,
     this.alignment = Alignment.center,
     this.showLabel = false,
+    this.fallbackStatus,
   });
 
   final String trackId;
   final double? size;
   final AlignmentGeometry alignment;
+
+  /// Estado derivado del manifiesto, usado solo mientras el índice aún no
+  /// ha podido responder (offline/pruebas). Al cargar facts, manda el índice.
+  final LocalTrackStatus? fallbackStatus;
 
   /// Punto + etiqueta textual legible («Local»/«Descargando…»/«Sin
   /// descargar»); si esta pista es la que se esta bufando, muestra el
@@ -207,6 +211,7 @@ class _LocalStatusDotSlotState extends State<LocalStatusDotSlot> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.trackId != widget.trackId) {
       _facts = LocalTrackStatusFacts(trackId: widget.trackId);
+      _factsLoaded = false;
       unawaited(_refresh());
     }
   }
@@ -219,14 +224,16 @@ class _LocalStatusDotSlotState extends State<LocalStatusDotSlot> {
     super.dispose();
   }
 
-  /// Degradación segura: sin índice (o con la BD cerrada) no hay copia local
-  /// verificable, así que `missing` es el único estado honesto.
-  static Future<LocalTrackStatusFacts> _readFacts(String trackId) async {
-    if (trackId.isEmpty) return LocalTrackStatusFacts(trackId: trackId);
+  bool _factsLoaded = false;
+
+  /// `null` = índice no disponible todavía (aún no se afirma nada): manda
+  /// el `fallbackStatus` derivado si la superficie lo aporta.
+  static Future<LocalTrackStatusFacts?> _readFacts(String trackId) async {
+    if (trackId.isEmpty) return null;
     try {
       return await LocalLibrary().statusFacts(trackId);
     } catch (_) {
-      return LocalTrackStatusFacts(trackId: trackId);
+      return null;
     }
   }
 
@@ -234,7 +241,12 @@ class _LocalStatusDotSlotState extends State<LocalStatusDotSlot> {
     final id = widget.trackId;
     final facts = await _readFacts(id);
     if (!mounted || id != widget.trackId) return;
-    setState(() => _facts = facts);
+    setState(() {
+      if (facts != null) {
+        _facts = facts;
+        _factsLoaded = true;
+      }
+    });
   }
 
   Future<void> _subscribe() async {
@@ -256,8 +268,11 @@ class _LocalStatusDotSlotState extends State<LocalStatusDotSlot> {
     final spoolingThis = spool != null &&
         widget.trackId.isNotEmpty &&
         (selectedTrack.value?['id']?.toString() ?? '') == widget.trackId;
-    final status =
-        spoolingThis ? LocalTrackStatus.importing : localTrackStatus(_facts);
+    final status = spoolingThis
+        ? LocalTrackStatus.importing
+        : (!_factsLoaded && widget.fallbackStatus != null
+            ? widget.fallbackStatus!
+            : localTrackStatus(_facts));
     final dot = LocalStatusDot(
       status: status,
       trackId: widget.trackId,
@@ -800,47 +815,6 @@ class HomeMixCard extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Carrusel heredado de «Speed dial»: se conserva como componente público
-/// por si otra pantalla vuelve a necesitarlo; el Inicio ya no lo usa. Como todo
-/// grupo de tarjetas, es UNA sola fila deslizable con barra invisible: nunca
-/// un `Wrap` de varias filas.
-class HomeSpeedDialGrid extends StatelessWidget {
-  const HomeSpeedDialGrid({
-    super.key,
-    required this.items,
-    required this.onTap,
-  });
-
-  final List<Map<String, dynamic>> items;
-  final ValueChanged<Map<String, dynamic>> onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final spacing = context.metrics.sm;
-        final width = (constraints.maxWidth - spacing) / 2;
-        return JuicyChipRail(
-          spacing: spacing,
-          height: width,
-          semanticsLabel: 'Speed dial',
-          children: <Widget>[
-            for (final item in items)
-              JuicyRailItem(
-                height: width,
-                child: HomeSpeedDialCard(
-                  item: item,
-                  width: width,
-                  onTap: () => onTap(item),
-                ),
-              ),
-          ],
-        );
-      },
     );
   }
 }

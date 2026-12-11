@@ -9,15 +9,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
-import '../data/library_index.dart' show LocalLibraryIndex, LocalTrackStatusEvent;
 import '../design/design.dart' hide JuicyMetrics;
-import '../local_library.dart' show LocalLibrary, LocalTrackStatus;
 import '../theme.dart';
 import '../widgets/dj_mini_player.dart';
 import '../widgets/home_cards.dart';
 import '../widgets/dj_nav.dart';
 import '../widgets/juicy_artwork.dart';
-import '../widgets/local_status_dot.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
 import 'playlist_detail_screen.dart';
@@ -332,7 +329,7 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
                   ),
                   // Hueco fijo y alineado en todas las tarjetas: ni segunda
                   // fila ni recorte adicional del título.
-                  _LocalStatusSlot(trackId: _trackIdOf(track)),
+                  LocalStatusDotSlot(trackId: _trackIdOf(track)),
                 ],
               ),
               Text(
@@ -390,74 +387,3 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
   }
 }
 
-/// Hueco fijo para el punto de estado en las tarjetas del carrusel.
-class _LocalStatusSlot extends StatefulWidget {
-  const _LocalStatusSlot({required this.trackId});
-
-  final String trackId;
-
-  @override
-  State<_LocalStatusSlot> createState() => _LocalStatusSlotState();
-}
-
-class _LocalStatusSlotState extends State<_LocalStatusSlot> {
-  final LocalLibrary _library = LocalLibrary();
-  StreamSubscription<LocalTrackStatusEvent>? _subscription;
-  Future<LocalTrackStatus>? _status;
-
-  @override
-  void initState() {
-    super.initState();
-    _status = _readStatus();
-    unawaited(_listen());
-  }
-
-  /// `LocalLibrary.statusOf` deriva de `LocalLibraryIndex.factsOf`; sin índice
-  /// o ante cualquier fallo, el punto degrada a `missing`.
-  Future<LocalTrackStatus> _readStatus() async {
-    if (widget.trackId.isEmpty) return LocalTrackStatus.missing;
-    try {
-      return await _library.statusOf(widget.trackId);
-    } catch (_) {
-      return LocalTrackStatus.missing;
-    }
-  }
-
-  Future<void> _listen() async {
-    try {
-      final index = await LocalLibraryIndex.instance();
-      _subscription = index.statusChanges.listen((event) {
-        if (!mounted || event.trackId != widget.trackId) return;
-        setState(() => _status = _readStatus());
-      });
-    } catch (_) {
-      // Sin índice el punto permanece en `missing`.
-    }
-  }
-
-  @override
-  void dispose() {
-    unawaited(_subscription?.cancel());
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final m = context.metrics;
-    return SizedBox(
-      width: m.sm,
-      height: m.sm,
-      child: Center(
-        child: FutureBuilder<LocalTrackStatus>(
-          future: _status,
-          initialData: LocalTrackStatus.missing,
-          builder: (context, snapshot) => LocalStatusDot(
-            status: snapshot.data ?? LocalTrackStatus.missing,
-            trackId: widget.trackId,
-            size: m.grid,
-          ),
-        ),
-      ),
-    );
-  }
-}

@@ -217,14 +217,10 @@ class _TrackOptionsSheetState extends State<TrackOptionsSheet> {
   /// Estado honesto del chip: señales del índice Drift, o las que trae
   /// `trackInfo` cuando el índice no está disponible (pruebas/offline).
   LocalTrackStatus _derivedLocalStatus() {
-    final files = _track['files'] as List? ?? const [];
-    if (files.isNotEmpty || _track['downloaded'] == true) {
-      return LocalTrackStatus.available;
-    }
     if (_busy && _panel == _Panel.importAudio) {
       return LocalTrackStatus.importing;
     }
-    return LocalTrackStatus.missing;
+    return derivedLocalTrackStatus(_track);
   }
 
   Future<LocalTrackStatus> _readLocalStatus() async {

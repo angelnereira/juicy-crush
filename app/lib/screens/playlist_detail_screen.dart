@@ -6,7 +6,7 @@
 // `JuicyArtwork`, `context.colors`, `context.type` y `context.metrics`.
 library;
 
-import 'dart:async' show StreamSubscription, unawaited;
+import 'dart:async' show unawaited;
 import 'dart:io';
 import 'dart:math' show Random;
 
@@ -17,13 +17,11 @@ import 'package:share_plus/share_plus.dart';
 import '../app_state.dart';
 import '../data/library_index.dart';
 import '../design/design.dart' hide JuicyMetrics;
-import '../local_library.dart' show LocalLibrary;
 import '../theme.dart';
 import '../widgets/dj_mini_player.dart';
 import '../widgets/dj_nav.dart';
 import '../widgets/home_cards.dart';
 import '../widgets/juicy_artwork.dart';
-import '../widgets/local_status_dot.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/selected_track.dart';
 import '../widgets/track_options_sheet.dart';
@@ -67,70 +65,6 @@ String _viewsLabel(Map<String, dynamic> playlist) {
   return count == null ? '' : '${count.abs()} views';
 }
 
-/// Señal que ya trae el manifiesto cuando el índice no responde (offline).
-LocalTrackStatus _derivedStatus(Map<String, dynamic> track) {
-  final files = track['files'] as List? ?? const <dynamic>[];
-  return files.isNotEmpty || track['downloaded'] == true
-      ? LocalTrackStatus.available
-      : LocalTrackStatus.missing;
-}
-
-/// Punto de estado con el estado real de la pista: consulta `factsOf` del
-/// índice local y sigue sus cambios publicados, sin sondeo ni red.
-class _TrackStatusDot extends StatefulWidget {
-  const _TrackStatusDot({required this.trackId, required this.fallback});
-
-  final String trackId;
-  final LocalTrackStatus fallback;
-
-  @override
-  State<_TrackStatusDot> createState() => _TrackStatusDotState();
-}
-
-class _TrackStatusDotState extends State<_TrackStatusDot> {
-  late LocalTrackStatus _status = widget.fallback;
-  StreamSubscription<LocalTrackStatusEvent>? _sub;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
-
-  Future<void> _load() async {
-    if (widget.trackId.isNotEmpty) {
-      try {
-        final facts = await LocalLibrary().statusFacts(widget.trackId);
-        if (mounted) setState(() => _status = localTrackStatus(facts));
-      } catch (_) {
-        // Sin índice: se conserva la señal del manifiesto.
-      }
-    }
-    try {
-      final index = await LocalLibraryIndex.instance();
-      if (!mounted) return;
-      _sub = index.statusChanges.listen((event) {
-        if (event.trackId != widget.trackId || !mounted) return;
-        setState(() => _status = event.status);
-      });
-    } catch (_) {
-      // Sin índice Drift: no hay flujo de cambios que escuchar.
-    }
-  }
-
-  @override
-  void dispose() {
-    unawaited(_sub?.cancel());
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    child: LocalStatusDot(status: _status, trackId: widget.trackId),
-  );
-}
-
 /// Hueco fijo y alineado, del mismo tamaño que el de la cola del reproductor.
 /// Va en la esquina de la miniatura: no resta ancho a `artista · duración`.
 Widget _statusSlot(BuildContext context, Map<String, dynamic> track) {
@@ -144,9 +78,9 @@ Widget _statusSlot(BuildContext context, Map<String, dynamic> track) {
         border: Border.all(color: context.colors.outlineVariant),
       ),
       child: Center(
-        child: _TrackStatusDot(
+        child: LocalStatusDotSlot(
           trackId: track['id']?.toString() ?? '',
-          fallback: _derivedStatus(track),
+          fallbackStatus: derivedLocalTrackStatus(track),
         ),
       ),
     ),
@@ -158,36 +92,13 @@ class PlaylistDetailScreen extends StatefulWidget {
     super.key,
     required this.settings,
     required this.playlist,
-    this.onBack,
-    this.onCast,
-    this.onSparkle,
-    this.onMore,
-    this.onDownload,
-    this.onShuffle,
-    this.onPlay,
-    this.onAddSong,
-    this.onTrackTap,
-    this.onTrackMore,
   });
 
   final AppSettings settings;
   final Map<String, dynamic> playlist;
 
-  /// Controles de la cabecera superpuesta al collage.
-  final VoidCallback? onBack;
-  final VoidCallback? onCast;
-  final VoidCallback? onSparkle;
-  final VoidCallback? onMore;
 
-  /// Botones circulares y acciones de edición: sin efecto por defecto, para
-  /// que la ruta que monte la pantalla decida qué es seguro ejecutar.
-  final VoidCallback? onDownload;
-  final VoidCallback? onShuffle;
-  final VoidCallback? onPlay;
-  final VoidCallback? onAddSong;
 
-  final ValueChanged<Map<String, dynamic>>? onTrackTap;
-  final ValueChanged<Map<String, dynamic>>? onTrackMore;
 
   @override
   State<PlaylistDetailScreen> createState() =>
@@ -214,11 +125,6 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
 
   /// Sin callback, «play» sólo publica la selección: jamás descarga audio.
   void _safePlay() {
-    final callback = widget.onPlay;
-    if (callback != null) {
-      callback();
-      return;
-    }
     if (_tracks.isNotEmpty) {
       selectTrack(_tracks.first);
       requestPlayback(_tracks.first);
@@ -298,21 +204,11 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   }
 
   void _safeTrackTap(Map<String, dynamic> track) {
-    final callback = widget.onTrackTap;
-    if (callback != null) {
-      callback(track);
-      return;
-    }
     selectTrack(track);
     requestPlayback(track);
   }
 
   void _openTrackOptions(Map<String, dynamic> track) {
-    final callback = widget.onTrackMore;
-    if (callback != null) {
-      callback(track);
-      return;
-    }
     unawaited(
       TrackOptionsSheet.show(
         context,
@@ -407,11 +303,6 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   }
 
   Future<void> _openAddSong() async {
-    final callback = widget.onAddSong;
-    if (callback != null) {
-      callback();
-      return;
-    }
     final picked = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       showDragHandle: true,
@@ -544,19 +435,11 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                 context,
                 Icons.arrow_back_rounded,
                 'Volver',
-                widget.onBack ?? () => Navigator.of(context).maybePop(),
+                () => Navigator.of(context).maybePop(),
               ),
               const Spacer(),
-              if (widget.onCast != null)
-                _overlayIcon(context, Icons.cast_rounded, 'Emitir', widget.onCast),
               _overlayIcon(context, Icons.play_arrow_rounded, 'Reproducir',
                   _safePlay),
-              if (widget.onSparkle != null)
-                _overlayIcon(
-                    context, Icons.auto_awesome_rounded, 'Sugerencias', widget.onSparkle),
-              if (widget.onMore != null)
-                _overlayIcon(
-                    context, Icons.more_vert_rounded, 'Más opciones', widget.onMore),
             ],
           ),
         ),
@@ -699,7 +582,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
             context,
             icon: Icons.download_rounded,
             label: 'Exportar playlist',
-            onPressed: widget.onDownload ?? _exportDefault,
+            onPressed: _exportDefault,
           ),
           const Spacer(),
           _circleButton(
@@ -715,7 +598,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
             context,
             icon: Icons.shuffle_rounded,
             label: 'Reproducir una al azar',
-            onPressed: widget.onShuffle ?? _playRandom,
+            onPressed: _playRandom,
             filled: false,
             foreground: context.colors.onSurfaceVariant,
           ),

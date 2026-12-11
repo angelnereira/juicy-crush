@@ -83,11 +83,13 @@ void main() {
 
   test('Estado de persistencia local con tres valores', () {
     final chip = _read('lib/widgets/local_status_chip.dart');
-    expect(chip, contains('LocalTrackStatus.missing'));
-    expect(chip, contains('LocalTrackStatus.importing'));
-    expect(chip, contains('LocalTrackStatus.available'));
-    expect(chip, contains('Sin descargar'));
-    expect(chip, contains('En el dispositivo'));
+    // Una sola fuente de etiquetas y colores: el punto; el chip delega.
+    final dot = _read('lib/widgets/local_status_dot.dart');
+    expect(chip, contains('LocalStatusDot.labelOf'));
+    expect(chip, contains('scheme.tertiary'));
+    expect(dot, contains('Sin descargar'));
+    expect(dot, contains('En el dispositivo'));
+    expect(dot, contains('Importando'));
   });
 
   test('Punto de estado persistente en el reproductor, sin literales ni Wrap', () {
@@ -119,9 +121,7 @@ void _noMockProductionData() {
   expect(search, isNot(contains('demarco mr chief')));
   final mini = _read('lib/widgets/mini_player.dart');
   expect(mini, isNot(contains('assets/images/logo.png')));
-  final row = _read('lib/widgets/dj_track_row.dart');
-  expect(row, isNot(contains('Image.asset')));
-  final timeline = _read('lib/widgets/set_timeline.dart');
-  expect(timeline, isNot(contains('Image.asset')));
+  final artwork = _read('lib/widgets/juicy_artwork.dart');
+  expect(artwork, isNot(contains('assets/images/logo.png')));
 }
 

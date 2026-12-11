@@ -693,8 +693,6 @@ class FilterSummaryRow extends StatelessWidget {
   }
 }
 
-/// Selector de ámbito de búsqueda: vive en su propia fila y no se parece a un
-/// filtro. El modo online nunca mezcla sus resultados con la biblioteca.
 class SearchScopeRow extends StatelessWidget {
   const SearchScopeRow({
     super.key,

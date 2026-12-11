@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../data/library_index.dart';
 import '../theme.dart';
+import 'local_status_dot.dart';
 
 // El contrato público del chip incluye el estado que pinta: las pantallas y
 // las filas de lista importan sólo este archivo.
@@ -34,11 +35,9 @@ class LocalStatusChip extends StatelessWidget {
   /// Reduce el padding en filas densas; mantiene icono y texto.
   final bool compact;
 
-  static String labelOf(LocalTrackStatus status) => switch (status) {
-        LocalTrackStatus.missing => 'Sin descargar',
-        LocalTrackStatus.importing => 'Importando…',
-        LocalTrackStatus.available => 'En el dispositivo',
-      };
+  /// Una sola etiqueta por estado en toda la app (la del punto).
+  static String labelOf(LocalTrackStatus status) =>
+      LocalStatusDot.labelOf(status);
 
   @override
   Widget build(BuildContext context) {
@@ -47,7 +46,7 @@ class LocalStatusChip extends StatelessWidget {
     final label = labelOf(status);
     final color = switch (status) {
       LocalTrackStatus.missing => scheme.onSurfaceVariant,
-      LocalTrackStatus.importing => scheme.primary,
+      LocalTrackStatus.importing => scheme.tertiary,
       LocalTrackStatus.available => scheme.primary,
     };
 

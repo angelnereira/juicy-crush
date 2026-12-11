@@ -80,3 +80,12 @@ lote; lo pendiente queda para lotes siguientes con test por hallazgo.
 - Sync/import: timeouts Dart dedicados (90 s import/sync, 120 s metricas) alineados con extract/pacing del servidor; import-url en Rust ahora append+dedupe en 'Hallados online' (antes sustituia). Re-import sigue append-only (sync es el que aplica orden/remociones).
 - Metadatos: lectores de view_count leen tambien metrics.view_count anidado; refresco de metricas en NowPlaying acotado una vez por pista y sesión (sin bucle si falla).
 - Servidor: el fallback de stream usa la descarga con reintentos del resolver (downloadServerFile), no una llamada directa.
+
+## Consolidacion anti-fantasma (2026-12-11, v0.11.10)
+
+- Estado de pista: un solo slot (`LocalStatusDotSlot` con etiqueta y fallback) y una sola derivacion (`derivedLocalTrackStatus`); borrados los lectores privados de Novedades y Detalle; `labelOf` y color de `importing` unificados (tertiary) entre punto y chip.
+- API: borrado el cluster sin callers (`health`, `list`, `job`, `cancelJob`, `jobEvents`+`_pollJob` y constantes SSE). `resumeJob` ya estaba retirado (410 en Rust).
+- Subsistema fantasma: borrados `AppSession`, `JobQueue` y `JobQueueBanner` (nunca instanciados; la cancelacion real de imports locales sigue siendo el flag de la propia pantalla).
+- Widgets/pantalla fantasma borrados con sus tests: `MiniPlayer` (clase), `JuicyNowPlayingOverlay`, `WaveformStrip`, `TrackRow`/`MetricChip`, `CollapsibleTrackEditor`/`InlineBanner`/`WaveformWithMarkers`, `BatchActionBar`, `SearchScopeRow`, `HomeSpeedDialGrid/Card`, barrel `dj_widgets`, `SetsScreen`+`SetTimeline` (dominio de sets puro se conserva).
+- `PlaylistDetailScreen`: eliminados los 10 callbacks que nadie pasaba; la pantalla es autonoma con defaults reales.
+- Sigue pendiente (documentado, no fantasma): `LocalDataApi` como contenedor de acceso a Drift (sus metodos batch/undo sin caller se revisan en lote propio), endpoints Rust sin uso Dart (analyze/recommendations/metadata) como superficie futura del motor, y renombrar playlist (endpoint).

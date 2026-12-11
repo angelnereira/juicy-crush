@@ -3,7 +3,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:juicy_crush_app/design/design.dart';
-import 'package:juicy_crush_app/widgets/dj_widgets.dart';
+import 'package:juicy_crush_app/widgets/dj_mini_player.dart';
+import 'package:juicy_crush_app/widgets/dj_nav.dart';
 
 import 'support.dart';
 

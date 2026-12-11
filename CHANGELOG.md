@@ -473,3 +473,23 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `src/store.rs`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.9 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.8`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `38e171a` fix(sync): parches de la auditoria de charts/sync/metadatos y playback desde el motor
+- **Archivos tocados:**
+- `app/lib/api.dart`
+- `app/lib/local_audio.dart`
+- `app/lib/local_youtube.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/screens/playlist_detail_screen.dart`
+- `app/lib/screens/search_screen.dart`
+- `app/lib/widgets/home_cards.dart`
+- `app/test/audio/fakes.dart`
+- `docs/auditoria-v0.1/VIGILANCIA_UI_2026-12-11.md`
+- `src/http.rs`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+

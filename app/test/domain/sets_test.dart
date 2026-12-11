@@ -8,10 +8,8 @@ library;
 
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:juicy_crush_app/domain/sets.dart';
-import 'package:juicy_crush_app/screens/sets_screen.dart';
 
 CompatibilityEval _emptyEval() =>
     CompatibilityEval.fromJson(const <String, dynamic>{});
@@ -456,31 +454,4 @@ void main() {
     });
   });
 
-  group('pantalla · un solo botón primario y acciones no automáticas', () {
-    testWidgets(' línea de tiempo vertical, botón único y plan→confirmar→deshacer', (tester) async {
-      final set = _twoTrackSet();
-      final before = set.entries.map((entry) => entry.trackId).toList();
-      await tester.pumpWidget(MaterialApp(home: SetsScreen(initialSet: set)));
-      await tester.pump();
-
-      expect(find.byType(FilledButton), findsOneWidget);
-      expect(find.bySemanticsLabel(RegExp('Pista 1: t1')), findsOneWidget);
-      expect(find.bySemanticsLabel(RegExp('Pista 2: t2')), findsOneWidget);
-      expect(set.entries.map((entry) => entry.trackId).toList(), before,
-          reason: 'construir la pantalla no reordena');
-
-      await tester.tap(find.byType(FilledButton));
-      await tester.pump();
-      expect(find.text('Confirmar plan'), findsOneWidget);
-
-      await tester.tap(find.byType(FilledButton));
-      await tester.pump();
-      expect(find.text('Deshacer'), findsOneWidget);
-      expect(find.byType(FilledButton), findsOneWidget);
-
-      await tester.tap(find.byType(FilledButton));
-      await tester.pump();
-      expect(find.text('Siguiente compatible'), findsOneWidget);
-    });
-  });
 }

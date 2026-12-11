@@ -61,6 +61,17 @@ LocalTrackStatus localTrackStatus(LocalTrackStatusFacts facts) {
   return LocalTrackStatus.missing;
 }
 
+/// Señal honesta que ya trae el mapa de la pista cuando el índice no está
+/// disponible (offline/pruebas): `files` no vacío o `downloaded` verdadero.
+/// Única derivación offline; las pantallas no reimplementan la regla.
+LocalTrackStatus derivedLocalTrackStatus(Map<String, dynamic>? track) {
+  if (track == null) return LocalTrackStatus.missing;
+  final files = track['files'] as List? ?? const <dynamic>[];
+  return files.isNotEmpty || track['downloaded'] == true
+      ? LocalTrackStatus.available
+      : LocalTrackStatus.missing;
+}
+
 /// Cambio publicado para que filas de lista y reproductor se actualicen.
 class LocalTrackStatusEvent {
   const LocalTrackStatusEvent(this.trackId, this.status);

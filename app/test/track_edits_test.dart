@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:juicy_crush_app/track_edits.dart';
 import 'package:juicy_crush_app/widgets/bpm_dial.dart';
 import 'package:juicy_crush_app/widgets/track_details_sheet.dart';
-import 'package:juicy_crush_app/widgets/waveform_strip.dart';
 
 void main() {
   group('payload enviado a PATCH /tracks/{id}', () {
@@ -84,52 +83,4 @@ void main() {
     expect(find.text('120'), findsOneWidget);
   });
 
-  testWidgets('la forma de onda expone el progreso al accesorio',
-      (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: const Scaffold(
-          body: WaveformStrip(
-            position: Duration(seconds: 30),
-            duration: Duration(seconds: 60),
-            seed: 'CoaeRQCfK2Q',
-          ),
-        ),
-      ),
-    );
-
-    expect(find.byType(WaveformStrip), findsOneWidget);
-    expect(
-      find.bySemanticsLabel(RegExp('Progreso de la pista')),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('la onda mueve el cabezal con acciones del lector',
-      (tester) async {
-    Duration? seeked;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: WaveformStrip(
-            position: const Duration(seconds: 30),
-            duration: const Duration(seconds: 60),
-            seed: 'abc',
-            onSeek: (value) => seeked = value,
-          ),
-        ),
-      ),
-    );
-
-    final node = tester.getSemantics(
-      find.bySemanticsLabel(RegExp('Progreso de la pista')),
-    );
-    // Flutter exige increasedValue/decreasedValue cuando hay acciones
-    // increase/decrease: su presencia confirma que el lector puede operar.
-    expect(node.label, 'Progreso de la pista');
-    expect(node.value, '0:30 de 1:00');
-    expect(node.increasedValue, '0:35');
-    expect(node.decreasedValue, '0:25');
-    expect(seeked, isNull, reason: 'las acciones no se ejecutan solas');
-  });
 }

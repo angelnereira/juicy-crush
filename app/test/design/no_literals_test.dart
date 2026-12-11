@@ -5,17 +5,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  // Solo widgets vivos: los fantasma (track row, banner, editor colapsable,
+  // timeline, waveform) se borraron en la consolidación v0.11.10.
   final widgets = <String>[
-    'dj_metric_chip.dart',
-    'dj_track_row.dart',
-    'dj_collapsible_track_editor.dart',
-    'dj_inline_banner.dart',
-    'dj_job_queue_banner.dart',
     'dj_mini_player.dart',
     'dj_nav.dart',
-    'batch_action_bar.dart',
-    'set_timeline.dart',
-    'waveform_with_markers.dart',
   ];
 
   test('0 colores/radios/fontSize literales en widgets nuevos', () {
@@ -45,26 +39,10 @@ void main() {
     final allowed = <String, Set<String>>{
       'accentPlay': <String>{
         'dj_mini_player.dart',
-        'waveform_with_markers.dart',
       },
-      'accentProgress': <String>{
-        'batch_action_bar.dart',
-        'dj_job_queue_banner.dart',
-        'dj_collapsible_track_editor.dart',
-        'waveform_with_markers.dart',
-      },
-      'accentConfidence': <String>{
-        'dj_metric_chip.dart',
-        'dj_collapsible_track_editor.dart',
-      },
-      'accentAlert': <String>{
-        'dj_inline_banner.dart',
-        'dj_job_queue_banner.dart',
-        'dj_collapsible_track_editor.dart',
-        'batch_action_bar.dart',
-        'set_timeline.dart',
-        'waveform_with_markers.dart',
-      },
+      'accentProgress': <String>{},
+      'accentConfidence': <String>{},
+      'accentAlert': <String>{}
     };
     for (final token in allowed.keys) {
       for (final name in widgets) {

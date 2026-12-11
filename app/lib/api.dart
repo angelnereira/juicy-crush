@@ -173,10 +173,6 @@ class TokenStore {
 class JuicyApi {
   static const _shortTimeout = Duration(seconds: 8);
   static const _defaultTimeout = Duration(seconds: 12);
-  static const _sseConnectTimeout = Duration(seconds: 8);
-  static const _sseIdleTimeout = Duration(seconds: 45);
-  static const _pollBackoffMs = [2000, 4000, 8000, 10000];
-  static const _terminalStatuses = ['done', 'partial', 'failed', 'cancelled'];
 
   final String baseUrl;
   /// Compatibilidad con `AppSettings.api`. El valor eficaz se toma primero de
@@ -286,36 +282,8 @@ class JuicyApi {
     return _decode(response, accepted: accepted);
   }
 
-  Future<Map<String, dynamic>> health() => _getJson('/health');
-
-  Future<Map<String, dynamic>> list(List<String> urls) async {
-    try {
-      return await _postJson('/list', {'urls': urls});
-    } catch (e) {
-      _remember(e, 'al buscar en línea');
-      if (urls.isEmpty) throw StateError('Pega un enlace para importar.');
-      final url = urls.first;
-      final Map<String, dynamic> result;
-      if (url.contains('list=')) {
-        result = await _youtube.playlist(url);
-      } else {
-        final video = await _youtube.video(url);
-        result = {
-          'id': video['id'],
-          'title': video['title'],
-          'kind': 'video',
-          'source_url': url,
-          'tracks': [video],
-        };
-      }
-      await _local.upsertPlaylist(result);
-      return result;
-    }
-  }
-
-  // ADR-00Y: `startDownload` se retiró. `/download` responde 410 Gone.
-  Future<Map<String, dynamic>> job(String id) => _getJson('/jobs/$id');
-
+  // ADR-00Y: la descarga y la reanudación de trabajos se retiraron.
+  // `/download` y `/jobs/{id}/resume` responden 410 Gone.
   /// Delta de charts desde el motor (`/charts/sync`): snapshots posteriores
   /// al cursor, con `rank_delta` ya calculado en el servidor.
   Future<Map<String, dynamic>> chartsSync({
@@ -323,10 +291,6 @@ class JuicyApi {
     int since = 0,
   }) =>
       _getJson('/charts/sync', {'region': region, 'since': '$since'});
-
-  /// Cancelación real (202, idempotente).
-  Future<Map<String, dynamic>> cancelJob(String id) =>
-      _postJson('/jobs/$id/cancel', null, accepted: true);
 
   Future<Map<String, dynamic>> files({String? dir}) async {
     try {
@@ -373,9 +337,6 @@ class JuicyApi {
       throw StateError('No encontramos esa playlist en el dispositivo.');
     }
   }
-
-  Future<Map<String, dynamic>> refreshPlaylist(String id) =>
-      _postJson('/playlists/${Uri.encodeComponent(id)}/refresh', null);
 
   Future<Map<String, dynamic>> reorderPlaylist(String id, List<String> ids) =>
       _postJson('/playlists/${Uri.encodeComponent(id)}/reorder', {'ids': ids});
@@ -689,15 +650,6 @@ class JuicyApi {
     return _postJson('/tags/auto', body);
   }
 
-  Future<Map<String, dynamic>> charts() async {
-    try {
-      return await _getJson('/charts', null, _shortTimeout);
-    } catch (e) {
-      _remember(e, 'al leer listas');
-      return {'count': 0, 'charts': <dynamic>[]};
-    }
-  }
-
   Future<Map<String, dynamic>> tracksByTag(String tag) async {
     try {
       return await _getJson('/tags/${Uri.encodeComponent(tag)}', null, _shortTimeout);
@@ -807,135 +759,7 @@ class JuicyApi {
     }
   }
 
-  Future<Map<String, dynamic>> watchList() async {
-    try {
-      return await _getJson('/watch', null, _shortTimeout);
-    } catch (e) {
-      _remember(e, 'al leer vigilancias');
-      return {'count': 0, 'watch': <dynamic>[]};
-    }
-  }
-
   Future<Map<String, dynamic>> addWatch(String url) =>
       _postJson('/watch', {'url': url});
 
-  Future<Map<String, dynamic>> checkWatch() async {
-    try {
-      return await _postJson('/watch/check', null, timeout: _shortTimeout);
-    } catch (e) {
-      _remember(e, 'al comprobar vigilancias');
-      return {'new_tracks': 0};
-    }
-  }
-
-  /// SSE con `snapshot`, `progress`, `heartbeat` y `terminal`.
-  /// - dedupe por `(job_id, seq)` y `Last-Event-ID` en cada reconexión;
-  /// - 3 reconexiones con backoff 2→4→8 s; luego polling a `GET /jobs/{id}`;
-  /// - el estado final se lee del job, nunca de `onDone`.
-  Stream<Map<String, dynamic>> jobEvents(String id) async* {
-    final seen = <String>{};
-    var lastId = 0;
-    var reconnects = 0;
-    http.Client? client;
-    while (true) {
-      try {
-        client = http.Client();
-        final request = http.Request('GET', _uri('/jobs/$id/events'));
-        request.headers.addAll(await _headers(json: false));
-        request.headers['Accept'] = 'text/event-stream';
-        if (lastId > 0) request.headers['Last-Event-ID'] = '$lastId';
-        final response = await client.send(request).timeout(_sseConnectTimeout);
-        if (response.statusCode != 200) {
-          final body = await response.stream.bytesToString();
-          throw ApiException(response.statusCode, body);
-        }
-        var name = 'message';
-        int? seq;
-        await for (final line in response.stream
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .timeout(_sseIdleTimeout)) {
-          if (line.startsWith('id:')) {
-            seq = int.tryParse(line.substring(3).trim()) ?? seq;
-          } else if (line.startsWith('event:')) {
-            name = line.substring(6).trim();
-          } else if (line.startsWith('data:')) {
-            final decoded = jsonDecode(line.substring(5).trim());
-            if (decoded is! Map<String, dynamic>) continue;
-            final payload = Map<String, dynamic>.from(decoded);
-            final eventSeq = payload['seq'] ?? seq;
-            if (eventSeq != null) {
-              final key = '$id:$eventSeq';
-              if (!seen.add(key)) continue; // nunca contar dos veces
-              final n = eventSeq is int ? eventSeq : int.tryParse('$eventSeq');
-              if (n != null && n > lastId) lastId = n;
-            }
-            payload['event'] = name;
-            if (name == 'terminal' || _terminalStatuses.contains(payload['status'])) {
-              final finished = await job(id); // estado final del job
-              final status = finished['status']?.toString() ??
-                  payload['status']?.toString() ??
-                  'partial';
-              yield {
-                ...finished,
-                ...payload,
-                'event': 'terminal',
-                'status': status,
-                'result': finished['result'] ?? payload['result'],
-              };
-              client.close();
-              return;
-            }
-            yield payload;
-          }
-        }
-        client.close(); // stream cerrado sin terminal: reconectar
-      } catch (e) {
-        _remember(e, 'al seguir el progreso');
-        final old = client;
-        client = null;
-        if (old != null) {
-          try {
-            old.close();
-          } catch (closeError) {
-            _remember(closeError, 'al cerrar el stream');
-          }
-        }
-      }
-      reconnects++;
-      if (reconnects > 3) {
-        yield* _pollJob(id, seen);
-        return;
-      }
-      await Future.delayed(
-        Duration(seconds: [2, 4, 8][reconnects - 1]),
-      );
-    }
-  }
-
-  /// Respaldo tras 3 reconexiones: sondea el job con backoff del servidor.
-  Stream<Map<String, dynamic>> _pollJob(String id, Set<String> seen) async* {
-    for (final backoff in _pollBackoffMs) {
-      await Future.delayed(Duration(milliseconds: backoff));
-      try {
-        final finished = await job(id);
-        final status = finished['status']?.toString() ?? '';
-        if (_terminalStatuses.contains(status)) {
-          final key = '$id:terminal';
-          if (seen.add(key)) {
-            yield {
-              ...finished,
-              'event': 'terminal',
-              'status': status,
-              'result': finished['result'],
-            };
-          }
-          return;
-        }
-      } catch (e) {
-        _remember(e, 'al consultar el trabajo');
-      }
-    }
-    throw ApiException(503, '');
-  }
 }

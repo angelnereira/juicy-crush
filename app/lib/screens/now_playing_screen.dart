@@ -1110,14 +1110,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
 
   /// Señal honesta que ya trae el mapa de la pista cuando el índice no está
   /// disponible (offline/pruebas): `files` o `downloaded` verdaderos.
-  LocalTrackStatus _derivedStatus(Map<String, dynamic>? track) {
-    if (track == null) return LocalTrackStatus.missing;
-    final files = track['files'] as List? ?? const <dynamic>[];
-    if (files.isNotEmpty || track['downloaded'] == true) {
-      return LocalTrackStatus.available;
-    }
-    return LocalTrackStatus.missing;
-  }
+  LocalTrackStatus _derivedStatus(Map<String, dynamic>? track) =>
+      derivedLocalTrackStatus(track);
 
   /// Lee el estado de la pista actual y de TODA la cola desde el índice local.
   /// `statusFacts` -> `factsOf` -> `localTrackStatus`: sin descargas ni red.
