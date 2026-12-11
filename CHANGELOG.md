@@ -331,3 +331,33 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `docs/auditoria-v0.1/UI_GAPS.md`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.3 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.2`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `74f22cd` fix(ux): latencia de tap, busqueda tokenizada, BPM honesto y hallazgos de vigilancia
+- **Archivos tocados:**
+- `app/lib/api.dart`
+- `app/lib/local_audio.dart`
+- `app/lib/local_youtube.dart`
+- `app/lib/main.dart`
+- `app/lib/screens/charts_screen.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/new_releases_screen.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/screens/playlist_detail_screen.dart`
+- `app/lib/screens/search_screen.dart`
+- `app/lib/widgets/dj_mini_player.dart`
+- `app/lib/widgets/mini_player.dart`
+- `app/lib/widgets/track_details_sheet.dart`
+- `app/test/audio/playback_state_test.dart`
+- `app/test/captures/capturas/02_search.png`
+- `app/test/captures/capturas/05_home_miniplayer.png`
+- `app/test/captures/capturas/07_new_releases.png`
+- `app/test/captures/capturas/08_playlist_detail.png`
+- `app/test/design/mini_player_nav_test.dart`
+- `app/test/local_youtube_search_test.dart`
+- `docs/auditoria-v0.1/VIGILANCIA_UI_2026-12-11.md`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
