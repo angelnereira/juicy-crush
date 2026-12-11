@@ -429,3 +429,47 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `docs/auditoria-v0.1/VIGILANCIA_UI_2026-12-11.md`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.8 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.7`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `29532b3` docs: registrar barrido de literales e investigacion de librerias
+- `e7609c0` fix(ui): cero literales de diseno y cache persistente de caratulas
+- **Archivos tocados:**
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/widgets/juicy_artwork.dart`
+- `app/lib/widgets/spectrogram_painter.dart`
+- `app/pubspec.lock`
+- `app/pubspec.yaml`
+- `app/test/captures/capturas/03_library.png`
+- `app/test/widgets/juicy_artwork_test.dart`
+- `docs/auditoria-v0.1/VIGILANCIA_UI_2026-12-11.md`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
+## v0.11.8 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.7`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `74c35ac` fix(api): contratos Dart-Rust rotos — tags PUT, chartsSync real, rutas portables con Range y staging de picker
+- `29532b3` docs: registrar barrido de literales e investigacion de librerias
+- `e7609c0` fix(ui): cero literales de diseno y cache persistente de caratulas
+- **Archivos tocados:**
+- `app/lib/api.dart`
+- `app/lib/app_state.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/now_playing_screen.dart`
+- `app/lib/widgets/juicy_artwork.dart`
+- `app/lib/widgets/spectrogram_painter.dart`
+- `app/pubspec.lock`
+- `app/pubspec.yaml`
+- `app/test/api_contract_test.dart`
+- `app/test/captures/capturas/03_library.png`
+- `app/test/widgets/juicy_artwork_test.dart`
+- `docs/auditoria-v0.1/VIGILANCIA_UI_2026-12-11.md`
+- `src/http.rs`
+- `src/store.rs`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
