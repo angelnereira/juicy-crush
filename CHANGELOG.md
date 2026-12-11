@@ -361,3 +361,15 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `docs/auditoria-v0.1/VIGILANCIA_UI_2026-12-11.md`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.4 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.3`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `37ccfa5` fix(playback): manifiesto en paralelo, spool por rangos paralelos y timeout en charts
+- **Archivos tocados:**
+- `app/lib/local_audio.dart`
+- `app/lib/local_youtube.dart`
+- `app/test/audio/atomic_download_test.dart`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
