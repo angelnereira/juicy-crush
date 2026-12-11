@@ -387,3 +387,22 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `app/lib/widgets/dj_mini_player.dart`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.6 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.5`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `09e8afa` fix(ux): lote paralelo de vigilancia (version real, campana, musica nueva, opciones y descargas)
+- **Archivos tocados:**
+- `app/lib/screens/home_screen.dart`
+- `app/lib/screens/library_screen.dart`
+- `app/lib/screens/search_screen.dart`
+- `app/lib/screens/settings_screen.dart`
+- `app/lib/widgets/track_options_sheet.dart`
+- `app/test/captures/capturas/01_home.png`
+- `app/test/captures/capturas/02_search.png`
+- `app/test/captures/capturas/05_home_miniplayer.png`
+- `app/test/captures/ui_guard_test.dart`
+- `docs/auditoria-v0.1/VIGILANCIA_UI_2026-12-11.md`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
