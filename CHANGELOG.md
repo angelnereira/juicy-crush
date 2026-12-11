@@ -373,3 +373,17 @@ Versionado semántico. Cada entrada registra el tipo de cambio que produjo el bu
 - `app/test/audio/atomic_download_test.dart`
 - **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
 
+## v0.11.5 — 2026-12-11
+
+- **Tipo de cambio:** `patch` (anterior: `0.11.4`)
+- **Motivo del bump:** corrección/ajuste que requiere recompilación
+- **Commits que generaron esta versión:**
+- `0cd1d61` fix(ux): tap-to-play universal y progreso de descarga visible en el mini-player
+- **Archivos tocados:**
+- `app/lib/local_audio.dart`
+- `app/lib/main.dart`
+- `app/lib/screens/home_screen.dart`
+- `app/lib/screens/new_releases_screen.dart`
+- `app/lib/widgets/dj_mini_player.dart`
+- **Verificación requerida antes del release:** `cargo test`, `flutter analyze`, `flutter test`, `flutter build apk --release`
+
