@@ -235,14 +235,22 @@ class LocalFallbackApi extends JuicyApi {
   Future<Map<String, dynamic>> chartsSync({
     String region = 'PA',
     int since = 0,
-  }) async =>
-      <String, dynamic>{
+  }) async {
+    try {
+      return await super.chartsSync(region: region, since: since);
+    } catch (_) {
+      // Sin motor no hay delta: vacío honesto con el cursor intacto, para
+      // que el servicio SWR no marque como fresco un vacío inventado por
+      // un fallback que ni siquiera intentó la petición real.
+      return <String, dynamic>{
         'region': region,
         'since': since,
         'cursor': since,
         'count': 0,
         'snapshots': <dynamic>[],
       };
+    }
+  }
   @override
   Future<Map<String, dynamic>> createPlaylist(String title) async {
     try {

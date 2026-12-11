@@ -579,6 +579,7 @@ impl Store {
         let title = patch_field::<Option<String>>(&patch, "title")?;
         let bpm = patch_field::<Option<f64>>(&patch, "bpm")?;
         let musical_key = patch_field::<Option<String>>(&patch, "musical_key")?;
+        let channel = patch_field::<Option<String>>(&patch, "channel")?;
         let genre = patch_field::<Option<String>>(&patch, "genre")?;
         let notes = patch_field::<Option<String>>(&patch, "notes")?;
         let tags = patch_field::<Option<Vec<String>>>(&patch, "tags")?;
@@ -608,6 +609,9 @@ impl Store {
                     if let Some(value) = &musical_key {
                         track.musical_key = value.clone();
                     }
+                    if let Some(value) = &channel {
+                        track.channel = value.clone();
+                    }
                     if let Some(value) = &genre {
                         track.genre = value.clone();
                     }
@@ -615,8 +619,16 @@ impl Store {
                         track.notes = value.clone();
                     }
                     if let Some(value) = &tags {
-                        track.tags = value.clone();
-                        if let Some(list) = value {
+                        // Misma normalización que PUT /tracks/{id}/tags:
+                        // trim + minúsculas + sin vacíos, en ambos espejos.
+                        let normalized = value.as_ref().map(|list| {
+                            list.iter()
+                                .map(|t| t.trim().to_lowercase())
+                                .filter(|t| !t.is_empty())
+                                .collect::<Vec<String>>()
+                        });
+                        track.tags = normalized.clone();
+                        if let Some(list) = &normalized {
                             tag_map.insert(track_id.to_string(), list.clone());
                         } else {
                             tag_map.remove(track_id);

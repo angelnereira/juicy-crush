@@ -18,7 +18,9 @@ pub mod recommend;
 use anyhow::Result;
 use axum::body::Body;
 use axum::extract::{Path, Query, RawQuery, Request, State};
-use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::header::{
+    ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
+};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::Event;
@@ -487,6 +489,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             get(export_playlist_text).post(export_playlist_files),
         )
         .route("/library/grants", post(issue_import_grant))
+        .route("/library/stage", post(stage_import_file))
         .route("/library/lake", get(library_lake))
         .route("/library/lake/migrate", post(library_lake_migrate))
         .route("/library/lake/rollback", post(library_lake_rollback))
@@ -1249,7 +1252,7 @@ async fn list_files(
     let dir = q.dir.as_deref().unwrap_or("");
     let root = st.library_root.safe(dir, false).map_err(path_error)?;
     let mut files = Vec::new();
-    collect_mp3(&root, &root, &mut files);
+    collect_mp3(&root, st.library_root.path(), &mut files);
     files.sort_by(|a, b| {
         a.get("path")
             .and_then(Value::as_str)
@@ -1265,6 +1268,7 @@ async fn list_files(
 async fn get_file(
     State(st): State<Arc<AppState>>,
     Query(q): Query<FilesQuery>,
+    headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let Some(rel) = q.path.as_deref() else {
         return bad("Falta 'path' (ruta relativa dentro de la biblioteca).");
@@ -1272,12 +1276,83 @@ async fn get_file(
     // La raíz sale del estado, jamás de `Query.dir`.
     let target = st.library_root.safe(rel, false).map_err(path_error)?;
     let target = st.library_root.revalidate(&target).map_err(path_error)?;
-    let bytes = tokio::fs::read(&target).await.map_err(ApiError::from)?;
+    let total = tokio::fs::metadata(&target)
+        .await
+        .map_err(ApiError::from)?
+        .len();
     let name = target
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "audio.mp3".into());
-    let mut response = Response::new(Body::from(bytes));
+
+    // Range de un solo intervalo (lo que pide el spool/descarga progresiva):
+    // sin Range se sirve entero; con Range inválido, 416 con el total.
+    let mut start = 0u64;
+    let mut end_excl = total;
+    let mut partial = false;
+    if let Some(spec) = headers.get(RANGE).and_then(|v| v.to_str().ok()) {
+        match parse_single_range(spec, total) {
+            Some((s, e)) => {
+                start = s;
+                end_excl = e;
+                partial = true;
+            }
+            None => {
+                let mut resp = Response::new(Body::from(Vec::<u8>::new()));
+                *resp.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+                resp.headers_mut().insert(
+                    ACCEPT_RANGES,
+                    "bytes".parse().expect("accept-ranges valido"),
+                );
+                resp.headers_mut().insert(
+                    CONTENT_RANGE,
+                    format!("bytes */{total}")
+                        .parse()
+                        .expect("content-range valido"),
+                );
+                return Ok(resp);
+            }
+        }
+    }
+
+    let slice_len = (end_excl - start) as usize;
+    let mut bytes = vec![0u8; slice_len];
+    if slice_len > 0 {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
+        let mut file = tokio::fs::File::open(&target)
+            .await
+            .map_err(ApiError::from)?;
+        if start > 0 {
+            file.seek(SeekFrom::Start(start))
+                .await
+                .map_err(ApiError::from)?;
+        }
+        file.read_exact(&mut bytes).await.map_err(ApiError::from)?;
+    }
+
+    let mut response = Response::new(Body::from(bytes.clone()));
+    if partial {
+        *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+        response.headers_mut().insert(
+            CONTENT_RANGE,
+            format!("bytes {start}-{} /{total}", end_excl - 1)
+                .replace(" /", "/")
+                .parse()
+                .expect("content-range valido"),
+        );
+    }
+    response.headers_mut().insert(
+        ACCEPT_RANGES,
+        "bytes".parse().expect("accept-ranges valido"),
+    );
+    response.headers_mut().insert(
+        CONTENT_LENGTH,
+        bytes
+            .len()
+            .to_string()
+            .parse()
+            .expect("content-length valido"),
+    );
     response.headers_mut().insert(
         CONTENT_TYPE,
         "audio/mpeg".parse().expect("content-type valido"),
@@ -1289,6 +1364,39 @@ async fn get_file(
             .expect("content-disposition valido"),
     );
     Ok(response)
+}
+
+/// Parsea un único rango `bytes=` (cerrado, abierto o sufijo) contra `total`.
+/// Devuelve `(inicio, fin_exclusivo)`; multi-rango o inválido -> `None` (416).
+fn parse_single_range(spec: &str, total: u64) -> Option<(u64, u64)> {
+    let spec = spec.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') || total == 0 {
+        return None;
+    }
+    let (first, last) = spec.split_once('-')?;
+    let first = first.trim();
+    let last = last.trim();
+    if first.is_empty() {
+        // Sufijo: últimos N bytes.
+        let suffix: u64 = last.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        return Some((total.saturating_sub(suffix), total));
+    }
+    let start: u64 = first.parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let end_incl: u64 = if last.is_empty() {
+        total - 1
+    } else {
+        last.parse().ok()?
+    };
+    if end_incl < start {
+        return None;
+    }
+    Some((start, end_incl.min(total - 1) + 1))
 }
 
 // ---------------------------------------------------------------------------
@@ -1465,6 +1573,8 @@ fn track_value(
         "published_at": track.published_at,
         "auto_tags": track.auto_tags,
         "metrics": track.metrics,
+        "cue_points": track.cue_points,
+        "lyrics": track.lyrics,
     })
 }
 
@@ -1872,8 +1982,11 @@ async fn track_info(
         if let Some((pos, track)) = playlist.tracks.iter().enumerate().find(|(_, t)| t.id == id) {
             let _ = pos;
             let mut files = Vec::new();
+            let mut seen_files = std::collections::HashSet::new();
             // Busca por ID leyendo los sidecars: el orden del DJ puede diferir
-            // del nombre de archivo original.
+            // del nombre de archivo original. Solo se publican ficheros que
+            // viven bajo `library_root`, como rutas relativas portables: es
+            // exactamente lo que acepta `GET /file?path=...`.
             for dir in [
                 st.default_out_dir.clone(),
                 st.default_out_dir.join("max"),
@@ -1896,7 +2009,7 @@ async fn track_info(
                     if info.get("id").and_then(Value::as_str) != Some(id.as_str()) {
                         continue;
                     }
-                    let file = info
+                    let raw_file = info
                         .get("file")
                         .and_then(Value::as_str)
                         .map(PathBuf::from)
@@ -1904,18 +2017,37 @@ async fn track_info(
                             dir.join(name.trim_end_matches(".info.json"))
                                 .with_extension("mp3")
                         });
-                    if file.exists() {
-                        let kind = if file.components().any(|c| c.as_os_str() == "optimized") {
-                            "optimized"
-                        } else {
-                            "max"
-                        };
-                        files.push(json!({
-                            "kind": kind,
-                            "path": file.to_string_lossy(),
-                            "size": std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0)
-                        }));
+                    // La sidecar puede guardar ruta absoluta (legado) o
+                    // portable relativa a la biblioteca: se resuelve contra
+                    // ambas bases y solo sobrevive lo que exista dentro.
+                    let candidates: Vec<PathBuf> = if raw_file.is_absolute() {
+                        vec![raw_file.clone()]
+                    } else {
+                        vec![st.default_out_dir.join(&raw_file), dir.join(&raw_file)]
+                    };
+                    let Some(resolved) = candidates.into_iter().find(|c| c.is_file()) else {
+                        continue;
+                    };
+                    let Ok(canon) = std::fs::canonicalize(&resolved) else {
+                        continue;
+                    };
+                    let Ok(rel) = canon.strip_prefix(st.library_root.path()) else {
+                        continue;
+                    };
+                    let portable = export::portable_relative(&canon, st.library_root.path());
+                    if !seen_files.insert(portable.clone()) {
+                        continue;
                     }
+                    let first = rel
+                        .components()
+                        .next()
+                        .map(|c| c.as_os_str() == "optimized")
+                        .unwrap_or(false);
+                    files.push(json!({
+                        "kind": if first { "optimized" } else { "max" },
+                        "path": portable,
+                        "size": std::fs::metadata(&canon).map(|m| m.len()).unwrap_or(0)
+                    }));
                 }
             }
             let links = export::read_link_index(&st.default_out_dir);
@@ -2526,6 +2658,90 @@ async fn issue_import_grant(
     ))
 }
 
+/// Staging de importación: el selector del sistema entrega rutas fuera de
+/// `library_root` (Descargas, almacenamiento externo) y el contrato G4 solo
+/// concede grants dentro de la raíz. Aquí el cliente sube el archivo -ya
+/// elegido por el usuario- y el servidor lo escribe en `.staging/` dentro
+/// de la raíz, emitiendo el grant sobre esa copia. Sin esto, importar
+/// cualquier MP3 fuera de la biblioteca era imposible (403 siempre).
+async fn stage_import_file(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Json<Value>, ApiError> {
+    let raw_name = headers
+        .get("x-juicy-filename")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("audio.mp3");
+    let decoded = percent_encoding::percent_decode_str(raw_name)
+        .decode_utf8_lossy()
+        .into_owned();
+    let file_name = std::path::Path::new(&decoded)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "audio.mp3".to_string());
+    let ext_ok = file_name
+        .rsplit('.')
+        .next()
+        .map(|e| e.eq_ignore_ascii_case("mp3"))
+        .unwrap_or(false);
+    if !ext_ok {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "Solo se pueden importar archivos MP3. Elige un MP3 de tu dispositivo.".into(),
+        ));
+    }
+    let staging_dir = st.library_root.path().join(".staging");
+    tokio::fs::create_dir_all(&staging_dir)
+        .await
+        .map_err(ApiError::from)?;
+    let staged = staging_dir.join(format!("{}.mp3", uuid::Uuid::new_v4()));
+    let mut file = tokio::fs::File::create(&staged)
+        .await
+        .map_err(ApiError::from)?;
+    const MAX_STAGE_BYTES: u64 = 1024 * 1024 * 1024;
+    let mut written: u64 = 0;
+    let mut stream = body.into_data_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| {
+            ApiError(
+                StatusCode::BAD_REQUEST,
+                "La subida se interrumpió. Vuelve a intentarlo.".into(),
+            )
+        })?;
+        written += chunk.len() as u64;
+        if written > MAX_STAGE_BYTES {
+            drop(file);
+            let _ = tokio::fs::remove_file(&staged).await;
+            return Err(ApiError(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "El archivo supera el tamaño máximo de importación (1 GB).".into(),
+            ));
+        }
+        use tokio::io::AsyncWriteExt;
+        file.write_all(&chunk).await.map_err(ApiError::from)?;
+    }
+    drop(file);
+    if written == 0 {
+        let _ = tokio::fs::remove_file(&staged).await;
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "El archivo elegido está vacío. Elige otro MP3.".into(),
+        ));
+    }
+    let (grant_id, expires_in_secs) = st
+        .grants
+        .issue(
+            &st.library_root,
+            staged.to_str().unwrap_or_default(),
+            &["mp3"],
+        )
+        .map_err(path_error)?;
+    Ok(Json(
+        json!({ "grant_id": grant_id, "expires_in_secs": expires_in_secs }),
+    ))
+}
+
 /// Importa un MP3 con `grant_id`; `wait=false` crea un job cancelable.
 async fn import_local_file(
     State(st): State<Arc<AppState>>,
@@ -2537,9 +2753,19 @@ async fn import_local_file(
     let adapter = UserFileAdapter::new(Arc::clone(&st.grants));
     adapter.authorize(&auth).map_err(acquisition_error)?;
     let source = st.grants.consume(&body.grant_id).map_err(path_error)?;
+    // Copia de staging ya importada: se borra al terminar (éxito o error)
+    // para no dejar duplicados fuera del Music Lake.
+    let staged_cleanup = {
+        let staging = st.library_root.path().join(".staging");
+        source.starts_with(&staging).then(|| source.clone())
+    };
     if body.wait {
         let flag = AtomicBool::new(false);
-        let value = import_local_core(&st, body, source, None, &flag).await?;
+        let outcome = import_local_core(&st, body, source, None, &flag).await;
+        if let Some(staged) = staged_cleanup {
+            let _ = tokio::fs::remove_file(staged).await;
+        }
+        let value = outcome?;
         return Ok(Json(value).into_response());
     }
     let request = json!({
@@ -2551,6 +2777,7 @@ async fn import_local_file(
     let task_state = Arc::clone(&st);
     let task_job = job_id.clone();
     tokio::spawn(async move {
+        let staged_cleanup = staged_cleanup;
         let (tx, mut rx) = mpsc::unbounded_channel::<ProgressEvent>();
         let manager = task_state.jobs.clone();
         let forward_id = task_job.clone();
@@ -2577,6 +2804,9 @@ async fn import_local_file(
         };
         let flag = cancel_flag(&task_job);
         let outcome = import_local_core(&task_state, body, source, Some(&progress), &flag).await;
+        if let Some(staged) = staged_cleanup {
+            let _ = tokio::fs::remove_file(staged).await;
+        }
         drop(tx);
         forwarder.await.ok();
         match outcome {
@@ -3800,6 +4030,185 @@ mod tests {
         assert_eq!(label, "Posición en lista configurada");
         let text = value.to_string().to_lowercase();
         assert!(!text.contains("youtube charts"));
+    }
+
+    #[tokio::test]
+    async fn put_tags_normalizes_like_the_contract() {
+        let app = router(api_state().await);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/tracks/t1/tags")
+                    .header("authorization", format!("Bearer {TEST_TOKEN}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"tags": [" House ", "", "DJ"]}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["tags"], json!(["house", "dj"]));
+    }
+
+    #[tokio::test]
+    async fn track_info_paths_are_portable_and_file_supports_range() {
+        let state = api_state().await;
+        let dir = state.default_out_dir.clone();
+        let max_dir = dir.join("max");
+        std::fs::create_dir_all(&max_dir).unwrap();
+        let mp3 = max_dir.join("t1.mp3");
+        std::fs::write(&mp3, b"0123456789").unwrap();
+        // Sidecar legado con ruta ABSOLUTA: el contrato debe devolver la
+        // ruta portable relativa que acepta GET /file.
+        std::fs::write(
+            dir.join("t1.info.json"),
+            json!({"id": "t1", "file": mp3.to_string_lossy()}).to_string(),
+        )
+        .unwrap();
+        let app = router(state);
+        let info = body_for(&app, "/tracks/t1/info").await;
+        let files = info["files"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0]["path"], "max/t1.mp3");
+        assert_eq!(files[0]["kind"], "max");
+
+        let full = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/file?path=max/t1.mp3")
+                    .header("authorization", format!("Bearer {TEST_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(full.status(), StatusCode::OK);
+        assert_eq!(full.headers().get("accept-ranges").unwrap(), "bytes");
+
+        let ranged = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/file?path=max/t1.mp3")
+                    .header("authorization", format!("Bearer {TEST_TOKEN}"))
+                    .header("range", "bytes=2-5")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            ranged.headers().get("content-range").unwrap(),
+            "bytes 2-5/10"
+        );
+        let bytes = axum::body::to_bytes(ranged.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&bytes[..], b"2345");
+
+        let invalid = app
+            .oneshot(
+                Request::builder()
+                    .uri("/file?path=max/t1.mp3")
+                    .header("authorization", format!("Bearer {TEST_TOKEN}"))
+                    .header("range", "bytes=99-100")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(invalid.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    }
+
+    #[tokio::test]
+    async fn staging_upload_then_import_links_mp3() {
+        let ffmpeg = PathBuf::from("/usr/bin/ffmpeg");
+        if !ffmpeg.is_file() {
+            return;
+        }
+        let state = api_state().await;
+        let mp3_dir = std::env::temp_dir().join(format!("juicy-stage-src-{}", std::process::id()));
+        std::fs::create_dir_all(&mp3_dir).unwrap();
+        let source = mp3_dir.join("origen.mp3");
+        let generated = std::process::Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "libmp3lame",
+                "-q:a",
+                "9",
+            ])
+            .arg(&source)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !generated {
+            return;
+        }
+        let bytes = std::fs::read(&source).unwrap();
+        let app = router(Arc::clone(&state));
+        let staged_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/library/stage")
+                    .header("authorization", format!("Bearer {TEST_TOKEN}"))
+                    .header("x-juicy-filename", "origen.mp3")
+                    .header("content-type", "application/octet-stream")
+                    .body(Body::from(bytes))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(staged_resp.status(), StatusCode::OK);
+        let staged_bytes = axum::body::to_bytes(staged_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let staged_value: Value = serde_json::from_slice(&staged_bytes).unwrap();
+        let grant_id = staged_value["grant_id"].as_str().unwrap().to_string();
+        assert!(!grant_id.is_empty());
+
+        let imported = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/library/import")
+                    .header("authorization", format!("Bearer {TEST_TOKEN}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"grant_id": grant_id, "track_id": "t1"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(imported.status(), StatusCode::OK);
+        // El staging no debe quedar como duplicado fuera del Music Lake.
+        let staging_dir = state.library_root.path().join(".staging");
+        let leftovers = std::fs::read_dir(&staging_dir)
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false);
+        assert!(
+            !leftovers,
+            "el temporal de staging debe limpiarse al importar"
+        );
     }
 
     #[tokio::test]

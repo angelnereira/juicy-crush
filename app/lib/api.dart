@@ -427,17 +427,42 @@ class JuicyApi {
   Future<Map<String, dynamic>> restorePlaylistOrder(String id) =>
       _postJson('/playlists/${Uri.encodeComponent(id)}/restore', null);
 
+  /// Normaliza un patch contra el contrato real de `PATCH /tracks/{id}`:
+  /// `artist` se traduce a `channel` (el campo canónico del motor) y las
+  /// etiquetas se recortan/minusculizan igual que en el servidor, para que
+  /// remoto y fallback local persistan exactamente lo mismo.
+  static Map<String, dynamic> normalizeTrackPatch(
+    Map<String, dynamic> patch,
+  ) {
+    final out = Map<String, dynamic>.from(patch);
+    if (out.containsKey('artist')) {
+      final artist = out.remove('artist');
+      if (!out.containsKey('channel') || out['channel'] == null) {
+        out['channel'] = artist;
+      }
+    }
+    final tags = out['tags'];
+    if (tags is List) {
+      out['tags'] = tags
+          .map((t) => t.toString().trim().toLowerCase())
+          .where((t) => t.isNotEmpty)
+          .toList();
+    }
+    return out;
+  }
+
   Future<Map<String, dynamic>> updateTrack(String id, Map<String, dynamic> patch) async {
+    final normalized = normalizeTrackPatch(patch);
     try {
       return await _sendJson(
         'PATCH',
         '/tracks/${Uri.encodeComponent(id)}',
-        body: patch,
+        body: normalized,
       );
     } catch (e) {
       _remember(e, 'al guardar los cambios');
-      await _local.patchTrack(id, patch);
-      return await _local.findTrack(id) ?? {'id': id, ...patch};
+      await _local.patchTrack(id, normalized);
+      return await _local.findTrack(id) ?? {'id': id, ...normalized};
     }
   }
 
@@ -489,6 +514,65 @@ class JuicyApi {
 
   /// G4: el selector entrega una ruta; el backend emite un `grant_id` de un
   /// solo uso (TTL 120 s). La ruta **nunca** se envía a `/library/import`.
+  /// Grant para la ruta elegida: directo si ya vive en la biblioteca;
+  /// si el servidor la rechaza por estar fuera de la raíz (selector del
+  /// sistema: Descargas, almacenamiento externo), se sube en streaming a
+  /// `/library/stage` y el grant se emite sobre la copia en staging.
+  Future<String> _grantForPath(String path) async {
+    try {
+      final granted = await _postJson('/library/grants', {'path': path});
+      final grantId = granted['grant_id']?.toString() ?? '';
+      if (grantId.isEmpty) {
+        throw StateError(
+          'No pudimos preparar el archivo seleccionado. Vuelve a intentarlo.',
+        );
+      }
+      return grantId;
+    } on ApiException catch (e) {
+      if (e.statusCode != 400 && e.statusCode != 403) rethrow;
+      return _stageFile(path);
+    }
+  }
+
+  Future<String> _stageFile(String path) async {
+    final file = File(path);
+    if (!file.existsSync()) {
+      throw StateError('No pudimos leer el archivo elegido. Elige otro MP3.');
+    }
+    final name = path.split(RegExp(r'[\\/]')).last;
+    final client = http.Client();
+    try {
+      final request = http.StreamedRequest('POST', _uri('/library/stage'));
+      request.headers.addAll(await _headers(json: false));
+      request.headers['Content-Type'] = 'application/octet-stream';
+      request.headers['x-juicy-filename'] = Uri.encodeComponent(name);
+      final sendFuture = client
+          .send(request)
+          .timeout(const Duration(minutes: 5));
+      try {
+        await file.openRead().pipe(request.sink);
+      } catch (_) {
+        try {
+          await request.sink.close();
+        } catch (_) {
+          // La respuesta de error del servidor manda sobre este cierre.
+        }
+        rethrow;
+      }
+      final streamed = await sendFuture;
+      final decoded = _decode(await http.Response.fromStream(streamed));
+      final grantId = decoded['grant_id']?.toString() ?? '';
+      if (grantId.isEmpty) {
+        throw StateError(
+          'No pudimos preparar el archivo seleccionado. Vuelve a intentarlo.',
+        );
+      }
+      return grantId;
+    } finally {
+      client.close();
+    }
+  }
+
   Future<Map<String, dynamic>> importLocalFile({
     required String path,
     String? title,
@@ -499,11 +583,7 @@ class JuicyApi {
     List<String>? tags,
     String? trackId,
   }) async {
-    final granted = await _postJson('/library/grants', {'path': path});
-    final grantId = granted['grant_id']?.toString() ?? '';
-    if (grantId.isEmpty) {
-      throw StateError('No pudimos preparar el archivo seleccionado. Vuelve a intentarlo.');
-    }
+    final grantId = await _grantForPath(path);
     final body = <String, dynamic>{'grant_id': grantId};
     if (trackId != null && trackId.trim().isNotEmpty) {
       body['track_id'] = trackId.trim();
@@ -627,13 +707,24 @@ class JuicyApi {
     }
   }
 
+  /// El contrato real es `PUT /tracks/{id}/tags` (src/http.rs); un POST
+  /// recibía 405 y el fallback local lo enmascaraba. Normalización espejo
+  /// del servidor: trim + minúsculas + sin vacíos.
   Future<Map<String, dynamic>> setTags(String trackId, List<String> tags) async {
+    final normalized = tags
+        .map((t) => t.trim().toLowerCase())
+        .where((t) => t.isNotEmpty)
+        .toList();
     try {
-      return await _postJson('/tracks/${Uri.encodeComponent(trackId)}/tags', {'tags': tags});
+      return await _sendJson(
+        'PUT',
+        '/tracks/${Uri.encodeComponent(trackId)}/tags',
+        body: {'tags': normalized},
+      );
     } catch (e) {
       _remember(e, 'al guardar etiquetas');
-      await _local.patchTrack(trackId, {'tags': tags});
-      return {'id': trackId, 'tags': tags};
+      await _local.patchTrack(trackId, {'tags': normalized});
+      return {'id': trackId, 'tags': normalized};
     }
   }
 
@@ -641,16 +732,39 @@ class JuicyApi {
     final docs = await getApplicationDocumentsDirectory();
     final dir = Directory('${docs.path}/juicy-crush/offline');
     if (!dir.existsSync()) dir.createSync(recursive: true);
-    final target = File('${dir.path}/$localName');
-    if (target.existsSync() && target.lengthSync() > 0) return target;
-    final response = await http
-        .get(_uri('/file', {'path': serverPath}), headers: await _headers(json: false))
-        .timeout(_defaultTimeout);
-    if (response.statusCode != 200) {
-      throw ApiException(response.statusCode, response.body);
+    // Nombre plano siempre: el contrato de /file jamás recibe rutas del
+    // buzón local, y un `localName` con separadores no debe escapar.
+    final safeName = localName.split(RegExp(r'[\\/]')).last;
+    if (safeName.isEmpty || safeName == '.' || safeName == '..') {
+      throw StateError('Nombre de archivo local no válido.');
     }
-    await target.writeAsBytes(response.bodyBytes);
-    return target;
+    final target = File('${dir.path}/$safeName');
+    if (target.existsSync() && target.lengthSync() > 0) return target;
+    final client = http.Client();
+    try {
+      final request = http.Request(
+        'GET',
+        _uri('/file', {'path': serverPath}),
+      )..headers.addAll(await _headers(json: false));
+      // Timeout solo hasta cabeceras: el cuerpo puede tardar lo que tarde
+      // el archivo; se vuelca a disco en streaming, nunca entero en memoria.
+      final streamed = await client.send(request).timeout(_defaultTimeout);
+      if (streamed.statusCode != 200) {
+        final body = await streamed.stream.bytesToString();
+        throw ApiException(streamed.statusCode, body);
+      }
+      final sink = target.openWrite();
+      try {
+        await streamed.stream.pipe(sink);
+      } catch (_) {
+        await sink.close();
+        if (target.existsSync()) target.deleteSync();
+        rethrow;
+      }
+      return target;
+    } finally {
+      client.close();
+    }
   }
 
   Future<Map<String, dynamic>> onlineSearch(String query) async {
