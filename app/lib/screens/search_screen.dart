@@ -5,6 +5,7 @@ import 'charts_screen.dart';
 import 'playlist_detail_screen.dart';
 import 'new_releases_screen.dart';
 import '../app_state.dart';
+import '../download_notifications.dart';
 import '../data/library_index.dart' show LocalLibraryIndex, LocalTrackStatusEvent;
 import '../data/search.dart' show MetadataField, MetadataHit, searchMetadata;
 import '../data/db/database.dart' show LocalDatabase;
@@ -295,19 +296,31 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Future<void> _importOnline(Map<String, dynamic> item) async {
+    await DownloadNotifications.showProgress(
+      title: 'Guardando referencia',
+      percent: 0,
+    );
     try {
       await widget.settings.api.importFoundTrack(
         item['url']?.toString() ?? '',
         title: item['title']?.toString(),
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Canción añadida a tu biblioteca')),
+      await DownloadNotifications.showDone(
+        ok: true,
+        body: 'Referencia en Hallados online (sin descarga de audio)',
       );
-    } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No pudimos añadir esa canción')),
+        const SnackBar(
+          content: Text('Referencia guardada en Hallados online (sin descarga de audio)'),
+        ),
+      );
+    } catch (_) {
+      await DownloadNotifications.showDone(ok: false);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No pudimos guardar esa referencia')),
       );
     }
   }
@@ -362,8 +375,14 @@ class _SearchScreenState extends State<SearchScreen> {
     }
   }
 
-  Future<void> _refresh() =>
-      _query.isEmpty ? _loadVideos() : _search();
+  Future<void> _refresh() async {
+    _chartsFuture = null;
+    if (_query.isEmpty) {
+      await _loadVideos();
+    } else {
+      await _search();
+    }
+  }
 
   @override
   Widget build(BuildContext context) =>
@@ -640,13 +659,33 @@ class _SearchScreenState extends State<SearchScreen> {
                     .whereType<Map<String, dynamic>>()
                     .toList();
             if (charts.isEmpty) {
-              return Text(
-                snapshot.hasError
-                    ? 'Sin tendencias disponibles ahora'
-                    : 'Cargando tendencias…',
-                style: context.type.bodySmall?.copyWith(
-                  color: context.colors.onSurfaceVariant,
-                ),
+              if (snapshot.connectionState != ConnectionState.done) {
+                return Text(
+                  'Cargando tendencias…',
+                  style: context.type.bodySmall?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
+                );
+              }
+              return Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      snapshot.hasError
+                          ? 'Sin tendencias disponibles ahora'
+                          : 'Sin tendencias por ahora',
+                      style: context.type.bodySmall?.copyWith(
+                        color: context.colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _chartsFuture = widget.settings.api.publicCharts();
+                    }),
+                    child: const Text('Reintentar'),
+                  ),
+                ],
               );
             }
             return Column(

@@ -355,7 +355,10 @@ class _NewReleasesScreenState extends State<NewReleasesScreen> {
                   onToggle: miniPlayerToggle.value,
                   onNext: miniPlayerNext.value,
                   onPrevious: miniPlayerPrevious.value,
-                  onExpand: () => Navigator.of(context).maybePop(),
+                  onExpand: () {
+                    Navigator.of(context).popUntil((r) => r.isFirst);
+                    openNowPlaying.value?.call();
+                  },
                   statusDot: LocalStatusDotSlot(trackId: id),
                 );
               },

@@ -1557,6 +1557,9 @@ class LocalAudio {
           engine.close();
         }
       },
+      // Tap rápido: el manifiesto que tarda >8s cae al spool en vez de
+      // bloquear la primera sílaba durante 25s (el spool sigue teniendo 60s).
+      manifestTimeout: const Duration(seconds: 8),
       trackInfoTimeout: trackInfoTimeout,
       requestTimeout: downloadRequestTimeout,
       totalTimeout: downloadTotalTimeout,
@@ -1577,11 +1580,17 @@ class LocalAudio {
       unawaited(_handleCompletion(_generation));
       return;
     }
-    // `loading`/`buffering` no son reproducción: ni `playing` ni `paused`.
-    if (state.processingState != ProcessingState.ready ||
-        (_current == null && _currentStream == null)) {
+    if (_current == null && _currentStream == null) return;
+    // `loading`/`buffering` no son reproducción: si suena en buffering el
+    // estado honesto es `preparing` (nunca congelar el estado anterior).
+    if (state.processingState == ProcessingState.buffering ||
+        state.processingState == ProcessingState.loading) {
+      if (state.playing) {
+        _emitState(AudioPlaybackState.preparing);
+      }
       return;
     }
+    if (state.processingState != ProcessingState.ready) return;
     if (state.playing) {
       _emitState(AudioPlaybackState.playing);
     } else {

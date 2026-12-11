@@ -57,12 +57,11 @@ String _longDuration(int seconds) {
   return unit(minutes, 'minute', 'minutes');
 }
 
-/// El conteo declarado manda; sin él se conserva la etiqueta de la referencia
-/// como marcador de posición (los datos de captura son sólo semilla de pruebas).
+/// El conteo declarado manda; sin dato declarado no se inventa ninguno.
 String _viewsLabel(Map<String, dynamic> playlist) {
   final raw = playlist['view_count'] ?? playlist['views'];
   final count = raw is num ? raw.toInt() : int.tryParse(raw?.toString() ?? '');
-  return count == null ? '34 views' : '${count.abs()} views';
+  return count == null ? '' : '${count.abs()} views';
 }
 
 /// Señal que ya trae el manifiesto cuando el índice no responde (offline).
@@ -543,8 +542,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
     );
     final line = <String>[
       owner.isEmpty ? 'Biblioteca local' : owner,
-      'Public',
-      _viewsLabel(widget.playlist),
+      if (_viewsLabel(widget.playlist).isNotEmpty) _viewsLabel(widget.playlist),
       _longDuration(total),
     ].join(' · ');
 
@@ -912,7 +910,10 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                   onToggle: miniPlayerToggle.value,
                   onNext: miniPlayerNext.value,
                   onPrevious: miniPlayerPrevious.value,
-                  onExpand: () => Navigator.of(context).maybePop(),
+                  onExpand: () {
+                    Navigator.of(context).popUntil((r) => r.isFirst);
+                    openNowPlaying.value?.call();
+                  },
                   statusDot: LocalStatusDotSlot(trackId: id),
                 );
               },

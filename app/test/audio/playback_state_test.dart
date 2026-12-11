@@ -60,7 +60,8 @@ void main() {
       expect(public.last.processingState, ProcessingState.buffering);
       expect(states, isNot(contains(AudioPlaybackState.playing)));
       expect(audio.isPlaying, isFalse);
-      expect(audio.status, AudioPlaybackState.ready);
+      // Honesto: en buffering+play el estado visible es `preparing`.
+      expect(audio.status, AudioPlaybackState.preparing);
 
       await sub.cancel();
       await statusSub.cancel();

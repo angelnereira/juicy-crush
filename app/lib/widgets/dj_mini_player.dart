@@ -187,6 +187,7 @@ class JuicyMiniPlayer extends StatelessWidget {
                           ),
                         ),
                       ),
+                      if (onCast != null)
                       Semantics(
                         button: true,
                         label: 'Dispositivos de salida',

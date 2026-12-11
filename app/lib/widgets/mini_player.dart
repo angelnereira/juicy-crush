@@ -17,6 +17,12 @@ final ValueNotifier<VoidCallback?> miniPlayerNext =
 final ValueNotifier<VoidCallback?> miniPlayerPrevious =
     ValueNotifier<VoidCallback?>(null);
 
+/// Abrir «Ahora suena» desde cualquier superficie (incluidas rutas pushed):
+/// lo registra `HomePage` y lo consumen los mini-players secundarios, que
+/// antes cerraban su pantalla con `maybePop` en vez de abrir el reproductor.
+final ValueNotifier<VoidCallback?> openNowPlaying =
+    ValueNotifier<VoidCallback?>(null);
+
 /// Progreso real (0..1) del reproductor, compartido con el mini-player global.
 final ValueNotifier<double> miniPlayerProgress = ValueNotifier<double>(0.0);
 

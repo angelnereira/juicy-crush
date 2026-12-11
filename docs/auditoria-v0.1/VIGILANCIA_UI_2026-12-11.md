@@ -1,0 +1,51 @@
+# Vigilancia de interfaz — registro de sesión (2026-12-11)
+
+Vigilantes: `flutter-m3-design-specialist` (código/goldens) y `qa`
+(evidencia visual del Pixel 8 Pro, v0.11.2). Solo lectura; ningún vigilante
+editó archivos ni tocó el dispositivo. Lo aplicado va en el commit de este
+lote; lo pendiente queda para lotes siguientes con test por hallazgo.
+
+## Aplicado en este lote (verificado con tests)
+
+| Hallazgo | Corrección |
+|---|---|
+| «Preparando audio…» pegado mientras suena/pausa y arrastrado entre pistas (qa: back1/aftersheet/sheetclosed) | Guarda en UI (`!_playing && posición 0`) + emisión honesta `preparing` en buffering; test de contrato actualizado |
+| BPM 120 inventado persistible (qa: chevron) | BPM nullable de punta a punta; sin dato se muestra «Sin BPM en el archivo» y solo se guarda si el usuario lo ajusta |
+| Tendencias en carga eterna (qa: search/search2; M4 parcial) | Estados loading/vacío/error distinguibles con Reintentar; `_refresh` reinicia el future |
+| H1: overlay «Cerrar» tapaba el menú ⋮ del hero en dispositivo | Overlay retirado; el chevron del hero cierra vía `onCollapse` |
+| H2: cast visible pero inerte en todas las superficies | Sin `onCast` no se dibuja el icono; test de diseño actualizado |
+| H3: expandir el mini-player en rutas pushed hacía `maybePop` | Notificador global `openNowPlaying` registrado por `HomePage`; las pushed hacen `popUntil(primera)` + abrir |
+| M10: «34 views» y «Public» inventados en detalle | Sin dato declarado no se pinta segmento |
+| Pie «preferencia visual» contradictorio en ajustes de cola | Copy honesta + chevron visible en «Repetición» |
+
+## Pendiente (orden sugerido del vigilante de código)
+
+**ALTA**
+- H4 — Detalle de playlist: 7 botones inertes (`?? () {}` en overlay/descargar/editar/comentarios/aleatorio y Refine).
+- H5 — Novedades: tarjeta destacada y carrusel sin gesto real.
+- H6 — Nav inferior en rutas pushed miente (todo hace pop; índice fijo).
+- H7 — Modal «Importar audio» sin picker en ningún call-site.
+
+**MEDIA**
+- M1 campana de Inicio no tocable; M2 mic/filtros de Búsqueda solo snackbar (existe `FilterSheet`);
+  M3 chevron decorativo de «New music videos» y semántica «vídeo» para audio local;
+  M5 «Top global» y «Charts» abren lo mismo; M6 like/dislike/comentarios/Save sin función real;
+  M7 `setState` por tick de posición reconstruye todo + seek por evento de arrastre;
+  M8 doble ruta de play al tocar pista en Inicio; M9 chip de ánimo pegado y sparkle vacío;
+  M11 subtítulos truncados en Biblioteca («· …» sin conteo); M12 pestaña Descargas inerte
+  (id vacío); M13 merge invertido en opciones y BPM 120 en `_draftBpm`;
+  M14 primer pintado bloqueado por cadenas secuenciales (offline-first); M15 tirador de cola
+  y título con gestos ocultos sin affordance.
+
+**BAJA**
+- B1 flecha atrás de Búsqueda en reposo sin acción; B2 cabecera de Biblioteca casi invisible;
+  B3 mezcla ES/EN en la cáscara; B4 versión «1.0.0 (1)» falsa en Ajustes y selector de calidad
+  siempre vacío; B5 primer viewport apretado en pantallas cortas.
+
+## Pendiente de verificar en dispositivo (teléfono en manos del humano)
+
+1. Tap-to-play en línea cronometrado (fila y botón «+» por separado) con el teléfono libre.
+2. Charts PA/Global con red y `fetched_at` visibles.
+3. Importación por enlace con progreso en notificaciones (hoy referencia, sin descarga de audio).
+4. Segundo back desde el mini-player (salida controlada) y primer back con hoja abierta.
+5. Que «Preparando audio…» ya no aparece mientras suena (regresión del lote actual).

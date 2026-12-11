@@ -548,15 +548,27 @@ class JuicyApi {
       return await _getJson('/search', {'q': query});
     } catch (e) {
       _remember(e, 'al buscar');
-      final q = query.toLowerCase();
+      final tokens = query
+          .toLowerCase()
+          .split(RegExp(r'\s+'))
+          .where((t) => t.isNotEmpty)
+          .toList();
+      bool matchesAll(String haystack) {
+        final h = haystack.toLowerCase();
+        return tokens.every(h.contains);
+      }
+
       final local = await _local.playlists();
-      final playlists = local.where((p) =>
-          (p['title']?.toString() ?? '').toLowerCase().contains(q)).toList();
+      final playlists = local
+          .where((p) => matchesAll(p['title']?.toString() ?? ''))
+          .toList();
       final tracks = <dynamic>[];
       for (final playlist in local) {
         for (final track in (playlist['tracks'] as List? ?? const <dynamic>[])) {
           if (track is Map<String, dynamic> &&
-              (track['title']?.toString() ?? '').toLowerCase().contains(q)) {
+              matchesAll(
+                '${track['title'] ?? ''} ${track['channel'] ?? ''} ${track['artist'] ?? ''} ${track['tags'] ?? ''}',
+              )) {
             tracks.add(track);
           }
         }
@@ -646,7 +658,7 @@ class JuicyApi {
       return await _getJson('/online/search', {'q': query});
     } catch (e) {
       _remember(e, 'al buscar en línea');
-      final results = await _youtube.search(query);
+      final results = await _youtube.searchTokenized(query);
       return {'query': query, 'count': results.length, 'results': results};
     }
   }

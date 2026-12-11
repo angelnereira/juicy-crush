@@ -19,11 +19,12 @@ void main() {
     ));
     final size = tester.getSize(find.byType(JuicyMiniPlayer));
     expect(size.height, lessThanOrEqualTo(72));
-    expect(find.byType(IconButton), findsNWidgets(2));
-    expect(find.byKey(const ValueKey('miniplayer-cast')), findsOneWidget);
+    // Sin accion de cast cableada no se dibuja un icono inerte.
+    expect(find.byType(IconButton), findsNWidgets(1));
+    expect(find.byKey(const ValueKey('miniplayer-cast')), findsNothing);
     expect(find.byKey(const ValueKey('miniplayer-toggle')), findsOneWidget);
     expect(find.byKey(const ValueKey('miniplayer-next')), findsNothing);
-    expect(find.byIcon(Icons.cast_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.cast_rounded), findsNothing);
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
     expect(find.text('Pista de prueba'), findsOneWidget);
   });

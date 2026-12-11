@@ -134,6 +134,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
   @override
   void initState() {
     super.initState();
+    openNowPlaying.value = _openNowPlaying;
     _playerController = AnimationController(
       vsync: this,
       duration: AppMotion.medium,
@@ -154,6 +155,9 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
   @override
   void dispose() {
+    if (openNowPlaying.value == _openNowPlaying) {
+      openNowPlaying.value = null;
+    }
     _playerController.dispose();
     super.dispose();
   }
@@ -300,34 +304,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                   child: NowPlayingScreen(
                     settings: widget.settings,
                     onCollapse: _closeNowPlaying,
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 0,
-              right: 4,
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: FadeTransition(
-                    opacity: _playerFade,
-                    child: IgnorePointer(
-                      ignoring: !_showNowPlaying,
-                      child: Semantics(
-                        button: true,
-                        label: 'Cerrar ahora suena',
-                        child: IconButton.filledTonal(
-                          tooltip: 'Cerrar ahora suena',
-                          onPressed: _closeNowPlaying,
-                          icon: const Icon(Icons.expand_more_rounded),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size.square(48),
-                          ),
-                        ),
-                      ),
-                    ),
                   ),
                 ),
               ),

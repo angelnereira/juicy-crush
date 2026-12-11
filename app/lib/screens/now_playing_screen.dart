@@ -101,7 +101,7 @@ class NowPlayingScreen extends StatefulWidget {
 }
 
 class _NowPlayingScreenState extends State<NowPlayingScreen> {
-  int _bpm = 120;
+  int? _bpm;
   bool _playing = false;
   Duration _position = Duration.zero;
   Duration _audioDuration = Duration.zero;
@@ -561,12 +561,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     if (changed) unawaited(_playSelectedTrack());
   }
 
-  int _initialBpm() {
+  int? _initialBpm() {
     final raw = selectedTrack.value?['bpm'];
-    final parsed = raw is num
-        ? raw.round()
-        : int.tryParse(raw?.toString() ?? '');
-    return parsed ?? 120;
+    if (raw is num) return raw.round();
+    return int.tryParse(raw?.toString() ?? '');
   }
 
   Map<String, dynamic>? get _track => selectedTrack.value;
@@ -838,12 +836,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       ),
     );
     if (result == null || !mounted) return;
-    final bpm = result['bpm'] is int ? result['bpm'] as int : _bpm;
+    final bpm = result['bpm'] as int?;
     final key = result['musical_key']?.toString().trim() ?? '';
     try {
       await widget.settings.api.updateTrack(
         id,
-        buildDetailsPatch(bpm: bpm, key: key),
+        bpm != null
+            ? buildDetailsPatch(bpm: bpm, key: key)
+            : <String, dynamic>{
+                'musical_key': key.isEmpty ? null : key,
+              },
       );
       final updated = Map<String, dynamic>.from(
         _track ?? const <String, dynamic>{},
@@ -1379,8 +1381,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         _progressBar(m),
                         SizedBox(height: m.xs),
                         _transportControls(m),
-                        if (_status == AudioPlaybackState.resolving ||
-                            _status == AudioPlaybackState.preparing)
+                        if ((_status == AudioPlaybackState.resolving ||
+                                _status == AudioPlaybackState.preparing) &&
+                            !_playing &&
+                            _position == Duration.zero)
                           Padding(
                             padding: EdgeInsets.only(top: m.xxs),
                             child: Semantics(
@@ -1622,7 +1626,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           padding: EdgeInsets.zero,
           semanticsLabel: 'Datos de preparación DJ',
           children: <Widget>[
-            JuicyRailItem(child: _infoChip(Icons.speed, '$_bpm BPM')),
+            JuicyRailItem(child: _infoChip(Icons.speed, _bpm == null ? '— BPM' : '$_bpm BPM')),
             JuicyRailItem(child: _infoChip(Icons.music_note, _key)),
             JuicyRailItem(child: _infoChip(Icons.schedule, _duration)),
           ],
@@ -2128,7 +2132,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     };
                     return ListTile(
                       title: const Text('Repetición'),
-                      trailing: Text(label),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(label),
+                          const Icon(Icons.chevron_right),
+                        ],
+                      ),
                       onTap: _queue.isEmpty
                           ? null
                           : () => _audio.toggleRepeat(),
@@ -2137,8 +2147,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 ),
                 SizedBox(height: m.sm),
                 Text(
-                  'Cola local y ordenable · los modos de mezcla son una '
-                  'preferencia visual, no alteran tu biblioteca.',
+                  'Cola local y ordenable · estos ajustes cambian la '
+                  'reproducción, no tu biblioteca.',
                   style: sheetContext.type.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),

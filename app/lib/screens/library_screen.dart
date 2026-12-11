@@ -1664,10 +1664,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     setState(() {
       _progress = _ProgressState('Importando canción', 0, 1, cancelable: true);
     });
+    await DownloadNotifications.showProgress(
+      title: 'Guardando referencia',
+      percent: 0,
+    );
     try {
       await widget.settings.api.importFoundTrack(
         url,
         title: title.isEmpty ? null : title,
+      );
+      await DownloadNotifications.showDone(
+        ok: true,
+        body: 'Referencia en Hallados online (sin descarga de audio)',
       );
       if (!mounted) return;
       setState(() {
@@ -1679,8 +1687,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
       });
       await _load();
-      _message('Canción añadida a tu biblioteca');
+      _message('Referencia guardada en Hallados online (sin descarga de audio)');
     } catch (e) {
+      await DownloadNotifications.showDone(ok: false);
       _fail(e);
     } finally {
       if (mounted) setState(() => _progress = null);

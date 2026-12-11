@@ -519,14 +519,80 @@ class LocalYouTube {
     return downloaded.path;
   }
 
-  /// Canción (pista de audio oficial) frente a vídeo musical: los canales
-  /// «Artista - Topic» publican canciones; el resto, vídeos.
-  static bool isSongAuthor(String? author) =>
-      (author ?? '').trim().endsWith('- Topic');
+  final Map<String, (DateTime, List<Map<String, dynamic>>)> _searchCache =
+      <String, (DateTime, List<Map<String, dynamic>>)> {};
 
-  Future<List<Map<String, dynamic>>> search(String query) async {
+  /// Tokens de consulta: minúsculas, sin puntuación en los bordes, sin
+  /// diacríticos (sólo para clave/ranking), dedupe preservando orden (máx. 6).
+  /// Nunca se borran palabras: lo que se teclea llega intacto a la primaria.
+  static List<String> tokenizeQuery(String raw) {
+    const fold = {
+      'á': 'a', 'à': 'a', 'ä': 'a', 'é': 'e', 'è': 'e', 'ë': 'e',
+      'í': 'i', 'ì': 'i', 'ï': 'i', 'ó': 'o', 'ò': 'o', 'ö': 'o',
+      'ú': 'u', 'ù': 'u', 'ü': 'u', 'ñ': 'n',
+    };
+    final out = <String>[];
+    for (final piece in raw.trim().toLowerCase().split(RegExp(r'\s+'))) {
+      var t = piece;
+      const edge = ".,\"'!?()[]{}:;";
+      while (t.isNotEmpty && edge.contains(t[0])) {
+        t = t.substring(1);
+      }
+      while (t.isNotEmpty && edge.contains(t[t.length - 1])) {
+        t = t.substring(0, t.length - 1);
+      }
+      t = t.split('').map((c) => fold[c] ?? c).join();
+      if (t.isEmpty || out.contains(t)) continue;
+      out.add(t);
+      if (out.length >= 6) break;
+    }
+    return out;
+  }
+
+  /// Ranking (menor = mejor): primero acierto completo (canción y luego
+  /// vídeo), después parcial (canción y luego vídeo).
+  static int onlineHitScore(Map<String, dynamic> hit, List<String> tokens) {
+    final haystack =
+        '${hit['title'] ?? ''} ${hit['channel'] ?? ''}'.toLowerCase();
+    final hasAll = tokens.every(haystack.contains);
+    final hasAny = tokens.any(haystack.contains);
+    final isSong = hit['is_song'] == true;
+    if (hasAll) return isSong ? 0 : 1;
+    return isSong && hasAny ? 2 : 3;
+  }
+
+  /// Fusiona lotes, dedupe por id (si no, url) y ordena por (score, orden).
+  static List<Map<String, dynamic>> mergeOnlineResults(
+    Iterable<Iterable<Map<String, dynamic>>> batches,
+    List<String> tokens, {
+    int limit = 20,
+  }) {
+    final seen = <String>{};
+    final scored = <(int, int, Map<String, dynamic>)>[];
+    var order = 0;
+    for (final batch in batches) {
+      for (final hit in batch) {
+        final key = (hit['id']?.toString().isNotEmpty == true)
+            ? 'id:${hit['id']}'
+            : 'url:${hit['url'] ?? ''}';
+        if (!seen.add(key)) continue;
+        scored.add((onlineHitScore(hit, tokens), order++, hit));
+      }
+    }
+    scored.sort((a, b) {
+      final byScore = a.$1.compareTo(b.$1);
+      return byScore != 0 ? byScore : a.$2.compareTo(b.$2);
+    });
+    return scored.take(limit).map((e) => e.$3).toList();
+  }
+
+  /// Clave de caché invariante al orden de los tokens (TTL 10 min en el cliente).
+  static String onlineCacheKey(List<String> tokens) =>
+      (List<String>.of(tokens)..sort()).join('\u0000');
+
+  Future<List<Map<String, dynamic>>> _searchRaw(String query) async {
     final list = await _yt.search.search(query);
-    final results = list.take(12).map((v) {
+    return list.take(24).map((v) {
       final isSong = isSongAuthor(v.author);
       return <String, dynamic>{
         'id': v.id.value,
@@ -539,6 +605,46 @@ class LocalYouTube {
         'is_song': isSong,
       };
     }).toList();
+  }
+
+  /// Búsqueda tokenizada estilo YouTube: primaria literal intacta; sólo si
+  /// rinde poco (sin acierto completo o sin canciones) se pide una variante
+  /// rotada. Máximo 2 peticiones de vídeos por búsqueda, con caché de 10 min.
+  Future<List<Map<String, dynamic>>> searchTokenized(
+    String query, {
+    int limit = 20,
+    int maxRequests = 2,
+  }) async {
+    final tokens = tokenizeQuery(query);
+    if (tokens.isEmpty) return <Map<String, dynamic>>[];
+    final key = onlineCacheKey(tokens);
+    final cached = _searchCache[key];
+    if (cached != null &&
+        DateTime.now().difference(cached.$1) < const Duration(minutes: 10)) {
+      return cached.$2;
+    }
+    final primary = await _searchRaw(query);
+    final batches = <List<Map<String, dynamic>>>[primary];
+    final primaryPoor = !primary.any((h) => onlineHitScore(h, tokens) <= 1);
+    if (primaryPoor && maxRequests > 1 && tokens.length >= 2) {
+      final variant = tokens.length >= 3
+          ? (<String>[...tokens.sublist(1), tokens.first].join(' '))
+          : tokens.reversed.join(' ');
+      batches.add(await _searchRaw(variant));
+    }
+    final merged = mergeOnlineResults(batches, tokens, limit: limit);
+    if (_searchCache.length >= 32) _searchCache.remove(_searchCache.keys.first);
+    _searchCache[key] = (DateTime.now(), merged);
+    return merged;
+  }
+
+  /// Canción (pista de audio oficial) frente a vídeo musical: los canales
+  /// «Artista - Topic» publican canciones; el resto, vídeos.
+  static bool isSongAuthor(String? author) =>
+      (author ?? '').trim().endsWith('- Topic');
+
+  Future<List<Map<String, dynamic>>> search(String query) async {
+    final results = (await _searchRaw(query)).take(12).toList();
     // Canciones primero (YouTube Music), vídeos después; orden estable.
     final songs = results.where((r) => r['is_song'] == true).toList();
     final videos = results.where((r) => r['is_song'] != true).toList();

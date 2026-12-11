@@ -16,7 +16,9 @@ class TrackDetailsSheet extends StatefulWidget {
   });
 
   final String title;
-  final int initialBpm;
+
+  /// Nulo cuando la pista no trae BPM: nunca se inventa un 120 de respaldo.
+  final int? initialBpm;
   final String initialKey;
 
   @override
@@ -24,7 +26,8 @@ class TrackDetailsSheet extends StatefulWidget {
 }
 
 class _TrackDetailsSheetState extends State<TrackDetailsSheet> {
-  late int _bpm = widget.initialBpm;
+  late int? _bpm = widget.initialBpm;
+  late bool _bpmTouched = widget.initialBpm != null;
   late final TextEditingController _key;
 
   @override
@@ -40,8 +43,10 @@ class _TrackDetailsSheetState extends State<TrackDetailsSheet> {
   }
 
   void _save() {
-    Navigator.of(context)
-        .pop(<String, dynamic>{'bpm': _bpm, 'musical_key': _key.text.trim()});
+    Navigator.of(context).pop(<String, dynamic>{
+      'bpm': _bpmTouched ? _bpm : null,
+      'musical_key': _key.text.trim(),
+    });
   }
 
   @override
@@ -72,9 +77,21 @@ class _TrackDetailsSheetState extends State<TrackDetailsSheet> {
                 ),
               ),
               SizedBox(height: m.sm),
+              if (widget.initialBpm == null) ...<Widget>[
+                Text(
+                  'Sin BPM en el archivo. Ajústalo para guardarlo.',
+                  style: context.type.bodySmall?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
+                ),
+                SizedBox(height: m.xs),
+              ],
               BpmDial(
-                value: _bpm,
-                onChanged: (value) => setState(() => _bpm = value),
+                value: _bpm ?? 120,
+                onChanged: (value) => setState(() {
+                  _bpm = value;
+                  _bpmTouched = true;
+                }),
               ),
               SizedBox(height: m.md),
               TextField(
